@@ -1,0 +1,90 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace glassboard {
+
+struct Point2D {
+    float x;
+    float y;
+};
+
+struct Candidate {
+    std::string word;
+    float score = 0.0f;
+    bool auto_apply = false;
+};
+
+struct LexiconEntry {
+    std::string word;
+    std::string lower;
+    float log_freq = 0.0f;
+    bool is_proper = false;
+    bool has_swipe_template = false;
+    int32_t swipe_idx = -1;
+};
+
+struct SwipeTemplate {
+    uint32_t word_idx = 0;
+    std::array<Point2D, 24> loc{};
+    std::array<Point2D, 24> shape{};
+};
+
+class Engine {
+public:
+    Engine();
+    bool load_lexicon_tsv(const std::string& path);
+    void load_builtin_defaults();
+    size_t vocabulary_size() const { return lexicon_.size(); }
+
+    void set_flags(bool autocorrect, bool swipe, bool learning);
+    void add_personal_word(const std::string& word, bool pinned = false);
+    void remove_personal_word(const std::string& word);
+    void clear_personal_words();
+    void record_rejection(const std::string& typed, const std::string& rejected_correction);
+    void record_acceptance(const std::string& word);
+    void record_bigram(const std::string& prev_word, const std::string& word);
+
+    std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3) const;
+    std::vector<Candidate> decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word = "", size_t max_out = 3) const;
+
+    static bool is_protected_token(const std::string& token);
+    static std::string to_lower_ascii(const std::string& s);
+
+private:
+    bool autocorrect_enabled_ = true;
+    bool swipe_enabled_ = true;
+    bool learning_enabled_ = true;
+
+    std::unordered_map<char, Point2D> key_centers_;
+    std::vector<LexiconEntry> lexicon_;
+    std::vector<SwipeTemplate> swipe_templates_;
+    std::unordered_map<std::string, uint32_t> lower_to_idx_;
+    // SymSpell-style 1-delete hash index for O(1) candidate lookup over 75k+ words
+    std::unordered_map<std::string, std::vector<uint32_t>> delete_index_;
+    std::unordered_map<std::string, std::string> contractions_;
+    std::unordered_map<std::string, std::string> split_phrases_;
+    std::unordered_map<std::string, std::unordered_map<std::string, float>> bigrams_;
+    std::unordered_set<std::string> personal_words_;
+    std::unordered_set<std::string> pinned_words_;
+    std::unordered_map<std::string, std::unordered_set<std::string>> rejected_pairs_;
+    std::unordered_map<std::string, int> accepted_counts_;
+
+    void init_key_centers();
+    void init_bigrams();
+    void init_contractions_and_splits();
+    void add_word_internal(const std::string& word, float freq, bool is_proper, bool index_deletes = true);
+    void index_word_deletes(uint32_t idx, const std::string& lower);
+    float key_sub_cost(char a, char b) const;
+    float weighted_edit_distance(const std::string& a, const std::string& b) const;
+    bool build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc, std::array<Point2D, 24>& shape) const;
+    static std::array<Point2D, 24> resample_path(const std::vector<Point2D>& pts);
+    static std::array<Point2D, 24> normalize_shape(const std::array<Point2D, 24>& pts);
+};
+
+} // namespace glassboard

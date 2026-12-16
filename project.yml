@@ -1,0 +1,63 @@
+name: GlassBoard
+options:
+  bundleIdPrefix: com.local.glassboard
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.2"
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    CLANG_CXX_LIBRARY: "libc++"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+
+targets:
+  GlassBoard:
+    type: application
+    platform: iOS
+    sources:
+      - path: GlassBoardApp
+      - path: Shared
+      - path: CoreEngine
+        excludes:
+          - benchmark_and_tests.cpp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.glassboard
+        INFOPLIST_FILE: GlassBoardApp/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: CoreEngine/GlassBoardBridge.h
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: GlassBoardKeyboard
+        embed: true
+        codeSign: false
+
+  GlassBoardKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: GlassBoardKeyboard
+      - path: Shared
+      - path: CoreEngine
+        excludes:
+          - benchmark_and_tests.cpp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.glassboard.keyboard
+        INFOPLIST_FILE: GlassBoardKeyboard/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: CoreEngine/GlassBoardBridge.h
+        SKIP_INSTALL: "YES"
+        TARGETED_DEVICE_FAMILY: "1"
+
+  GlassBoardTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: GlassBoardTests
+    dependencies:
+      - target: GlassBoard
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: CoreEngine/GlassBoardBridge.h

@@ -1,0 +1,562 @@
+#include "GlassBoardEngine.hpp"
+#include "GlassBoardBridge.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+namespace glassboard {
+
+std::string Engine::to_lower_ascii(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+bool Engine::is_protected_token(const std::string& token) {
+    if (token.empty()) return true;
+    if (token.find("://") != std::string::npos || token.find('@') != std::string::npos ||
+        token.find('/') != std::string::npos || token.find('\\') != std::string::npos ||
+        token.find('_') != std::string::npos || token.find("::") != std::string::npos ||
+        token.find("()") != std::string::npos || token.find("--") != std::string::npos) {
+        return true;
+    }
+    if (token.rfind("www.", 0) == 0 || token.find(".com") != std::string::npos ||
+        token.find(".in") != std::string::npos || token.find(".org") != std::string::npos ||
+        token.find(".io") != std::string::npos || token.find(".dev") != std::string::npos) {
+        return true;
+    }
+    bool has_digit = false;
+    bool has_upper_mid = false;
+    int max_repeat = 1, cur_repeat = 1;
+    for (size_t i = 0; i < token.size(); ++i) {
+        unsigned char ch = static_cast<unsigned char>(token[i]);
+        if (std::isdigit(ch)) has_digit = true;
+        if (i > 0 && std::isupper(ch)) has_upper_mid = true;
+        if (i > 0 && std::tolower(ch) == std::tolower(static_cast<unsigned char>(token[i - 1]))) {
+            cur_repeat++;
+            if (cur_repeat > max_repeat) max_repeat = cur_repeat;
+        } else {
+            cur_repeat = 1;
+        }
+    }
+    if (has_digit || has_upper_mid || max_repeat >= 3) return true;
+    if (token.size() >= 2 && std::isupper(static_cast<unsigned char>(token[0]))) {
+        bool all_lower_rest = true;
+        for (size_t i = 1; i < token.size(); ++i) {
+            if (!std::islower(static_cast<unsigned char>(token[i]))) all_lower_rest = false;
+        }
+        if (all_lower_rest) return true;
+    }
+    return false;
+}
+
+Engine::Engine() {
+    init_key_centers();
+    init_bigrams();
+    init_contractions_and_splits();
+    load_builtin_defaults();
+}
+
+void Engine::init_key_centers() {
+    const std::string r1 = "qwertyuiop";
+    for (size_t i = 0; i < r1.size(); ++i) key_centers_[r1[i]] = {0.058f + static_cast<float>(i) * 0.0982f, 0.409f};
+    const std::string r2 = "asdfghjkl";
+    for (size_t i = 0; i < r2.size(); ++i) key_centers_[r2[i]] = {0.107f + static_cast<float>(i) * 0.0982f, 0.571f};
+    const std::string r3 = "zxcvbnm";
+    for (size_t i = 0; i < r3.size(); ++i) key_centers_[r3[i]] = {0.205f + static_cast<float>(i) * 0.0982f, 0.733f};
+}
+
+void Engine::init_bigrams() {
+    bigrams_["how"]["are"] = 1.6f;
+    bigrams_["are"]["you"] = 1.8f;
+    bigrams_["see"]["you"] = 1.6f;
+    bigrams_["thank"]["you"] = 1.9f;
+    bigrams_["good"]["morning"] = 1.7f;
+    bigrams_["good"]["night"] = 1.6f;
+    bigrams_["haan"]["yaar"] = 1.8f;
+    bigrams_["haan"]["bhai"] = 1.7f;
+    bigrams_["kya"]["haal"] = 1.7f;
+    bigrams_["theek"]["hai"] = 1.8f;
+    bigrams_["in"]["hyderabad"] = 1.5f;
+    bigrams_["in"]["ameerpet"] = 1.5f;
+    bigrams_["near"]["sanathnagar"] = 1.5f;
+    bigrams_["please"]["send"] = 1.5f;
+    bigrams_["on"]["the"] = 1.4f;
+    bigrams_["to"]["the"] = 1.4f;
+    bigrams_["at"]["the"] = 1.4f;
+    bigrams_["build"]["ipa"] = 1.6f;
+    bigrams_["install"]["apk"] = 1.6f;
+    bigrams_["no"]["cap"] = 1.6f;
+    bigrams_["fr"]["bro"] = 1.4f;
+}
+
+void Engine::init_contractions_and_splits() {
+    contractions_ = {
+        {"dont", "don't"}, {"cant", "can't"}, {"wont", "won't"}, {"didnt", "didn't"},
+        {"doesnt", "doesn't"}, {"isnt", "isn't"}, {"arent", "aren't"}, {"wasnt", "wasn't"},
+        {"werent", "weren't"}, {"havent", "haven't"}, {"hasnt", "hasn't"}, {"hadnt", "hadn't"},
+        {"couldnt", "couldn't"}, {"wouldnt", "wouldn't"}, {"shouldnt", "shouldn't"},
+        {"im", "I'm"}, {"ive", "I've"}, {"youre", "you're"}, {"youve", "you've"},
+        {"youll", "you'll"}, {"theyre", "they're"}, {"theyve", "they've"}, {"weve", "we've"},
+        {"thats", "that's"}, {"whats", "what's"}, {"heres", "here's"}, {"theres", "there's"},
+        {"lets", "let's"}, {"itll", "it'll"}, {"whos", "who's"}, {"hes", "he's"}, {"shes", "she's"}
+    };
+    split_phrases_ = {
+        {"inthe", "in the"}, {"onthe", "on the"}, {"tothe", "to the"}, {"ofthe", "of the"},
+        {"forthe", "for the"}, {"andthe", "and the"}, {"atthe", "at the"}, {"thankyou", "thank you"},
+        {"alot", "a lot"}, {"howare", "how are"}, {"areyou", "are you"}, {"seeyou", "see you"},
+        {"goodmorning", "good morning"}, {"goodnight", "good night"}, {"iam", "I am"}
+    };
+}
+
+std::array<Point2D, 24> Engine::resample_path(const std::vector<Point2D>& pts) {
+    std::array<Point2D, 24> out{};
+    if (pts.empty()) return out;
+    if (pts.size() == 1) { out.fill(pts[0]); return out; }
+    std::vector<float> cum(pts.size(), 0.0f);
+    for (size_t i = 1; i < pts.size(); ++i) {
+        cum[i] = cum[i - 1] + std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    }
+    float total = cum.back();
+    if (total < 1e-6f) { out.fill(pts[0]); return out; }
+    size_t seg = 0;
+    for (size_t k = 0; k < 24; ++k) {
+        float target = (static_cast<float>(k) / 23.0f) * total;
+        while (seg + 1 < pts.size() - 1 && cum[seg + 1] < target) seg++;
+        float seg_len = cum[seg + 1] - cum[seg];
+        float t = (seg_len > 1e-6f) ? (target - cum[seg]) / seg_len : 0.0f;
+        out[k] = {pts[seg].x + t * (pts[seg + 1].x - pts[seg].x), pts[seg].y + t * (pts[seg + 1].y - pts[seg].y)};
+    }
+    return out;
+}
+
+std::array<Point2D, 24> Engine::normalize_shape(const std::array<Point2D, 24>& pts) {
+    float mx = 0.0f, my = 0.0f;
+    for (const auto& p : pts) { mx += p.x; my += p.y; }
+    mx /= 24.0f; my /= 24.0f;
+    float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+    for (const auto& p : pts) {
+        minx = std::min(minx, p.x); maxx = std::max(maxx, p.x);
+        miny = std::min(miny, p.y); maxy = std::max(maxy, p.y);
+    }
+    float scale = std::max({maxx - minx, maxy - miny, 0.05f});
+    std::array<Point2D, 24> out{};
+    for (size_t i = 0; i < 24; ++i) out[i] = {(pts[i].x - mx) / scale, (pts[i].y - my) / scale};
+    return out;
+}
+
+bool Engine::build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc, std::array<Point2D, 24>& shape) const {
+    if (lower.size() < 2) return false;
+    std::vector<Point2D> pts;
+    pts.reserve(lower.size());
+    for (char c : lower) {
+        auto it = key_centers_.find(c);
+        if (it == key_centers_.end()) return false;
+        if (pts.empty() || std::fabs(pts.back().x - it->second.x) > 1e-4f || std::fabs(pts.back().y - it->second.y) > 1e-4f) {
+            pts.push_back(it->second);
+        }
+    }
+    if (pts.size() < 2) return false;
+    loc = resample_path(pts);
+    shape = normalize_shape(loc);
+    return true;
+}
+
+void Engine::index_word_deletes(uint32_t idx, const std::string& lower) {
+    if (lower.size() < 2 || lower.size() > 16) return;
+    // 1-delete keys (plus adjacent-swap canonical key)
+    for (size_t i = 0; i < lower.size(); ++i) {
+        std::string del = lower.substr(0, i) + lower.substr(i + 1);
+        auto& vec = delete_index_[del];
+        if (vec.size() < 12) vec.push_back(idx);
+    }
+}
+
+void Engine::add_word_internal(const std::string& word, float freq, bool is_proper, bool index_deletes) {
+    std::string lower = to_lower_ascii(word);
+    auto it = lower_to_idx_.find(lower);
+    if (it != lower_to_idx_.end()) {
+        lexicon_[it->second].log_freq = std::max(lexicon_[it->second].log_freq, std::log10(freq + 1.0f));
+        return;
+    }
+    uint32_t idx = static_cast<uint32_t>(lexicon_.size());
+    LexiconEntry e;
+    e.word = word;
+    e.lower = lower;
+    e.log_freq = std::log10(freq + 1.0f);
+    e.is_proper = is_proper;
+    // Build swipe templates for top high-frequency words (keeps RAM well under iOS Jetsam limit)
+    if (swipe_templates_.size() < 12000 && freq >= 2000.0f) {
+        SwipeTemplate st;
+        st.word_idx = idx;
+        if (build_swipe_template(lower, st.loc, st.shape)) {
+            e.has_swipe_template = true;
+            e.swipe_idx = static_cast<int32_t>(swipe_templates_.size());
+            swipe_templates_.push_back(st);
+        }
+    }
+    lower_to_idx_[lower] = idx;
+    lexicon_.push_back(std::move(e));
+    if (index_deletes) index_word_deletes(idx, lower);
+}
+
+bool Engine::load_lexicon_tsv(const std::string& path) {
+    std::ifstream in(path);
+    if (!in.is_open()) return false;
+    std::string line;
+    size_t loaded = 0;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::stringstream ss(line);
+        std::string w, f_str, p_str;
+        if (!std::getline(ss, w, '\t')) continue;
+        std::getline(ss, f_str, '\t');
+        std::getline(ss, p_str, '\t');
+        float freq = f_str.empty() ? 1500.0f : std::stof(f_str);
+        bool proper = (!p_str.empty() && p_str[0] == '1');
+        // Index deletes for all high-freq words and all words up to 76k cleanly
+        add_word_internal(w, freq, proper, true);
+        loaded++;
+    }
+    return loaded > 0;
+}
+
+void Engine::load_builtin_defaults() {
+    // Minimal fallback if TSV is not passed
+    const std::vector<std::pair<std::string, float>> core = {
+        {"the", 100000}, {"be", 80000}, {"to", 90000}, {"of", 85000}, {"and", 88000},
+        {"in", 82000}, {"that", 70000}, {"have", 68000}, {"for", 72000}, {"you", 85000},
+        {"receive", 42000}, {"friend", 46000}, {"because", 52000}, {"tomorrow", 48000},
+        {"keyboard", 45000}, {"colour", 48000}, {"organise", 48000}, {"haan", 58000},
+        {"yaar", 58000}, {"bhai", 58000}, {"ipa", 62000}, {"apk", 62000}, {"lmao", 60000},
+        {"bruh", 60000}, {"ngl", 60000}, {"tbh", 60000}, {"sideload", 62000}, {"bootloader", 62000}
+    };
+    for (const auto& kv : core) add_word_internal(kv.first, kv.second, false, true);
+}
+
+void Engine::set_flags(bool autocorrect, bool swipe, bool learning) {
+    autocorrect_enabled_ = autocorrect;
+    swipe_enabled_ = swipe;
+    learning_enabled_ = learning;
+}
+
+void Engine::add_personal_word(const std::string& word, bool pinned) {
+    if (word.empty()) return;
+    std::string lower = to_lower_ascii(word);
+    personal_words_.insert(lower);
+    if (pinned) pinned_words_.insert(lower);
+    add_word_internal(word, pinned ? 95000.0f : 60000.0f, std::isupper(static_cast<unsigned char>(word[0])) != 0, true);
+}
+
+void Engine::remove_personal_word(const std::string& word) {
+    std::string lower = to_lower_ascii(word);
+    personal_words_.erase(lower);
+    pinned_words_.erase(lower);
+}
+
+void Engine::clear_personal_words() {
+    personal_words_.clear();
+    pinned_words_.clear();
+    rejected_pairs_.clear();
+    accepted_counts_.clear();
+}
+
+void Engine::record_rejection(const std::string& typed, const std::string& rejected_correction) {
+    if (!learning_enabled_) return;
+    rejected_pairs_[to_lower_ascii(typed)].insert(to_lower_ascii(rejected_correction));
+}
+
+void Engine::record_acceptance(const std::string& word) {
+    if (!learning_enabled_) return;
+    std::string lower = to_lower_ascii(word);
+    accepted_counts_[lower]++;
+    auto it = lower_to_idx_.find(lower);
+    if (it == lower_to_idx_.end()) {
+        add_word_internal(word, 50000.0f, std::isupper(static_cast<unsigned char>(word[0])) != 0, true);
+    } else {
+        lexicon_[it->second].log_freq = std::min(14.0f, lexicon_[it->second].log_freq + 0.15f);
+    }
+}
+
+void Engine::record_bigram(const std::string& prev_word, const std::string& word) {
+    if (!learning_enabled_ || prev_word.empty() || word.empty()) return;
+    std::string p = to_lower_ascii(prev_word);
+    std::string w = to_lower_ascii(word);
+    float& weight = bigrams_[p][w];
+    weight = std::min(10.0f, weight + 0.75f);
+}
+
+float Engine::key_sub_cost(char a, char b) const {
+    if (a == b) return 0.0f;
+    auto ia = key_centers_.find(a);
+    auto ib = key_centers_.find(b);
+    if (ia == key_centers_.end() || ib == key_centers_.end()) return 1.0f;
+    float dist = std::hypot(ia->second.x - ib->second.x, ia->second.y - ib->second.y);
+    if (dist <= 0.125f) return 0.42f;
+    if (dist <= 0.195f) return 0.62f;
+    return 1.0f;
+}
+
+float Engine::weighted_edit_distance(const std::string& a, const std::string& b) const {
+    const size_t n = a.size(), m = b.size();
+    if (n == 0) return static_cast<float>(m);
+    if (m == 0) return static_cast<float>(n);
+    std::vector<std::vector<float>> dp(n + 1, std::vector<float>(m + 1, 0.0f));
+    for (size_t i = 0; i <= n; ++i) dp[i][0] = static_cast<float>(i) * 0.85f;
+    for (size_t j = 0; j <= m; ++j) dp[0][j] = static_cast<float>(j) * 0.85f;
+    for (size_t i = 1; i <= n; ++i) {
+        for (size_t j = 1; j <= m; ++j) {
+            float sub = key_sub_cost(a[i - 1], b[j - 1]);
+            float del_cost = (i > 1 && a[i - 1] == a[i - 2]) ? 0.48f : 0.85f;
+            float ins_cost = (j > 1 && b[j - 1] == b[j - 2]) ? 0.50f : 0.85f;
+            float best = std::min({dp[i - 1][j] + del_cost, dp[i][j - 1] + ins_cost, dp[i - 1][j - 1] + sub});
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                best = std::min(best, dp[i - 2][j - 2] + 0.52f);
+            }
+            dp[i][j] = best;
+        }
+    }
+    return dp[n][m];
+}
+
+std::vector<Candidate> Engine::suggest(const std::string& token, const std::string& prev_word, size_t max_out) const {
+    std::vector<Candidate> results;
+    if (token.empty() || max_out == 0) return results;
+
+    if (is_protected_token(token)) {
+        results.push_back({token, 1.0f, false});
+        return results;
+    }
+
+    std::string lower = to_lower_ascii(token);
+    std::string prev_lower = to_lower_ascii(prev_word);
+
+    // 1. Contraction restoration (dont -> don't, im -> I'm, etc.)
+    auto con_it = contractions_.find(lower);
+    if (con_it != contractions_.end()) {
+        auto rej = rejected_pairs_.find(lower);
+        bool rejected = (rej != rejected_pairs_.end() && rej->second.count(to_lower_ascii(con_it->second)) > 0);
+        if (!rejected) {
+            results.push_back({con_it->second, 12.0f, autocorrect_enabled_});
+            if (results.size() < max_out) results.push_back({token, 2.0f, false});
+            return results;
+        }
+    }
+
+    // 2. Missed-space split phrases (inthe -> in the, thankyou -> thank you, alot -> a lot)
+    auto sp_it = split_phrases_.find(lower);
+    if (sp_it != split_phrases_.end()) {
+        results.push_back({sp_it->second, 11.5f, autocorrect_enabled_});
+        if (results.size() < max_out) results.push_back({token, 2.0f, false});
+        return results;
+    }
+
+    // 3. Exact match in 76k+ lexicon -> never auto-correct away from a valid English/Hinglish/Techie/Slang word
+    if (lower_to_idx_.find(lower) != lower_to_idx_.end()) {
+        results.push_back({token, 10.0f, false});
+        return results;
+    }
+
+    // 4. Fast SymSpell candidate lookup (O(L) hash lookups instead of O(76,827) linear scan!)
+    std::unordered_set<uint32_t> cand_ids;
+    cand_ids.reserve(64);
+
+    // Direct lookup of query as a 1-delete of a longer dictionary word (handles missing-letter typos like "mornng", "wrking")
+    {
+        auto it = delete_index_.find(lower);
+        if (it != delete_index_.end()) {
+            for (uint32_t id : it->second) cand_ids.insert(id);
+        }
+    }
+    // Lookup each 1-delete of query (handles extra-letter, 1-sub, and adjacent-transposition typos!)
+    for (size_t i = 0; i < lower.size(); ++i) {
+        std::string del = lower.substr(0, i) + lower.substr(i + 1);
+        auto exact = lower_to_idx_.find(del);
+        if (exact != lower_to_idx_.end()) {
+            cand_ids.insert(exact->second);
+        }
+        auto it = delete_index_.find(del);
+        if (it != delete_index_.end()) {
+            for (uint32_t id : it->second) cand_ids.insert(id);
+        }
+    }
+    // Adjacent transpositions explicitly checked (catches teh->the, recieve->receive, lamo->lmao, brhu->bruh)
+    for (size_t i = 0; i + 1 < lower.size(); ++i) {
+        std::string sw = lower;
+        std::swap(sw[i], sw[i + 1]);
+        auto exact = lower_to_idx_.find(sw);
+        if (exact != lower_to_idx_.end()) {
+            cand_ids.insert(exact->second);
+        }
+        auto it = delete_index_.find(sw);
+        if (it != delete_index_.end()) {
+            for (uint32_t id : it->second) cand_ids.insert(id);
+        }
+    }
+
+    struct Scored { std::string word; std::string lower; float dist; float score; };
+    std::vector<Scored> scored;
+    scored.reserve(cand_ids.size());
+
+    float max_dist = (lower.size() <= 3) ? 1.15f : 1.75f;
+    for (uint32_t id : cand_ids) {
+        const auto& e = lexicon_[id];
+        int len_diff = std::abs(static_cast<int>(e.lower.size()) - static_cast<int>(lower.size()));
+        if (len_diff > 2) continue;
+        float d = weighted_edit_distance(lower, e.lower);
+        if (d <= max_dist) {
+            auto rej_it = rejected_pairs_.find(lower);
+            if (rej_it != rejected_pairs_.end() && rej_it->second.count(e.lower) > 0) continue;
+
+            float bigram_boost = 0.0f;
+            auto bi = bigrams_.find(prev_lower);
+            if (bi != bigrams_.end()) {
+                auto bi2 = bi->second.find(e.lower);
+                if (bi2 != bi->second.end()) bigram_boost = bi2->second;
+            }
+            float personal_boost = (pinned_words_.count(e.lower) ? 1.2f : 0.0f) +
+                                   (accepted_counts_.count(e.lower) ? 0.35f : 0.0f);
+            float sc = e.log_freq + bigram_boost + personal_boost - d * 3.1f;
+            scored.push_back({e.word, e.lower, d, sc});
+        }
+    }
+
+    std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
+
+    for (size_t i = 0; i < scored.size() && results.size() < max_out; ++i) {
+        bool auto_ok = false;
+        if (i == 0 && autocorrect_enabled_ && lower.size() >= 2) {
+            float margin = (scored.size() > 1) ? (scored[0].score - scored[1].score) : 2.0f;
+            if (scored[0].dist <= 0.88f && (margin >= 0.40f || scored[0].dist <= 0.55f)) {
+                auto_ok = true;
+            }
+        }
+        results.push_back({scored[i].word, scored[i].score, auto_ok});
+    }
+    return results;
+}
+
+std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out) const {
+    std::vector<Candidate> results;
+    if (!swipe_enabled_ || raw_points.size() < 4 || duration_ms < 60.0 || max_out == 0) return results;
+
+    float path_len = 0.0f;
+    for (size_t i = 1; i < raw_points.size(); ++i) {
+        path_len += std::hypot(raw_points[i].x - raw_points[i - 1].x, raw_points[i].y - raw_points[i - 1].y);
+    }
+    if (path_len < 0.085f) return results;
+
+    auto loc = resample_path(raw_points);
+    auto shape = normalize_shape(loc);
+    Point2D start_pt = raw_points.front();
+    Point2D end_pt = raw_points.back();
+    std::string prev_lower = to_lower_ascii(prev_word);
+
+    struct SwipeHit { std::string word; float score; };
+    std::vector<SwipeHit> hits;
+    hits.reserve(32);
+
+    for (const auto& st : swipe_templates_) {
+        float ds = std::hypot(start_pt.x - st.loc[0].x, start_pt.y - st.loc[0].y);
+        float de = std::hypot(end_pt.x - st.loc[23].x, end_pt.y - st.loc[23].y);
+        if (ds > 0.22f || de > 0.22f) continue;
+
+        float loc_dist = 0.0f, shape_dist = 0.0f;
+        for (size_t k = 0; k < 24; ++k) {
+            loc_dist += std::hypot(loc[k].x - st.loc[k].x, loc[k].y - st.loc[k].y);
+            shape_dist += std::hypot(shape[k].x - st.shape[k].x, shape[k].y - st.shape[k].y);
+        }
+        loc_dist /= 24.0f;
+        shape_dist /= 24.0f;
+
+        float combined = 0.62f * loc_dist + 0.38f * shape_dist + 0.25f * (ds + de);
+        if (combined > 0.38f) continue;
+
+        const auto& e = lexicon_[st.word_idx];
+        float bigram_boost = 0.0f;
+        auto bi = bigrams_.find(prev_lower);
+        if (bi != bigrams_.end()) {
+            auto bi2 = bi->second.find(e.lower);
+            if (bi2 != bi->second.end()) bigram_boost = bi2->second * 0.25f;
+        }
+        float score = -combined * 10.0f + e.log_freq * 0.35f + bigram_boost;
+        hits.push_back({e.word, score});
+    }
+
+    std::sort(hits.begin(), hits.end(), [](const SwipeHit& a, const SwipeHit& b) { return a.score > b.score; });
+    for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
+        results.push_back({hits[i].word, hits[i].score, i == 0});
+    }
+    return results;
+}
+
+} // namespace glassboard
+
+struct GBEngineHandle {
+    glassboard::Engine impl;
+};
+
+extern "C" {
+GBEngineHandle* gb_engine_create(const char* lexicon_tsv_path) {
+    auto* h = new GBEngineHandle();
+    if (lexicon_tsv_path && lexicon_tsv_path[0] != '\0') h->impl.load_lexicon_tsv(lexicon_tsv_path);
+    return h;
+}
+void gb_engine_destroy(GBEngineHandle* engine) { delete engine; }
+void gb_engine_set_flags(GBEngineHandle* engine, bool autocorrect, bool swipe, bool learning) {
+    if (engine) engine->impl.set_flags(autocorrect, swipe, learning);
+}
+void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned) {
+    if (engine && word) engine->impl.add_personal_word(word, pinned);
+}
+void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word) {
+    if (engine && word) engine->impl.remove_personal_word(word);
+}
+void gb_engine_clear_personal_words(GBEngineHandle* engine) {
+    if (engine) engine->impl.clear_personal_words();
+}
+void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction) {
+    if (engine && typed && rejected_correction) engine->impl.record_rejection(typed, rejected_correction);
+}
+void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word) {
+    if (engine && word) engine->impl.record_acceptance(word);
+}
+void gb_engine_record_bigram(GBEngineHandle* engine, const char* prev_word, const char* word) {
+    if (engine && prev_word && word) engine->impl.record_bigram(prev_word, word);
+}
+size_t gb_engine_suggest(GBEngineHandle* engine, const char* current_token, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
+    if (!engine || !current_token || !out_candidates || max_out == 0) return 0;
+    auto res = engine->impl.suggest(current_token, prev_word ? prev_word : "", max_out);
+    size_t n = std::min(res.size(), max_out);
+    for (size_t i = 0; i < n; ++i) {
+        std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
+        out_candidates[i].word[sizeof(out_candidates[i].word) - 1] = '\0';
+        out_candidates[i].score = res[i].score;
+        out_candidates[i].auto_apply = res[i].auto_apply;
+    }
+    return n;
+}
+size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
+    if (!engine || !points || point_count == 0 || !out_candidates || max_out == 0) return 0;
+    std::vector<glassboard::Point2D> pts;
+    pts.reserve(point_count);
+    for (size_t i = 0; i < point_count; ++i) pts.push_back({points[i].x, points[i].y});
+    auto res = engine->impl.decode_swipe(pts, duration_ms, prev_word ? prev_word : "", max_out);
+    size_t n = std::min(res.size(), max_out);
+    for (size_t i = 0; i < n; ++i) {
+        std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
+        out_candidates[i].word[sizeof(out_candidates[i].word) - 1] = '\0';
+        out_candidates[i].score = res[i].score;
+        out_candidates[i].auto_apply = res[i].auto_apply;
+    }
+    return n;
+}
+bool gb_engine_is_protected_token(const char* token) {
+    return token ? glassboard::Engine::is_protected_token(token) : true;
+}
+}

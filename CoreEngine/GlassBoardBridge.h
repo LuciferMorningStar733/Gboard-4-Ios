@@ -1,0 +1,60 @@
+#ifndef GLASSBOARD_BRIDGE_H
+#define GLASSBOARD_BRIDGE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct GBEngineHandle GBEngineHandle;
+
+typedef struct {
+    char word[64];
+    float score;
+    bool auto_apply;
+} GBCandidate;
+
+typedef struct {
+    float x;
+    float y;
+} GBPoint;
+
+GBEngineHandle* gb_engine_create(const char* lexicon_tsv_path);
+void gb_engine_destroy(GBEngineHandle* engine);
+
+void gb_engine_set_flags(GBEngineHandle* engine, bool autocorrect, bool swipe, bool learning);
+void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned);
+void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word);
+void gb_engine_clear_personal_words(GBEngineHandle* engine);
+void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction);
+void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word);
+void gb_engine_record_bigram(GBEngineHandle* engine, const char* prev_word, const char* word);
+
+// Returns number of candidates written (up to max_out).
+size_t gb_engine_suggest(
+    GBEngineHandle* engine,
+    const char* current_token,
+    const char* prev_word,
+    GBCandidate* out_candidates,
+    size_t max_out
+);
+
+// Decodes a normalized [0,1]x[0,1] swipe path; returns number of candidates (0 if rejected as tap).
+size_t gb_engine_decode_swipe(
+    GBEngineHandle* engine,
+    const GBPoint* points,
+    size_t point_count,
+    double duration_ms,
+    const char* prev_word,
+    GBCandidate* out_candidates,
+    size_t max_out
+);
+
+bool gb_engine_is_protected_token(const char* token);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

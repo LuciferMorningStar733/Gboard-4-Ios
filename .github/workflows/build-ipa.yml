@@ -1,0 +1,66 @@
+name: Build & Test GlassBoard IPA
+
+on:
+  push:
+    branches: [ main, glassboard-v2 ]
+  workflow_dispatch:
+
+jobs:
+  build-test-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode & Install XcodeGen
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Run C++17 Offline Engine Benchmark
+        run: |
+          clang++ -std=c++17 -O2 CoreEngine/GlassBoardEngine.cpp CoreEngine/benchmark_and_tests.cpp -o run_engine_bench
+          ./run_engine_bench
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Run Unit Tests on iPhone 14 Plus Simulator
+        run: |
+          xcodebuild test \
+            -project GlassBoard.xcodeproj \
+            -scheme GlassBoard \
+            -destination 'platform=iOS Simulator,name=iPhone 14 Plus' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Unsigned iPhoneOS Archive (App + Keyboard Extension)
+        run: |
+          xcodebuild archive \
+            -project GlassBoard.xcodeproj \
+            -scheme GlassBoard \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/GlassBoard.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Verify Extension Bundle & Package Re-Signable IPA
+        run: |
+          APP_PATH="build/GlassBoard.xcarchive/Products/Applications/GlassBoard.app"
+          APPEX_PATH="$APP_PATH/PlugIns/GlassBoardKeyboard.appex"
+          test -d "$APPEX_PATH"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$APPEX_PATH/Info.plist" | grep -q "com.apple.keyboard-service"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPrincipalClass" "$APPEX_PATH/Info.plist"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa && zip -r ../GlassBoard-unsigned.ipa Payload
+          cd .. && shasum -a 256 GlassBoard-unsigned.ipa > GlassBoard-unsigned.ipa.sha256
+          cat GlassBoard-unsigned.ipa.sha256
+
+      - name: Upload Unsigned Re-Signable IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlassBoard-unsigned-ipa
+          path: |
+            build/GlassBoard-unsigned.ipa
+            build/GlassBoard-unsigned.ipa.sha256
