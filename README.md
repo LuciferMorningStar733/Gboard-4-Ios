@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/overlays/hero_banner.png" alt="GlassBoard Hero Banner" width="820"/>
+
 # GlassBoard
 
 **Native iOS Keyboard Extension • Sub-Millisecond C++17 SymSpell + SHARK2 Engine • Apple Liquid Glass UI**
