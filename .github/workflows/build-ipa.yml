@@ -8,6 +8,8 @@ on:
 jobs:
   build-test-ipa:
     runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -62,5 +64,17 @@ jobs:
         with:
           name: GlassBoard-unsigned-ipa
           path: |
+            build/GlassBoard-unsigned.ipa
+            build/GlassBoard-unsigned.ipa.sha256
+
+      - name: Publish GitHub Release (Mobile Download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: glassboard-v2-build-${{ github.run_number }}
+          name: GlassBoard iOS IPA (Build ${{ github.run_number }})
+          body: |
+            Re-signable unsigned iOS IPA for SideStore (`Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex` verified).
+            Commit: `${{ github.sha }}`
+          files: |
             build/GlassBoard-unsigned.ipa
             build/GlassBoard-unsigned.ipa.sha256
