@@ -1,0 +1,53 @@
+name: LiquidBoard
+options:
+  bundleIdPrefix: com.liquidboard
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.2"
+packages:
+  LiquidBoardCore:
+    path: .
+targets:
+  LiquidBoard:
+    type: application
+    platform: iOS
+    sources:
+      - path: LiquidBoardApp
+    info:
+      path: LiquidBoardApp/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liquidboard.app
+        INFOPLIST_FILE: LiquidBoardApp/Info.plist
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        SWIFT_VERSION: "5.9"
+    dependencies:
+      - package: LiquidBoardCore
+      - target: LiquidBoardExtension
+        embed: true
+    scheme:
+      testTargets:
+        - LiquidBoardCoreTests
+  LiquidBoardExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiquidBoardExtension
+      - path: LiquidBoardApp/AppGroupStorage.swift
+    info:
+      path: LiquidBoardExtension/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liquidboard.app.keyboard
+        INFOPLIST_FILE: LiquidBoardExtension/Info.plist
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        SWIFT_VERSION: "5.9"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+    dependencies:
+      - package: LiquidBoardCore

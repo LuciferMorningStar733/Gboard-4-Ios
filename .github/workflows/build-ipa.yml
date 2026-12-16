@@ -1,0 +1,75 @@
+name: Build LiquidBoard iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-and-package:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s /Applications/Xcode_16.2.app || sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Run LiquidBoardCore Swift Package Tests & Benchmark
+        run: |
+          swift test --enable-code-coverage
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build & Test on iOS Simulator
+        run: |
+          DEST=$(xcrun simctl list devices available | grep -E "iPhone (14|15|16) Plus" | head -n 1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
+          if [ -z "$DEST" ]; then
+            DEST=$(xcrun simctl list devices available | grep "iPhone" | head -n 1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
+          fi
+          echo "Using Simulator UDID: $DEST"
+          xcodebuild build \
+            -project LiquidBoard.xcodeproj \
+            -scheme LiquidBoard \
+            -destination "platform=iOS Simulator,id=$DEST" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iPhoneOS Device App + Keyboard Extension
+        run: |
+          xcodebuild build \
+            -project LiquidBoard.xcodeproj \
+            -scheme LiquidBoard \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Re-signable IPA & Verify Extension
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/LiquidBoard.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/LiquidBoardExtension.appex"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$APP_PATH/PlugIns/LiquidBoardExtension.appex/Info.plist"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../LiquidBoard-unsigned.ipa Payload
+          cd ..
+          shasum -a 256 LiquidBoard-unsigned.ipa | tee LiquidBoard-unsigned.ipa.sha256
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiquidBoard-unsigned-ipa
+          path: |
+            build/LiquidBoard-unsigned.ipa
+            build/LiquidBoard-unsigned.ipa.sha256
