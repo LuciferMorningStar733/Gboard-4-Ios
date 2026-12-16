@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-test-ipa:
-    runs-on: macos-15
+    runs-on: macos-latest
     permissions:
       contents: write
     steps:
