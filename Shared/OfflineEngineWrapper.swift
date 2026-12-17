@@ -149,3 +149,16 @@ public final class OfflineEngineWrapper {
         }
     }
 }
+
+extension OfflineEngineWrapper {
+    func setLetterCenters(_ keys:[KeySpec]) {
+        let points = keys.filter { $0.id.hasPrefix("char_") }
+            .sorted { $0.id < $1.id }
+            .map { GBPoint(x:Float($0.cx),y:Float($0.cy)) }
+        guard points.count == 26 else { return }
+        queue.async { [weak self] in
+            guard let self, let h = self.handle else { return }
+            points.withUnsafeBufferPointer { gb_engine_set_centers(h,$0.baseAddress,$0.count) }
+        }
+    }
+}

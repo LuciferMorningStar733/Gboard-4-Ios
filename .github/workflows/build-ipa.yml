@@ -62,5 +62,4 @@ jobs:
         with:
           name: simulator-evidence
           path: |
-            build/Simulator.xcresult
             build/captures

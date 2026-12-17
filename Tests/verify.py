@@ -6,9 +6,9 @@ for folder in [app,ext]:
  d=plistlib.loads((folder/'Info.plist').read_bytes())
  assert d['DTPlatformName']=='iphoneos'
  binary=str(folder/d['CFBundleExecutable'])
- subprocess.run(['xcrun','lipo','-verify_arch','arm64',binary],check=True)
+ subprocess.run(['xcrun','lipo',binary,'-verify_arch','arm64'],check=True)
  platform=subprocess.check_output(['xcrun','vtool','-show-build',binary],text=True)
- assert any(line.strip()=='platform IOS' for line in platform.splitlines()),platform
+ assert any(line.upper().split()==['PLATFORM','IOS'] for line in platform.splitlines()),platform
  assert (folder/'layout_spec.json').is_file()
  assert len((folder/'lexicon_en_in.tsv').read_text().splitlines())>=75002
  if folder==app: parent=d['CFBundleIdentifier']

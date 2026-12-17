@@ -39,7 +39,8 @@ public final class KeyboardCanvasView: UIView {
     public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsLayout(); setNeedsDisplay() } }
     public var glassEnabled: Bool = true { didSet { setNeedsDisplay() } }
 
-    private let spec: LayoutSpec
+    private var spec: LayoutSpec { didSet { setNeedsLayout(); setNeedsDisplay() } }
+    func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
     private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint])] = [:]
     private var backspaceTimer: Timer?
     private var swipeTrail: [CGPoint] = []

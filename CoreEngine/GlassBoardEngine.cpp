@@ -550,3 +550,20 @@ bool gb_engine_is_protected_token(const char* token) {
     return token ? glassboard::Engine::is_protected_token(token) : true;
 }
 }
+
+void glassboard::Engine::set_centers(const std::array<glassboard::Point2D,26>& centers) {
+    for (auto p: centers) {
+        if (!(p.x>0 && p.x<1 && p.y>0 && p.y<1)) return;
+    }
+    for(size_t i=0;i<26;++i) key_centers_[char('a'+i)]=centers[i];
+    for(auto& entry:swipe_templates_) {
+        build_swipe_template(lexicon_[entry.word_idx].lower,entry.loc,entry.shape);
+    }
+}
+
+extern "C" void gb_engine_set_centers(GBEngineHandle* engine,const GBPoint* points,size_t count) {
+    if(!engine || !points || count!=26) return;
+    std::array<glassboard::Point2D,26> centers;
+    for(size_t i=0;i<26;++i) centers[i]={points[i].x,points[i].y};
+    engine->impl.set_centers(centers);
+}

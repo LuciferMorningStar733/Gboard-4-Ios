@@ -42,6 +42,7 @@ public:
     void load_builtin_defaults();
     size_t vocabulary_size() const { return lexicon_.size(); }
 
+    void set_centers(const std::array<Point2D,26>& centers);
     void set_flags(bool autocorrect, bool swipe, bool learning);
     void add_personal_word(const std::string& word, bool pinned = false);
     void remove_personal_word(const std::string& word);

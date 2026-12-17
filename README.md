@@ -1,10 +1,10 @@
 # GlassBoard · private source build
 
-The supplied ZIP is the base for this working tree. Its dictionary matches the separately supplied TSV byte for byte. See ATTRIBUTION.md before any distribution. No source was pushed. No signing material, API key, App Group or shared Keychain entitlement is included.
+The supplied ZIP is the base for this working tree. Its dictionary matches the separately supplied TSV byte for byte. See ATTRIBUTION.md before any distribution. The build branch is isolated from the default branch. No signing material, API key, App Group or shared Keychain entitlement is included.
 
 ## Build status
 
-The revised Swift code has not been compiled in this Linux workspace. The pre-existing public Gboard-4-Ios run 49903862890 on acc77a2aec6372f99a325e95cc0a54539e3b3766 failed in GlassBoardTests.swift line 75, checking GachibowliX after two observations. Packaging was skipped. That revision differs from the upload. Its results do not validate this build. The replacement stores observations before promoting at three uses, permits mixed case and tests persistence with a fresh profile. Review the new test after a real Xcode run.
+Consult the GitHub Actions run for this commit for archive and test status. The pre-existing public Gboard-4-Ios run 49903862890 on acc77a2aec6372f99a325e95cc0a54539e3b3766 failed in GlassBoardTests.swift line 75, checking GachibowliX after two observations. Packaging was skipped. That revision differs from the upload. Its results do not validate this build. The replacement stores observations before promoting at three uses, permits mixed case and tests persistence with a fresh profile. Review the new test after a real Xcode run.
 
 The included workflow is build-only. Push the project contents at repository root on a branch matching glassboard-audit-* in an authorized repository, or dispatch the workflow once it is on the default branch. It uses macOS 26, Xcode 26.3 and XcodeGen from Homebrew. It runs the C++ tests, archives for generic iPhoneOS, checks arm64, platform, identifiers, resource files and keyboard principal class, then archives Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex with its host. The unsigned IPA artifact has a SHA-256 and a commit record. The simulator step creates an iPhone 14 Plus using a compatible installed runtime and exports an xcresult plus hosted-controller screenshots. A missing runtime fails that step. Check simulator success before treating the earlier IPA artifact as tested. No Releases or store uploads.
 
@@ -23,6 +23,12 @@ Run bash Tests/verify-local.sh from project root with Bash, a C++17 compiler, Py
 The seed has 76,827 rows. The additional fallback “lets” brings the runtime count to 76,828. The supplied and hand-written cases informed development, including a rule for “teh”. The initial stress run missed seven automatic changes. Requiring a larger lead over competing single edits reduced that to three. See docs/initial-stress.txt and docs/verification.txt. The separate validation used only lowercase non-proper entries above the seed's default frequency, five or more letters, excluding words found in earlier fixture files. It generated one adjacent swap, deletion and neighbouring-key substitution per word, skipping no-ops. See docs/validation.tsv. Seed-derived, isolated synthetic errors favour this algorithm. No comparison to Gboard, personal writing, natural error distribution or end-to-end accuracy is implied.
 
 The Linux native benchmark peaked at 18.53 MiB. The validation process also holds a second lexicon for the baseline and peaked at 23.77 MiB. Timings exclude UIKit, Swift, network, profile hydration, real touch handling and rendering. 8/8 swipe paths are synthetic. The gesture templates are capped at 12,000 frequent words, not the entire seed. No universal iOS memory ceiling is assumed.
+
+## Customise the keyboard
+
+Tap the keyboard gear at rest and choose Customize keys. Drag any key onto another on the same page to swap, or tap the two in sequence. A tap selects a key for width adjustments with − and + where a neighbour can share space. The Symbol menu changes punctuation and operators. Undo and Reset affect the current page. Done returns to settings. Keys keep their own actions and swipe recognition uses the arranged letter centres. The globe remains available above the editor.
+
+Choose a preset and use the slider or stepper for portrait heights from 224 to 344 pt. Landscape scales to fit. Use the keyboard gear for immediate offline changes. The host edits its own profile until transferred.
 
 ## Layout and typing
 
@@ -50,4 +56,4 @@ Suggestions run on a serial worker. Insertions do not wait for the dictionary. T
 
 ## EXPLICITLY NOT DONE
 
-No macOS build of this revision, IPA, IPA checksum, simulator test result or native screenshot. No physical install, SideStore re-signing, entitlement verification, iOS 27 compatibility result, actual width or inset measurement, device memory measurement or tap-to-insert latency. No live API calls, third-party app submission tests or verified upstream license chain. See PHYSICAL_TEST_CARD.md for the single device pass.
+No physical install, SideStore re-signing, entitlement verification, iOS 27 compatibility result, actual width or inset measurement, device memory measurement or tap-to-insert latency. No live API calls, third-party app submission tests or verified upstream license chain. See PHYSICAL_TEST_CARD.md for the single device pass.

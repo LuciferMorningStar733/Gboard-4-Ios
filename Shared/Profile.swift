@@ -3,6 +3,7 @@ import Combine
 
 struct Profile: Codable, Equatable {
     var preset = HeightPreset.compact
+    var customKeys: [String:KeyArrangement]? = nil
     var fine = 0.0
     var glass = true, correct = true, swipe = true, learn = true
     var words: [String:Int] = [:]
@@ -70,7 +71,7 @@ final class LocalProfile: ObservableObject {
         guard code.hasPrefix("GB3-"), code.utf8.count < 200000,
               let data = Data(base64Encoded:String(code.dropFirst(4))),
               let p = try? JSONDecoder().decode(Profile.self, from:data),
-              (-18...24).contains(p.fine), p.words.count <= 512, p.pairs.count <= 768,
+              (-88...96).contains(p.fine), p.validLayouts(LayoutSpec.loadBundled()), p.words.count <= 512, p.pairs.count <= 768,
               p.rejected.count <= 512, p.pins.isSubset(of:Set(p.words.keys)),
               p.words.keys.allSatisfy(Profile.allowed), p.words.values.allSatisfy({ (1...255).contains($0) }),
               p.pairs.keys.allSatisfy({ $0.components(separatedBy:" ").count == 2 && $0.components(separatedBy:" ").allSatisfy(Profile.allowed) }),

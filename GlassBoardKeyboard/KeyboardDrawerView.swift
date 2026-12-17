@@ -48,6 +48,7 @@ struct KeyboardDrawerView: View {
         self.onClose = onClose
     }
 
+    @State private var editingKeys = false
     @State private var snippets: [ClipboardSnippet] = []
     @State private var selectedEmojiTab: Int = 0
     @State private var showGifTab: Bool = false
@@ -65,6 +66,10 @@ struct KeyboardDrawerView: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            if editingKeys {
+                KeyEditor(profile:profile,done:{ editingKeys = false })
+                    .onChange(of:profile.value.customKeys) { _,_ in applySettings() }
+            } else {
             HStack {
                 Text(drawerTitle)
                     .font(.subheadline.weight(.semibold))
@@ -106,7 +111,7 @@ struct KeyboardDrawerView: View {
 
             switch mode {
             case .settings:
-                ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings).padding() }
+                ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true }).padding() }
             case .clipboard:
                 clipboardBody
             case .emojiAndGif:
@@ -115,6 +120,7 @@ struct KeyboardDrawerView: View {
                 translateBody
             case .none:
                 EmptyView()
+            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

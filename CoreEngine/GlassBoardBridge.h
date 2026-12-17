@@ -24,6 +24,7 @@ typedef struct {
 GBEngineHandle* gb_engine_create(const char* lexicon_tsv_path);
 void gb_engine_destroy(GBEngineHandle* engine);
 
+void gb_engine_set_centers(GBEngineHandle* engine, const GBPoint* points, size_t count);
 void gb_engine_set_flags(GBEngineHandle* engine, bool autocorrect, bool swipe, bool learning);
 void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned);
 void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word);

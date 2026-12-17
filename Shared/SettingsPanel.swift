@@ -5,15 +5,36 @@ struct SettingsPanel: View {
     @ObservedObject var profile: LocalProfile
     let transfer: Bool
     let apply: () -> Void
+    var openEditor:(() -> Void)? = nil
+    @State private var editing = false
     @State private var notice = ""
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
-            Picker("Height",selection:$profile.value.preset) {
+            Button {
+                if let openEditor { openEditor() } else { editing.toggle() }
+            } label: {
+                Label("Customize keys",systemImage:"rectangle.3.group")
+            }.buttonStyle(.borderedProminent)
+            if editing {
+                KeyEditor(profile:profile,done:{ editing = false }).frame(height:265)
+            }
+            Picker("Height",selection:Binding(get:{ profile.value.preset },set:{ choice in
+                var value = profile.value
+                value.preset = choice
+                value.fine = 0
+                profile.value = value
+            })) {
                 ForEach(HeightPreset.allCases) { p in Text(p.rawValue.capitalized).tag(p) }
             }.pickerStyle(.segmented)
             HStack {
-                Text("\(Int(profile.value.preset.baseHeightPt + profile.value.fine)) pt")
-                Slider(value:$profile.value.fine,in:-18...24,step:2)
+                let height = Binding<Double>(get:{
+                    min(344,max(224,Double(profile.value.preset.baseHeightPt)+profile.value.fine))
+                },set:{ value in
+                    profile.value.fine = value-Double(profile.value.preset.baseHeightPt)
+                })
+                Text("\(Int(height.wrappedValue)) pt").monospacedDigit().font(.caption)
+                Slider(value:height,in:224...344,step:1).accessibilityLabel("Portrait height")
+                Stepper("Height",value:height,in:224...344,step:1).labelsHidden()
             }
             Toggle("Liquid Glass",isOn:$profile.value.glass)
             Toggle("Autocorrect",isOn:$profile.value.correct)

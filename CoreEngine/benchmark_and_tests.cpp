@@ -132,6 +132,16 @@ int main() {
     std::cout << "Mean suggest latency:       " << suggest_us << " us/token\n";
     std::cout << "Mean swipe decode latency:  " << swipe_us << " us/gesture\n";
 
+    assert(swipe_top1 == int(swipe_targets.size()));
+    std::array<Point2D,26> changed{};
+    for(char c='a';c<='z';++c)changed[c-'a']=key_pt(c);
+    std::swap(changed['h'-'a'],changed['q'-'a']);
+    std::swap(changed['o'-'a'],changed['z'-'a']);
+    eng.set_centers(changed);
+    std::vector<Point2D> gesture;
+    for(char c:std::string("hello")) gesture.push_back(changed[c-'a']);
+    assert(eng.decode_swipe(gesture,340).at(0).word=="hello");
+    std::cout<<"Remapped swipe hello (h/q and o/z swapped) passed\n";
     assert(auto_prec >= 97.0);
     assert(false_corrections == 0);
     std::cout << "ALL 76K-WORD ENGINE TESTS PASSED.\n";

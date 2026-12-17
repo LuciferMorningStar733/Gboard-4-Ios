@@ -39,12 +39,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         isSwipeResult = false
         rebuildToolbar()
     }
+    private var applied:Profile?
     private func applyProfile() {
         let p = profile.value
         activePreset = p.preset
         fineHeightOffset = p.fine
         glassEnabled = p.glass
-        engine.configure(p)
+        if applied?.customKeys != p.customKeys || applied == nil {
+            let resolved = layoutSpec.arranged(p.customKeys)
+            canvasView.updateLayout(resolved)
+            engine.setLetterCenters(resolved.keys(for:.letters))
+        }
+        if applied?.correct != p.correct || applied?.swipe != p.swipe || applied?.learn != p.learn ||
+            applied?.words != p.words || applied?.pins != p.pins || applied?.rejected != p.rejected {
+            engine.configure(p)
+        }
+        applied = p
         canvasView.swipeEnabled = p.swipe
         canvasView.glassEnabled = p.glass
         surface?.rootView = GlassSurfaceBackdrop(glassEnabled:p.glass)
@@ -225,8 +235,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         NSLayoutConstraint.activate([
             host.view.topAnchor.constraint(equalTo: toolbarContainer.bottomAnchor),
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.leadingAnchor.constraint(equalTo: canvasView.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: canvasView.trailingAnchor),
         ])
         host.didMove(toParent: self)
         drawerHost = host
@@ -486,6 +496,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let all = HeightPreset.allCases
         if let idx = all.firstIndex(of: activePreset) {
             activePreset = all[(idx + 1) % all.count]
+            fineHeightOffset = 0
+            profile.value.fine = 0
             profile.value.preset = activePreset
             updateHeightConstraint()
             showToast("Height: \(activePreset.title)")

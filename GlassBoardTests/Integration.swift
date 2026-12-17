@@ -162,3 +162,53 @@ final class NetworkGuards:XCTestCase {
         XCTAssertNil(RelayConfig.decode("http://invalid"))
     }
 }
+
+final class LayoutEditorTests:XCTestCase {
+    @MainActor func testEditorAndSwipe() throws {
+        let spec = LayoutSpec.loadBundled()
+        let fresh = Profile()
+        let name = UUID().uuidString
+        let defaults = UserDefaults(suiteName:name)!
+        defer { defaults.removePersistentDomain(forName:name) }
+        let model = LocalProfile(defaults)
+        model.value.preset = .reference
+        model.value.fine = 13
+        for page in KeyboardPage.allCases {
+            let slots = spec.keys(for:page)
+            var edit = KeyArrangement(slots)
+            XCTAssertEqual(edit.rendered(slots),slots)
+            let from = try XCTUnwrap(slots.firstIndex { $0.id == (page == .letters ? "char_h":"backspace") })
+            let to = try XCTUnwrap(slots.firstIndex { $0.id == (page == .letters ? "char_q":"space") })
+            edit.order.swapAt(from,to)
+            edit.adjust(to,by:0.01,slots:slots)
+            XCTAssertTrue(edit.valid(slots))
+            var layouts = model.value.customKeys ?? [:]
+            layouts[page.rawValue] = edit
+            model.value.customKeys = layouts
+            let restored = LocalProfile(defaults)
+            XCTAssertEqual(restored.value,model.value)
+            let layout = spec.arranged(restored.value.customKeys)
+            let canvas = KeyboardCanvasView(spec:layout)
+            canvas.page = page
+            let key = layout.keys(for:page)[to]
+            for width:CGFloat in [428,820] {
+                let height = spec.resolvedHeight(preset:.reference,fineOffsetPt:13,isLandscape:width>500)
+                XCTAssertEqual(height,width>500 ? 228.54 : 293,accuracy:0.01)
+                canvas.frame = CGRect(x:0,y:0,width:width,height:height)
+                XCTAssertEqual(canvas.keyAt(point:CGPoint(x:key.cx*width,y:key.cy*height))?.id,slots[from].id)
+            }
+            edit.order[to] = edit.order[from]
+            XCTAssertFalse(edit.valid(slots))
+            XCTAssertEqual(edit.rendered(slots),slots)
+            XCTAssertEqual(spec.arranged(fresh.customKeys).keys(for:page),slots)
+        }
+        let engine = OfflineEngineWrapper()
+        let keys = spec.arranged(model.value.customKeys).keys(for:.letters)
+        engine.setLetterCenters(keys)
+        let path = try "hello".map { char -> CGPoint in
+            let key = try XCTUnwrap(keys.first { $0.label == String(char) })
+            return CGPoint(x:key.cx,y:key.cy)
+        }
+        XCTAssertEqual(engine.decodeSwipeSync(points:path,durationMs:330).first?.word,"hello")
+    }
+}
