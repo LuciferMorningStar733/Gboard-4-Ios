@@ -3,6 +3,8 @@ import UIKit
 
 struct ManualAI: View {
     @State private var service = GeminiFixService()
+    @State private var deepl=GeminiFixService(account:"deepl")
+    @State private var useDeepL=false
     @State private var consent = false
     @State private var relay = false
     @State private var address = ""
@@ -12,19 +14,27 @@ struct ManualAI: View {
     @State private var status = ""
     @State private var preview: GeminiFixPreview?
     @State private var nonce = UUID()
+    @State private var network:Task<Void,Never>?
     @State private var running = false
 
     private func stop() {
+        network?.cancel();network=nil
         nonce = UUID()
         service.cancelInFlight()
         preview = nil
         running = false
     }
     var body: some View {
+        DisclosureGroup("Dictation and voice transcription") { VoiceInput(text:$text) }
         Text("Only send public text. Google may use unpaid inputs and outputs to improve products. Human reviewers may read them. Never enter passwords, OTPs or private information. A client key can be extracted from a compromised device.").font(.caption)
         Toggle("Enable manual requests and accept data use",isOn:$consent).onChange(of:consent) { _,_ in stop() }
         if consent {
-            Toggle("Use my HTTPS relay",isOn:$relay).onChange(of:relay) { _,_ in stop(); key = "" }
+            Toggle("DeepL translation",isOn:$useDeepL).onChange(of:useDeepL) { _,_ in stop();relay=false;key="";mode="English" }
+            if useDeepL {
+                ServiceKey(title:"DeepL",service:deepl)
+                Text("Sends the displayed text to DeepL. Use Gemini for Hinglish and unsupported languages.")
+            } else {
+            Toggle("Use my HTTPS relay",isOn:$relay).onChange(of:relay) { _,_ in stop(); key = "";mode="AI Fix" }
             if relay {
                 TextField("HTTPS endpoint",text:$address).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Private relay token • 24+ characters",text:$key)
@@ -43,8 +53,12 @@ struct ManualAI: View {
                     key = ""
                 }
             }
+            }
             Picker("Action",selection:$mode) {
-                Text("AI Fix").tag("AI Fix")
+                if !useDeepL {
+                    Text("AI Fix").tag("AI Fix")
+                    if !relay { ForEach(["Formal","Casual","Rephrase","Shorten"],id:\.self){ Text($0) } }
+                }
                 ForEach(TranslateTargetLanguage.allCases) { lang in Text(lang.rawValue).tag(lang.rawValue) }
             }.onChange(of:mode) { _,_ in stop() }
             TextField("Exact text to send • up to 280 characters, no digits",text:$text,axis:.vertical)
@@ -61,10 +75,14 @@ struct ManualAI: View {
                 running = true
                 preview = nil
                 status = ""
-                Task { @MainActor in
+                network=Task { @MainActor in
                     defer { if nonce == ticket { running = false } }
                     do {
-                        let result = try await service.requestFix(request,target:TranslateTargetLanguage(rawValue:mode))
+                        let result:GeminiFixPreview
+                        if useDeepL,let target=TranslateTargetLanguage(rawValue:mode) {
+                            let translated=try await deepl.deepL(request.snippet,to:target,consent:consent,access:true)
+                            result=GeminiFixPreview(original:request.snippet,suggested:translated,modelUsed:"DeepL",contextFingerprint:ticket.uuidString)
+                        } else {result=try await service.requestFix(request,target:TranslateTargetLanguage(rawValue:mode),action:mode)}
                         if nonce == ticket && text == result.original { preview = result }
                     } catch { if nonce == ticket { status = serviceMessage(error) } }
                 }
@@ -77,7 +95,7 @@ struct ManualAI: View {
                 }
             }
         }
-        Button("Remove app key",role:.destructive) {
+        Button("Remove app Gemini key",role:.destructive) {
             stop()
             service.deleteAPIKeyFromKeychain()
             key = ""

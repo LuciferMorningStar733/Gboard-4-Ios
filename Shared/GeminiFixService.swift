@@ -215,6 +215,43 @@ public final class GeminiFixService {
         !text.contains(where:{ $0.isNumber }) &&
         text.range(of:"(?i)password|passcode|otp|secret|api[_ -]?key|bearer|https?://|@",options:.regularExpression) == nil
     }
+    func deepL(_ text:String,to target:TranslateTargetLanguage,consent:Bool,access:Bool) async throws -> String {
+        guard consent,access else {throw GeminiFixError.disclosureNotAccepted}
+        guard Self.permitted(text),target != .hinglish else {throw GeminiFixError.invalidResponse}
+        guard let secret=loadAPIKeyFromKeychain(),!secret.isEmpty else {throw GeminiFixError.missingCredentials}
+        let host=secret.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
+        var r=URLRequest(url:URL(string:"https://"+host+"/v2/translate")!)
+        r.httpMethod="POST"
+        r.setValue("DeepL-Auth-Key "+secret,forHTTPHeaderField:"Authorization")
+        r.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        r.httpBody=try JSONSerialization.data(withJSONObject:["text":[text],"target_lang":target.isoCode.uppercased()])
+        let (data,response)=try await performRequest(r)
+        let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+        if [429,456].contains(status){throw GeminiFixError.quotaExceeded429}
+        guard status==200 else {throw GeminiFixError.httpStatus(status)}
+        struct Reply:Decodable { struct Item:Decodable { let text:String }; let translations:[Item] }
+        guard let value=try JSONDecoder().decode(Reply.self,from:data).translations.first?.text,!value.isEmpty,value.count<=1000 else {throw GeminiFixError.invalidResponse}
+        return value
+    }
+    func transcribe(_ audio:Data,approved:Bool) async throws -> String {
+        guard approved,!audio.isEmpty,audio.count<=1500000 else {throw GeminiFixError.disclosureNotAccepted}
+        guard let secret=loadAPIKeyFromKeychain(),!secret.isEmpty else {throw GeminiFixError.missingCredentials}
+        var r=URLRequest(url:URL(string:"https://api.openai.com/v1/audio/transcriptions")!)
+        r.httpMethod="POST"
+        let boundary=UUID().uuidString
+        r.setValue("Bearer "+secret,forHTTPHeaderField:"Authorization")
+        r.setValue("multipart/form-data; boundary="+boundary,forHTTPHeaderField:"Content-Type")
+        var body=Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n".utf8)
+        body.append(audio);body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        r.httpBody=body
+        let (data,response)=try await performRequest(r)
+        let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+        if status==429 {throw GeminiFixError.quotaExceeded429}
+        guard status==200 else {throw GeminiFixError.httpStatus(status)}
+        struct Transcript:Decodable {let text:String}
+        return try JSONDecoder().decode(Transcript.self,from:data).text
+    }
+
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(for: request)
@@ -234,5 +271,46 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+struct GIFResult:Decodable,Identifiable {
+    struct Media:Decodable { let url:URL }
+    struct Images:Decodable { let fixed_width_small_still:Media; let fixed_width:Media }
+    let id:String
+    let title:String
+    let images:Images
+    static func allowed(_ url:URL)->Bool {
+        url.scheme=="https" && url.host?.hasSuffix(".giphy.com")==true && url.user==nil
+    }
+}
+extension GeminiFixService {
+    func searchGIF(_ query:String,access:Bool) async throws -> [GIFResult] {
+        guard access,Self.permitted(query),query.count<=48 else {throw GeminiFixError.disclosureNotAccepted}
+        guard let key=loadAPIKeyFromKeychain(),!key.isEmpty else {throw GeminiFixError.missingCredentials}
+        var components=URLComponents(string:"https://api.giphy.com/v1/gifs/search")!
+        components.queryItems=[URLQueryItem(name:"api_key",value:key),URLQueryItem(name:"q",value:query),
+            URLQueryItem(name:"limit",value:"8"),URLQueryItem(name:"rating",value:"pg")]
+        guard let url=components.url else {throw GeminiFixError.invalidResponse}
+        let (data,response)=try await performRequest(URLRequest(url:url))
+        let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+        if status==429 {throw GeminiFixError.quotaExceeded429}
+        guard status==200,data.count<1000000 else {throw GeminiFixError.invalidResponse}
+        struct Results:Decodable {let data:[GIFResult]}
+        return try JSONDecoder().decode(Results.self,from:data).data.filter {
+            GIFResult.allowed($0.images.fixed_width_small_still.url) && GIFResult.allowed($0.images.fixed_width.url)
+        }
+    }
+    func gifBytes(_ url:URL) async throws -> Data {
+        guard GIFResult.allowed(url) else {throw GeminiFixError.invalidResponse}
+        let (stream,response)=try await session.bytes(from:url)
+        guard response.expectedContentLength<4000000 else {throw GeminiFixError.invalidResponse}
+        var data=Data()
+        for try await byte in stream {
+            if data.count>=4000000 {throw GeminiFixError.invalidResponse}
+            data.append(byte)
+        }
+        guard data.starts(with:Data("GIF8".utf8)) else {throw GeminiFixError.invalidResponse}
+        return data
     }
 }

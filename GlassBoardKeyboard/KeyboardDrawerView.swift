@@ -75,6 +75,8 @@ struct KeyboardDrawerView: View {
         [("Recent","clock",recent)] + EmojiCatalog.categories
     }
 
+    @Environment(\.colorScheme) private var scheme
+    private var style:KeyboardTheme {profile.value.options.theme(profile.value.activeTheme,dark:scheme == .dark)}
     var body: some View {
         VStack(spacing: 6) {
             if editingKeys {
@@ -150,10 +152,10 @@ struct KeyboardDrawerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor:profile.value.activeTheme.base))
-        .environment(\.colorScheme,profile.value.activeTheme.isLight ? .light : .dark)
+        .background(Color(uiColor:style.base))
+        .environment(\.colorScheme,style.isLight ? .light : .dark)
         .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 1 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
-        .onDisappear { generation = UUID(); translateService.gemini.cancelInFlight() }
+        .onDisappear { generation = UUID(); translationTask?.cancel(); translateService.gemini.cancelInFlight() }
     }
 
     private var drawerTitle: String {
@@ -272,9 +274,10 @@ struct KeyboardDrawerView: View {
     }
 
     private var gifBody: some View {
-        VStack {
-            Text("Tenor search has closed. Copy a GIF in another app, then use Paste.")
+        ScrollView {
             if hasFullAccess {
+                GIFSearch()
+
                 Button("Capture GIF from clipboard") {
                     guard UIPasteboard.general.contains(pasteboardTypes:["com.compuserve.gif"]),
                           clipboard.captureSystemPasteboardOnTap(hasFullAccess:true) != nil else { onToast("Copy a GIF first"); return }
@@ -292,14 +295,25 @@ struct KeyboardDrawerView: View {
                     }
                 }
             } else { Text("Local GIF capture requires Full Access.") }
-        }.font(.caption).padding()
+        }.font(.caption).padding(.horizontal)
     }
 
+    @State private var useDeepL=false
+    @State private var deepL=GeminiFixService(account:"deepl")
+    @State private var translationTask:Task<Void,Never>?
     private var translateBody: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
                 if !hasFullAccess { Text("Inline translation requires Full Access. Manual translation is also available in GlassBoard.") }
                 else {
+                    Toggle("Use DeepL instead of Gemini",isOn:$useDeepL).disabled(working).onChange(of:useDeepL){ _,_ in translateOutput="";consent=false }
+                    if useDeepL {
+                        Text("Paste a DeepL key into the keyboard Keychain. Clear your clipboard afterwards. Sends the displayed text to DeepL. Availability varies by language. Use Gemini for Hinglish.").font(.caption)
+                        PasteButton(payloadType:String.self){ values in
+                            if let key=values.first,key.count>15,key.count<160,!key.contains(where:{$0.isWhitespace}) {onToast(deepL.saveAPIKeyToKeychain(key) ? "DeepL key saved" : "Keychain unavailable")}
+                        }
+                        Button("Remove DeepL key"){deepL.deleteAPIKeyFromKeychain()}
+                    }
                     Text("Copy a short, non-sensitive line in your app, then tap Load. Do not send passwords or private information. Google may use free-tier inputs and outputs to improve products. Human reviewers may read them.").font(.caption)
                     Button("Load text from clipboard") {
                         consent = false
@@ -312,6 +326,7 @@ struct KeyboardDrawerView: View {
                         ForEach(TranslateTargetLanguage.allCases) { lang in Text(lang.rawValue).tag(lang) }
                     }.disabled(working).onChange(of:translateTarget) { _,_ in translateOutput = "" }
                     Toggle("I agree to send the displayed text",isOn:$consent)
+                    if !useDeepL {
                     Button("Load private relay from local transfer") {
                         guard let code = UIPasteboard.general.string,
                               let config = RelayConfig.decode(code) else { onToast("Copy relay setup from GlassBoard first"); return }
@@ -321,6 +336,8 @@ struct KeyboardDrawerView: View {
                         onToast("Loaded for this session")
                     }.disabled(working)
                     Text(endpoint.isEmpty ? "Use the keyboard Gemini key saved in AI edits, or import your relay." : endpoint).font(.caption)
+                    }
+                    if working { Button("Cancel"){translationTask?.cancel();translateService.gemini.cancelInFlight(); generation=UUID(); working=false} }
                     Button(working ? "Translating…" : "Send for translation") {
                         let service = translateService
                         service.gemini.isEnabled = true
@@ -328,13 +345,16 @@ struct KeyboardDrawerView: View {
                         let ticket = generation
                         working = true
                         translateOutput = ""
-                        Task { @MainActor in
-                            defer { working = false }
+                        translationTask=Task { @MainActor in
+                            defer { if generation==ticket { working = false } }
                             do {
-                                let result = try await service.translate(text:translateStatus,target:translateTarget,hasFullAccess:hasFullAccess)
+                                let result:String
+                                if useDeepL { result=try await deepL.deepL(translateStatus,to:translateTarget,consent:consent,access:hasFullAccess) }
+                                else { result=try await service.translate(text:translateStatus,target:translateTarget,hasFullAccess:hasFullAccess) }
+                                guard !Task.isCancelled else {return}
                                 guard generation == ticket, consent, readyToInsert() else { onToast("Cursor changed. Reopen Translate."); return }
                                 translateOutput = result
-                            } catch { onToast(serviceMessage(error)) }
+                            } catch { if !Task.isCancelled {onToast(serviceMessage(error))} }
                         }
                     }.disabled(working || !consent || translateStatus.isEmpty || !readyToInsert() )
                     if !translateOutput.isEmpty {
@@ -348,5 +368,67 @@ struct KeyboardDrawerView: View {
                 }
             }.padding(.horizontal)
         }
+    }
+}
+
+private struct GIFSearch:View {
+    @State private var service=GeminiFixService(account:"giphy")
+    @State private var query=""
+    @State private var results=[GIFResult]()
+    @State private var work:Task<Void,Never>?
+    @State private var message=""
+    func cancel(){work?.cancel();work=nil}
+    var body:some View {
+        VStack {
+            DisclosureGroup("Powered by GIPHY • API setup") {
+                Text("Paste your GIPHY API key to save in the keyboard Keychain. Overwrite the clipboard afterwards. Search sends only your displayed query to GIPHY. Never paste sensitive data.")
+                PasteButton(payloadType:String.self){ values in
+                    if let k=values.first,k.count>15,k.count<150,!k.contains(where:{$0.isWhitespace}) {
+                        message=service.saveAPIKeyToKeychain(k) ? "Key saved" : "Keychain unavailable"
+                    }
+                }
+                Button("Remove GIPHY key",role:.destructive){cancel();service.deleteAPIKeyFromKeychain();results=[];message=""}
+            }
+            HStack {
+                PasteButton(payloadType:String.self){items in
+                    cancel();results=[];query=""
+                    if let value=items.first,value.count<=48,GeminiFixService.permitted(value){query=value}
+                    else {message="Paste up to 48 non-sensitive characters, without numbers."}
+                }
+                Text(query.isEmpty ? "Paste search words" : query)
+                if work != nil {Button("Cancel"){cancel()}}
+                else {Button("Search GIPHY"){
+                    work=Task { @MainActor in
+                        do {
+                            let found=try await service.searchGIF(query,access:true)
+                            guard !Task.isCancelled else {return}
+                            results=found;message=found.isEmpty ? "No matches" : "Tap to copy"
+                        } catch {if !Task.isCancelled {message=serviceMessage(error)}}
+                        if !Task.isCancelled {work=nil}
+                    }
+                }.disabled(query.isEmpty)}
+            }
+            Text(message)
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(results){item in
+                        Button {
+                            work=Task { @MainActor in
+                                do {
+                                    let data=try await service.gifBytes(item.images.fixed_width.url)
+                                    guard !Task.isCancelled else {return}
+                                    UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
+                                    message="GIF copied — tap Paste"
+                                } catch {if !Task.isCancelled {message=serviceMessage(error)}}
+                                if !Task.isCancelled {work=nil}
+                            }
+                        } label: {
+                            AsyncImage(url:item.images.fixed_width_small_still.url){image in image.resizable().scaledToFit()} placeholder:{Text(item.title).lineLimit(2)}
+                                .frame(width:85,height:60).accessibilityLabel(item.title)
+                        }.disabled(work != nil)
+                    }
+                }
+            }
+        }.onDisappear {cancel()}
     }
 }

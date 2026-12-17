@@ -19,7 +19,7 @@ struct ContentView: View {
             page("Style","slider.horizontal.3",[.style,.effects],2)
             page("Tools","wrench.and.screwdriver",[.bar],3)
             page("GlassBoard","gearshape",[.data],4)
-        }.preferredColorScheme(look==0 ? nil : (look==1 ? .light : .dark))
+        }.background(LinkedSettings(profile:profile)).preferredColorScheme(look==0 ? nil : (look==1 ? .light : .dark))
     }
     private func page(_ title:String,_ icon:String,_ groups:[ControlGroup],_ index:Int)->some View {
         NavigationStack {

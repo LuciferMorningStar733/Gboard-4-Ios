@@ -13,7 +13,15 @@ struct SettingsPanel: View {
         VStack(alignment:.leading,spacing:10) {
             if openEditor != nil {
                 ForEach(ControlGroup.allCases) { group in
-                    DisclosureGroup(group.rawValue) { Controls(profile:profile,group:group) }
+                    DisclosureGroup(group.rawValue) {
+                        Controls(profile:profile,group:group)
+                        if transfer && group == .data {
+                            Button("Copy counts and tap map for 60 seconds") {
+                                UIPasteboard.general.setItems([["public.utf8-plain-text":Metrics.shared.value.export]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(60)])
+                                notice="Statistics copied locally"
+                            }.buttonStyle(.bordered)
+                        }
+                    }
                 }
             }
             AppearanceSettings(profile:profile)

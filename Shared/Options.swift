@@ -77,7 +77,8 @@ extension Profile {
         var pages = configured.pages
         // Only the letters page collapses. Keep all digits available via ?123.
         guard let source = pages["letters"] else { return configured }
-        let keys = source.keys.filter { $0.kind != "digit" }
+        let kept = source.keys.filter { $0.kind != "digit" }
+        let keys = kept.contains(where:{$0.y<0.30}) ? spec.keys(for:.letters).filter{$0.kind != "digit"} : kept
         guard let top = keys.map(\.y).min(), top>0.30 else { return configured }
         let scale = (1-0.18)/(1-top)
         let moved = keys.map { k in
@@ -157,5 +158,25 @@ final class Metrics:ObservableObject {
     }
     func resetMap(){
         value.keys=[:]; value.letters=TapCloud(); save()
+    }
+}
+
+extension LocalCounts {
+    var export:String {
+        "GBMap-"+((try? JSONEncoder().encode(self)) ?? Data()).base64EncodedString()
+    }
+    static func read(_ code:String)->LocalCounts? {
+        guard code.hasPrefix("GBMap-"),code.utf8.count<100000,
+              let data=Data(base64Encoded:String(code.dropFirst(6))),
+              let value=try? JSONDecoder().decode(Self.self,from:data),
+              [value.taps,value.swipes,value.words,value.corrections,value.undos,value.stalls,value.launches].allSatisfy({(0...1000000000).contains($0)}),
+              (0...10000000).contains(value.worst),value.keys.count<=27 else { return nil }
+        let ids=Set(LayoutSpec.loadBundled().keys(for:.letters).map(\.id))
+        guard Set(value.keys.keys).isSubset(of:ids) else {return nil}
+        for cloud in Array(value.keys.values)+[value.letters] {
+            guard abs(cloud.x)<=0.61,abs(cloud.y)<=0.61,(0...1000000000).contains(cloud.count),
+                  cloud.bins.allSatisfy({(0...168).contains($0.key) && (1...1000000000).contains($0.value)}) else {return nil}
+        }
+        return value
     }
 }

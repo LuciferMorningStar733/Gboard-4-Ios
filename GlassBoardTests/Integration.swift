@@ -583,3 +583,36 @@ final class RedlineTests:XCTestCase {
         XCTAssertTrue(profile.value.options.period)
     }
 }
+
+extension RedlineTests {
+    func testProviderGuards() async {
+        let service=GeminiFixService(account:UUID().uuidString)
+        do { _=try await service.deepL("hello",to:.hindi,consent:true,access:false);XCTFail() }
+        catch { XCTAssertEqual(error as? GeminiFixError,.disclosureNotAccepted) }
+        do { _=try await service.transcribe(Data([1]),approved:false);XCTFail() }
+        catch { XCTAssertEqual(error as? GeminiFixError,.disclosureNotAccepted) }
+        do { _=try await service.searchGIF("hello",access:false);XCTFail() }
+        catch { XCTAssertEqual(error as? GeminiFixError,.disclosureNotAccepted) }
+        do { _=try await service.searchGIF("hello",access:true);XCTFail() }
+        catch { XCTAssertEqual(error as? GeminiFixError,.missingCredentials) }
+        XCTAssertFalse(GIFResult.allowed(URL(string:"https://media.giphy.com.example.org/foo")!))
+        XCTAssertTrue(GIFResult.allowed(URL(string:"https://media.giphy.com/foo")!))
+    }
+    @MainActor func testCalibratedHit() throws {
+        let spec=LayoutSpec.loadBundled()
+        let canvas=KeyboardCanvasView(spec:spec)
+        canvas.frame=CGRect(x:0,y:0,width:428,height:280)
+        let original=Metrics.shared.value
+        defer {Metrics.shared.value=original}
+        var map=LocalCounts()
+        map.accept(Array(repeating:TapPoint(id:"char_w",x:0.3,y:0),count:35))
+        Metrics.shared.value=try XCTUnwrap(LocalCounts.read(map.export))
+        let e=try XCTUnwrap(spec.keys(for:.letters).first{$0.id=="char_e"})
+        let r=e.rect(in:canvas.bounds)
+        let near=CGPoint(x:r.minX+1,y:r.midY)
+        XCTAssertEqual(canvas.calibrated(near)?.id,"char_e")
+        canvas.options.adapt=true
+        XCTAssertEqual(canvas.calibrated(near)?.id,"char_w")
+        XCTAssertEqual(canvas.calibrated(CGPoint(x:r.midX,y:r.midY))?.id,"char_e")
+    }
+}

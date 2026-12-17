@@ -535,7 +535,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             break
         }
 
-        let before=inputProxy.documentContextBeforeInput ?? ""
+        let before=profile.value.options.capitalize ? (inputProxy.documentContextBeforeInput ?? "") : ""
         let cap=profile.value.options.capitalize && currentToken.isEmpty && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
             (before.isEmpty || before.hasSuffix("\n") || [". ","! ","? "].contains(where:before.hasSuffix))
         let ch = (key.kind == "char" && (canvasView.shiftState > 0 || cap)) ? key.label.uppercased() : key.label

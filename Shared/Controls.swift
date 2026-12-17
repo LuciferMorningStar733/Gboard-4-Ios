@@ -86,8 +86,8 @@ struct Controls:View {
                 Picker("Light and dark",selection:opt.mode) {
                     ForEach(Mode.allCases,id:\.self){Text($0.rawValue).tag($0)}
                 }
-                Toggle("Native colours and font",isOn:opt.native)
-                Toggle("Custom key tint",isOn:opt.custom)
+                Toggle("Native colours and font",isOn:opt.native).onChange(of:profile.value.options.native){_,on in if on {profile.value.options.custom=false}}
+                Toggle("Custom key tint",isOn:opt.custom).onChange(of:profile.value.options.custom){_,on in if on {profile.value.options.native=false}}
                 if profile.value.options.custom {
                     Slider(value:opt.hue,in:0...1).tint(Color(hue:profile.value.options.hue,saturation:0.83,brightness:0.9))
                     .accessibilityLabel("Tint hue")
@@ -124,6 +124,7 @@ struct Controls:View {
 struct TapReport:View {
     @ObservedObject var profile:LocalProfile
     @ObservedObject private var metrics=Metrics.shared
+    @State private var status=""
     @State private var dots=false
     private let layout=LayoutSpec.loadBundled()
     private func offsetText(_ space:Bool)->String {
@@ -134,6 +135,15 @@ struct TapReport:View {
         let data=metrics.value
         let keys=profile.value.layout(layout).keys(for:.letters).filter{$0.kind == "char" || $0.id=="space"}
         VStack(alignment:.leading,spacing:10){
+            if Bundle.main.bundleURL.pathExtension=="app" {
+                Text("Import the keyboard’s local counts here or view them live from its gear.").font(.caption)
+                Button("Import copied statistics") {
+                    if let data=LocalCounts.read(UIPasteboard.general.string ?? "") {
+                        metrics.value=data;metrics.save();status="Snapshot imported"
+                    } else {status="Copy statistics in the keyboard first."}
+                }
+            }
+            Text(status)
             Text("Where you tap").font(.headline)
             Picker("Display",selection:$dots){Text("Keys").tag(false);Text("Taps").tag(true)}.pickerStyle(.segmented)
             Canvas { ctx,size in
