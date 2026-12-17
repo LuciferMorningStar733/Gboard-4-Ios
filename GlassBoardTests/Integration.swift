@@ -155,6 +155,13 @@ final class Integration: XCTestCase {
         }
         canvas.page = .letters
         shot("Compact",height:248)
+        doc.selectedText="could you help me improve this message"
+        board.selectionDidChange(nil)
+        let tools=board.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UIStackView }.first
+        XCTAssertEqual(tools?.arrangedSubviews.compactMap{ ($0 as? UIButton)?.currentTitle }.prefix(3).map{$0},["Enhance","Professional","Geeky 🤓"])
+        shot("Enhance",height:248)
+        doc.selectedText=nil
+        board.selectionDidChange(nil)
         board.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UIStackView }.first?.arrangedSubviews.first.map { ($0 as? UIButton)?.sendActions(for:.touchUpInside) }
         board.selectForTest(.height)
         shot("Letters",height:280)
@@ -743,5 +750,59 @@ extension RedlineTests {
         let next=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="you"})
         next.sendActions(for:.touchUpInside)
         XCTAssertEqual(doc.text,"the thank you ")
+    }
+}
+private final class RewriteStub:URLProtocol {
+    override class func canInit(with request:URLRequest)->Bool {true}
+    override class func canonicalRequest(for request:URLRequest)->URLRequest {request}
+    override func startLoading(){
+        let url=request.url!
+        let json:String
+        if url.path.hasSuffix("/models"){
+            json = #"{"models":[{"name":"models/flash-test","supportedGenerationMethods":["generateContent"]}]}"#
+        } else {
+            json = #"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"not output"},{"text":"Hello, "},{"text":"world! 🤓"}]}}]}"#
+        }
+        client?.urlProtocol(self,didReceive:HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading(){}
+}
+
+extension Integration {
+    @MainActor func testSpaceBeforeFinalEcho() async throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for moved in [false,true] {
+            let doc=Document(),board=KeyboardViewController()
+            let name=UUID().uuidString
+            let defaults=UserDefaults(suiteName:name)!
+            defer {defaults.removePersistentDomain(forName:name)}
+            board.useTestDefaults(defaults)
+            board.testProxy=doc
+            board.loadViewIfNeeded()
+            for id in ["char_t","char_e","char_h","space"] {
+                if id=="char_h" {doc.reportsLater=true}
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            }
+            XCTAssertEqual(doc.text,"teh ")
+            doc.acknowledge()
+            if moved {doc.text="other teh "}
+            try await Task.sleep(nanoseconds:40_000_000)
+            XCTAssertEqual(doc.text,moved ? "other teh " : "the ")
+        }
+    }
+    func testLongSelectionAgainstSimulatedProvider() async throws {
+        let cfg=URLSessionConfiguration.ephemeral
+        cfg.protocolClasses=[RewriteStub.self]
+        let service=GeminiFixService(session:URLSession(configuration:cfg))
+        service.isEnabled=true
+        service.freeTierDisclosureAccepted=true
+        let message=String(repeating:"hello freinds i need help ",count:140)
+        for tone in ["Geeky","Professional","Enhance"]{
+            let result=try await service.requestFix(.init(snippet:message,contextFingerprint:"selection"),overrideKey:UUID().uuidString,action:tone)
+            XCTAssertEqual(result.suggested,"Hello, world! 🤓")
+            XCTAssertEqual(result.original,message)
+        }
     }
 }

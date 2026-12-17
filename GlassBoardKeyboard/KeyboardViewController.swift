@@ -671,8 +671,35 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if offset != 0 { inputProxy.adjustTextPosition(byCharacterOffset:offset) }
     }
 
+    // Some proxies acknowledge the last letter only after Space. Insert the
+    // space immediately and allow one main-loop turn for that exact echo.
+    private func boundaryDuringEcho()->Bool {
+        guard let expected=stamp, let previous=pendingEcho,
+              expected != previous, cursor()==previous, expected.permits(currentToken),
+              let replacement=correction(for:currentToken,previous:previousWordBeforeCurrentToken()) else {return false}
+        let typed=currentToken
+        let spaced=expected.appending(" ")
+        resetEditing()
+        let ticket=generation
+        inputProxy.insertText(" ")
+        DispatchQueue.main.async { [weak self] in
+            guard let self,self.generation==ticket,self.cursor()==spaced,
+                  self.profile.value.correct,self.proseField,self.activeDrawer == .none,
+                  self.floating==nil,self.pendingEcho==nil else {return}
+            let prefix=String(expected.before.dropLast(typed.count))
+            self.resetEditing()
+            for _ in 0...typed.count {self.inputProxy.deleteBackward()}
+            self.inputProxy.insertText(replacement+" ")
+            self.undoStamp=CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement+" ")
+            self.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:" ",contextFingerprint:self.currentContextFingerprint())
+            self.count{$0.words+=1;$0.corrections+=1;$0.taps+=1}
+            self.predictNext(replacement)
+        }
+        return true
+    }
     public func canvasDidTapKey(_ key: KeySpec) {
         if let draft {liveKey(key,draft);return}
+        if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){return}
         if stamp != nil && stamp != cursor() { resetEditing() }
         if let period=pendingPeriod {
             pendingPeriod=nil

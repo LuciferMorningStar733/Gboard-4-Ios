@@ -99,7 +99,7 @@ struct KeyboardDrawerView: View {
                             snippets = clipboard.loadSnippets()
                             onToast(item.kind == .image ? "Captured image from clipboard" : "Captured text")
                         } else {
-                            onToast(hasFullAccess ? "Clipboard empty" : "Enable Full Access for system clipboard")
+                            onToast(hasFullAccess ? "Empty, sensitive or unavailable" : "Enable Full Access for system clipboard")
                         }
                     }
                     .font(.caption.weight(.medium))
@@ -130,14 +130,20 @@ struct KeyboardDrawerView: View {
             switch mode {
             case .tools:
                 ScrollView {
-                    Button(action:settings){Label("Keyboard settings",systemImage:"gearshape")}.buttonStyle(.bordered)
-                    LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3)) {
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:7),count:3),spacing:7) {
                         ForEach(BoardTool.allCases,id:\.self) { tool in
                             Button { selectTool(tool) } label: {
-                                VStack { Image(systemName:tool.symbol); Text(tool.rawValue).font(.caption) }.frame(maxWidth:.infinity)
-                            }.buttonStyle(.bordered)
+                                VStack(spacing:5) {
+                                    Image(systemName:tool.symbol).font(.system(size:18,weight:.medium))
+                                        .foregroundStyle(tool == .ai ? Color.indigo : Color.primary)
+                                    Text(tool.rawValue).font(.caption.weight(.medium)).lineLimit(1)
+                                }.frame(maxWidth:.infinity,minHeight:56)
+                                .background(.thinMaterial,in:RoundedRectangle(cornerRadius:15))
+                                .overlay(RoundedRectangle(cornerRadius:15).stroke(.white.opacity(0.22),lineWidth:0.6))
+                            }.buttonStyle(.plain)
                         }
-                    }.padding(.horizontal)
+                        Button(action:settings){Label("Settings",systemImage:"gearshape").font(.caption.weight(.medium))}
+                    }.padding(.horizontal,9)
                 }
             case .personal:
                 ScrollView { PersonalTools(profile:profile,access:hasFullAccess,insert:onInsertText).padding() }
@@ -194,7 +200,7 @@ struct KeyboardDrawerView: View {
                 VStack(spacing: 6) {
                     Text("No saved clipboard items yet.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("Tap Capture to grab text or an image from iOS Clipboard (Full Access), or save snippets in GlassBoard app.")
+                    Text("Copy text or an image, then tap Capture. For screenshots, use Copy in the screenshot preview.")
                         .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .padding()
@@ -317,6 +323,64 @@ struct KeyboardDrawerView: View {
     @State private var useDeepL=false
     @State private var deepL=GeminiFixService(account:"deepl")
     @State private var translationTask:Task<Void,Never>?
+    @ViewBuilder private var manualTranslation:some View {
+        Toggle("Use DeepL instead of Gemini",isOn:$useDeepL).disabled(working).onChange(of:useDeepL){ _,_ in translateOutput="";consent=false }
+        if useDeepL {
+            Text("Paste a DeepL key into the keyboard Keychain. Clear your clipboard afterwards. Sends the displayed text to DeepL. Availability varies by language. Use Gemini for Hinglish.").font(.caption)
+            PasteButton(payloadType:String.self){ values in
+                if let key=values.first,key.count>15,key.count<160,!key.contains(where:{$0.isWhitespace}) {onToast(deepL.saveAPIKeyToKeychain(key) ? "DeepL key saved" : "Keychain unavailable")}
+            }
+            Button("Remove DeepL key"){deepL.deleteAPIKeyFromKeychain()}
+        }
+        Button("Load text from clipboard") {
+            consent = false
+            translateOutput = ""
+            translateStatus = UIPasteboard.general.string ?? ""
+            if !GeminiFixService.permitted(translateStatus) { translateStatus = ""; onToast("Use 1–280 characters without numbers or secrets") }
+        }.disabled(working)
+        Text(translateStatus).foregroundStyle(Color.primary)
+        Toggle("I agree to send the displayed text",isOn:$consent)
+        if !useDeepL {
+        Button("Load private relay from local transfer") {
+            guard let code = UIPasteboard.general.string,
+                  let config = RelayConfig.decode(code) else { onToast("Copy relay setup from GlassBoard first"); return }
+            translateService.gemini.relayEndpointURL = config.url
+            translateService.gemini.relayToken = config.token
+            endpoint = config.url.absoluteString
+            onToast("Loaded for this session")
+        }.disabled(working)
+        Text(endpoint.isEmpty ? "Use the keyboard Gemini key saved in AI edits, or import your relay." : endpoint).font(.caption)
+        }
+        if working { Button("Cancel"){translationTask?.cancel();translateService.gemini.cancelInFlight(); generation=UUID(); working=false} }
+        Button(working ? "Translating…" : "Send for translation") {
+            let service = translateService
+            service.gemini.isEnabled = true
+            service.gemini.freeTierDisclosureAccepted = consent
+            let ticket = generation
+            working = true
+            translateOutput = ""
+            translationTask=Task { @MainActor in
+                defer { if generation==ticket { working = false } }
+                do {
+                    let result:String
+                    if useDeepL { result=try await deepL.deepL(translateStatus,to:translateTarget,consent:consent,access:hasFullAccess) }
+                    else { result=try await service.translate(text:translateStatus,target:translateTarget,hasFullAccess:hasFullAccess) }
+                    guard !Task.isCancelled else {return}
+                    guard generation == ticket, consent, readyToInsert() else { onToast("Cursor changed. Reopen Translate."); return }
+                    translateOutput = result
+                } catch { if !Task.isCancelled {onToast(serviceMessage(error))} }
+            }
+        }.disabled(working || !consent || translateStatus.isEmpty || !readyToInsert() )
+        if !translateOutput.isEmpty {
+            Text(translateOutput)
+            Button("Insert") {
+                guard readyToInsert() else { onToast("Cursor changed"); return }
+                onInsertText(translateOutput)
+                onClose()
+            }
+        }
+    }
+
     private var translateBody: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
@@ -337,63 +401,7 @@ struct KeyboardDrawerView: View {
                         }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(working)
                     } else {Button("Connect Gemini"){selectTool(.ai)}}
                     DisclosureGroup("Paste, DeepL or private relay") {
-                    Toggle("Use DeepL instead of Gemini",isOn:$useDeepL).disabled(working).onChange(of:useDeepL){ _,_ in translateOutput="";consent=false }
-                    if useDeepL {
-                        Text("Paste a DeepL key into the keyboard Keychain. Clear your clipboard afterwards. Sends the displayed text to DeepL. Availability varies by language. Use Gemini for Hinglish.").font(.caption)
-                        PasteButton(payloadType:String.self){ values in
-                            if let key=values.first,key.count>15,key.count<160,!key.contains(where:{$0.isWhitespace}) {onToast(deepL.saveAPIKeyToKeychain(key) ? "DeepL key saved" : "Keychain unavailable")}
-                        }
-                        Button("Remove DeepL key"){deepL.deleteAPIKeyFromKeychain()}
-                    }
-
-                    Button("Load text from clipboard") {
-                        consent = false
-                        translateOutput = ""
-                        translateStatus = UIPasteboard.general.string ?? ""
-                        if !GeminiFixService.permitted(translateStatus) { translateStatus = ""; onToast("Use 1–280 characters without numbers or secrets") }
-                    }.disabled(working)
-                    Text(translateStatus).foregroundStyle(Color.primary)
-
-                    Toggle("I agree to send the displayed text",isOn:$consent)
-                    if !useDeepL {
-                    Button("Load private relay from local transfer") {
-                        guard let code = UIPasteboard.general.string,
-                              let config = RelayConfig.decode(code) else { onToast("Copy relay setup from GlassBoard first"); return }
-                        translateService.gemini.relayEndpointURL = config.url
-                        translateService.gemini.relayToken = config.token
-                        endpoint = config.url.absoluteString
-                        onToast("Loaded for this session")
-                    }.disabled(working)
-                    Text(endpoint.isEmpty ? "Use the keyboard Gemini key saved in AI edits, or import your relay." : endpoint).font(.caption)
-                    }
-                    if working { Button("Cancel"){translationTask?.cancel();translateService.gemini.cancelInFlight(); generation=UUID(); working=false} }
-                    Button(working ? "Translating…" : "Send for translation") {
-                        let service = translateService
-                        service.gemini.isEnabled = true
-                        service.gemini.freeTierDisclosureAccepted = consent
-                        let ticket = generation
-                        working = true
-                        translateOutput = ""
-                        translationTask=Task { @MainActor in
-                            defer { if generation==ticket { working = false } }
-                            do {
-                                let result:String
-                                if useDeepL { result=try await deepL.deepL(translateStatus,to:translateTarget,consent:consent,access:hasFullAccess) }
-                                else { result=try await service.translate(text:translateStatus,target:translateTarget,hasFullAccess:hasFullAccess) }
-                                guard !Task.isCancelled else {return}
-                                guard generation == ticket, consent, readyToInsert() else { onToast("Cursor changed. Reopen Translate."); return }
-                                translateOutput = result
-                            } catch { if !Task.isCancelled {onToast(serviceMessage(error))} }
-                        }
-                    }.disabled(working || !consent || translateStatus.isEmpty || !readyToInsert() )
-                    if !translateOutput.isEmpty {
-                        Text(translateOutput)
-                        Button("Insert") {
-                            guard readyToInsert() else { onToast("Cursor changed"); return }
-                            onInsertText(translateOutput)
-                            onClose()
-                        }
-                    }
+                        manualTranslation
                     }
                 }
             }.padding(.horizontal)
