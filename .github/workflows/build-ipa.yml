@@ -1,85 +1,66 @@
-name: Build & Test GlassBoard IPA
-
+name: GlassBoard device and simulator
 on:
   push:
-    branches: [ main, glassboard-v2 ]
+    branches: ['glassboard-audit-*']
   workflow_dispatch:
-
+permissions:
+  contents: read
 jobs:
-  build-test-ipa:
-    runs-on: macos-latest
-    permissions:
-      contents: write
+  package:
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Select Xcode & Install XcodeGen
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Prepare project
         run: |
           xcodebuild -version
-          brew install xcodegen
-
-      - name: Run C++17 Offline Engine Benchmark
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen --version
+          xcodegen generate
+          mkdir -p build
+          git rev-parse HEAD > build/commit.txt
+      - name: Test offline engine
+        run: bash Tests/run.sh | tee build/native.log
+        shell: bash
+      - name: Build iPhoneOS only
         run: |
-          clang++ -std=c++17 -O2 CoreEngine/GlassBoardEngine.cpp CoreEngine/benchmark_and_tests.cpp -o run_engine_bench
-          ./run_engine_bench
-
-      - name: Generate Xcode Project
-        run: xcodegen generate
-
-      - name: Run Unit Tests on Available iPhone Simulator
-        run: |
-          DEST=$(xcrun simctl list devices available | grep -E "iPhone (14|15|16|17) (Plus|Pro Max)" | head -n 1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
-          if [ -z "$DEST" ]; then
-            DEST=$(xcrun simctl list devices available | grep "iPhone" | head -n 1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
-          fi
-          echo "Using Simulator UDID: $DEST"
-          xcodebuild test \
-            -project GlassBoard.xcodeproj \
-            -scheme GlassBoard \
-            -destination "platform=iOS Simulator,id=$DEST" \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Build Unsigned iPhoneOS Archive (App + Keyboard Extension)
-        run: |
-          xcodebuild archive \
-            -project GlassBoard.xcodeproj \
-            -scheme GlassBoard \
-            -sdk iphoneos \
-            -configuration Release \
-            -archivePath build/GlassBoard.xcarchive \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-
-      - name: Verify Extension Bundle & Package Re-Signable IPA
-        run: |
-          APP_PATH="build/GlassBoard.xcarchive/Products/Applications/GlassBoard.app"
-          APPEX_PATH="$APP_PATH/PlugIns/GlassBoardKeyboard.appex"
-          test -d "$APPEX_PATH"
-          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$APPEX_PATH/Info.plist" | grep -q "com.apple.keyboard-service"
-          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPrincipalClass" "$APPEX_PATH/Info.plist"
-          mkdir -p build/ipa/Payload
-          cp -R "$APP_PATH" build/ipa/Payload/
-          cd build/ipa && zip -r ../GlassBoard-unsigned.ipa Payload
-          cd .. && shasum -a 256 GlassBoard-unsigned.ipa > GlassBoard-unsigned.ipa.sha256
-          cat GlassBoard-unsigned.ipa.sha256
-
-      - name: Upload Unsigned Re-Signable IPA Artifact
-        uses: actions/upload-artifact@v4
+          xcodebuild -project GlassBoard.xcodeproj -scheme GlassBoard -configuration Release \
+            -destination 'generic/platform=iOS' -sdk iphoneos -archivePath build/GlassBoard.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
+          cd build
+          mkdir Payload
+          ditto GlassBoard.xcarchive/Products/Applications/GlassBoard.app Payload/GlassBoard.app
+          python3 ../Tests/verify.py
+          zip -qry GlassBoard-unsigned.ipa Payload
+          unzip -tq GlassBoard-unsigned.ipa
+          shasum -a 256 GlassBoard-unsigned.ipa | tee GlassBoard-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
         with:
           name: GlassBoard-unsigned-ipa
           path: |
-            build/GlassBoard-unsigned.ipa
-            build/GlassBoard-unsigned.ipa.sha256
-
-      - name: Publish GitHub Release (Mobile Download)
-        uses: softprops/action-gh-release@v2
+            build/*.ipa
+            build/*.sha256
+            build/commit.txt
+            build/native.log
+          if-no-files-found: error
+      - name: Create iPhone 14 Plus and run hosted XCTests
+        run: |
+          python3 Tests/simulator.py > build/udid
+          UDID=$(cat build/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" \
+            -resultBundlePath build/Simulator.xcresult -parallel-testing-enabled NO
+          xcrun xcresulttool export attachments --path build/Simulator.xcresult --output-path build/captures
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          tag_name: glassboard-v2-build-${{ github.run_number }}
-          name: GlassBoard iOS IPA (Build ${{ github.run_number }})
-          body: |
-            Re-signable unsigned iOS IPA for SideStore (`Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex` verified).
-            Commit: `${{ github.sha }}`
-          files: |
-            build/GlassBoard-unsigned.ipa
-            build/GlassBoard-unsigned.ipa.sha256
+          name: simulator-evidence
+          path: |
+            build/Simulator.xcresult
+            build/captures

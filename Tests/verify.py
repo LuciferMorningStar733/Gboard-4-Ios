@@ -1,0 +1,21 @@
+from pathlib import Path
+import plistlib,subprocess
+app=Path("Payload/GlassBoard.app")
+ext=app/"PlugIns/GlassBoardKeyboard.appex"
+for folder in [app,ext]:
+ d=plistlib.loads((folder/'Info.plist').read_bytes())
+ assert d['DTPlatformName']=='iphoneos'
+ binary=str(folder/d['CFBundleExecutable'])
+ subprocess.run(['xcrun','lipo','-verify_arch','arm64',binary],check=True)
+ platform=subprocess.check_output(['xcrun','vtool','-show-build',binary],text=True)
+ assert any(line.strip()=='platform IOS' for line in platform.splitlines()),platform
+ assert (folder/'layout_spec.json').is_file()
+ assert len((folder/'lexicon_en_in.tsv').read_text().splitlines())>=75002
+ if folder==app: parent=d['CFBundleIdentifier']
+ else:
+  assert d['CFBundleIdentifier'].startswith(parent+'.')
+  info=d['NSExtension']
+  assert info['NSExtensionPointIdentifier']=='com.apple.keyboard-service'
+  assert info['NSExtensionPrincipalClass']=='GlassBoardKeyboard.KeyboardViewController'
+  assert info['NSExtensionAttributes']['RequestsOpenAccess']
+ print(binary,d['CFBundleIdentifier'],'arm64 iPhoneOS verified')

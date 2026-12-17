@@ -2,22 +2,81 @@ import UIKit
 import SwiftUI
 
 public final class KeyboardViewController: UIInputViewController, KeyboardCanvasDelegate {
+    #if DEBUG
+    var testProxy: UITextDocumentProxy?
+    var testCanvas: KeyboardCanvasView { canvasView }
+    var testSuggestions: [SuggestionItem] { suggestions }
+    #endif
+    private var inputProxy: UITextDocumentProxy {
+        #if DEBUG
+        if let mock = testProxy { return mock }
+        #endif
+        return textDocumentProxy
+    }
     private let layoutSpec = LayoutSpec.loadBundled()
     private let engine = OfflineEngineWrapper()
     private let clipboard = LocalClipboardStore()
     private let gemini = GeminiFixService()
-    private let tenor = TenorGIFService()
+    private let profile = LocalProfile()
+    private var stamp: CursorStamp?
+    private var generation = 0
+    private var surface: UIHostingController<GlassSurfaceBackdrop>?
+    private var undoStamp: CursorStamp?
+    private var isSwipeResult = false
+
+    private func cursor() -> CursorStamp? {
+        let proxy = inputProxy
+        guard proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else { return nil }
+        return CursorStamp(id:proxy.documentIdentifier,before:String(before.suffix(96)),after:proxy.documentContextAfterInput.map { String($0.prefix(32)) })
+    }
+    private func resetEditing() {
+        generation += 1
+        stamp = nil
+        lastAutoUndo = nil
+        undoStamp = nil
+        currentToken = ""
+        suggestions = []
+        isSwipeResult = false
+        rebuildToolbar()
+    }
+    private func applyProfile() {
+        let p = profile.value
+        activePreset = p.preset
+        fineHeightOffset = p.fine
+        glassEnabled = p.glass
+        engine.configure(p)
+        canvasView.swipeEnabled = p.swipe
+        canvasView.glassEnabled = p.glass
+        surface?.rootView = GlassSurfaceBackdrop(glassEnabled:p.glass)
+        updateHeightConstraint()
+        resetEditing()
+    }
+    private func learn(_ word:String, prev:String, explicit:Bool = false) {
+        guard profile.value.learn, Profile.allowed(word) else { return }
+        profile.value.observe(word,after:prev,explicit:explicit)
+        if (profile.value.words[word] ?? 0) >= 3 {
+            engine.addPersonalWord(word,pinned:profile.value.pins.contains(word))
+            engine.recordAcceptance(word)
+        }
+    }
+    private func reject(_ literal:String, _ change:String) {
+        guard profile.value.learn, Profile.allowed(literal), profile.value.rejected.count < 512 else { return }
+        profile.value.rejected[literal] = change
+        engine.recordRejection(typed:literal,rejectedCorrection:change)
+    }
+    private lazy var translateService = TranslateService(gemini: gemini)
 
     private var canvasView: KeyboardCanvasView!
     private var toolbarContainer: UIView!
-    private var drawerHost: UIHostingController<InlineDrawerHostView>?
-    private var bannerLabel: UILabel?
+    private var drawerHost: UIHostingController<KeyboardDrawerView>?
+    private var toastLabel: UILabel!
     private var heightConstraint: NSLayoutConstraint?
 
     private var currentToken: String = ""
     private var lastAutoUndo: UndoRecord?
     private var lastShiftTapTime: CFTimeInterval = 0
     private var suggestions: [SuggestionItem] = []
+    private var activeDrawer: KeyboardDrawerMode = .none
 
     private var activePreset: HeightPreset = .compact
     private var fineHeightOffset: CGFloat = 0.0
@@ -28,6 +87,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
         // 1. Grouped Liquid Glass backdrop (single surface, not per-key blur)
         let bgHost = UIHostingController(rootView: GlassSurfaceBackdrop(glassEnabled: glassEnabled))
+        surface = bgHost
         addChild(bgHost)
         bgHost.view.translatesAutoresizingMaskIntoConstraints = false
         bgHost.view.backgroundColor = .clear
@@ -48,8 +108,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         NSLayoutConstraint.activate([
             canvasView.topAnchor.constraint(equalTo: view.topAnchor),
             canvasView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            canvasView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            canvasView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            canvasView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            canvasView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
         ])
 
         // 3. Fixed-height toolbar overlay (never pushes keys down)
@@ -58,33 +118,59 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         view.addSubview(toolbarContainer)
         NSLayoutConstraint.activate([
             toolbarContainer.topAnchor.constraint(equalTo: view.topAnchor),
-            toolbarContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            toolbarContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            toolbarContainer.leadingAnchor.constraint(equalTo: canvasView.leadingAnchor),
+            toolbarContainer.trailingAnchor.constraint(equalTo: canvasView.trailingAnchor),
             toolbarContainer.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: layoutSpec.toolbarHeightRatio)
         ])
 
-        updateHeightConstraint()
-        rebuildToolbar()
+        // 4. Compact toast banner (for "Image copied — tap Paste" / "GIF copied")
+        toastLabel = UILabel()
+        toastLabel.translatesAutoresizingMaskIntoConstraints = false
+        toastLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        toastLabel.textColor = .white
+        toastLabel.backgroundColor = UIColor(red: 0.16, green: 0.22, blue: 0.34, alpha: 0.94)
+        toastLabel.textAlignment = .center
+        toastLabel.layer.cornerRadius = 10
+        toastLabel.layer.masksToBounds = true
+        toastLabel.alpha = 0
+        view.addSubview(toastLabel)
+        NSLayoutConstraint.activate([
+            toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            toastLabel.topAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: 4),
+            toastLabel.heightAnchor.constraint(equalToConstant: 24),
+            toastLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 180)
+        ])
+
+        applyProfile()
     }
 
     public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { _ in self.updateHeightConstraint() })
+        coordinator.animate(alongsideTransition: { _ in self.updateHeightConstraint() },completion:{ _ in self.updateHeightConstraint() })
     }
 
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        canvasView.returnKeyType = textDocumentProxy.returnKeyType ?? .default
-        // Cursor or host context moved: invalidate any pending autocorrect/undo or in-flight AI Fix
-        let fp = currentContextFingerprint()
-        if let undo = lastAutoUndo, undo.contextFingerprint != fp {
-            lastAutoUndo = nil
-        }
+        guard canvasView != nil else { return }
+        canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
+        if let expected = stamp, expected != cursor() { resetEditing() }
+        if let expected = undoStamp, expected != cursor() { resetEditing() }
         gemini.cancelInFlight()
     }
 
+    public override func selectionDidChange(_ textInput:UITextInput?) {
+        super.selectionDidChange(textInput)
+        if canvasView != nil, (stamp ?? undoStamp) != nil, (stamp ?? undoStamp) != cursor() { resetEditing() }
+    }
+
+    public override func viewWillDisappear(_ animated:Bool) {
+        super.viewWillDisappear(animated)
+        closeDrawer()
+        resetEditing()
+    }
+
     private func updateHeightConstraint() {
-        let isLandscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
+        let isLandscape = traitCollection.verticalSizeClass == .compact || view.bounds.width > 600
         let targetH = layoutSpec.resolvedHeight(preset: activePreset, fineOffsetPt: fineHeightOffset, isLandscape: isLandscape)
         if let c = heightConstraint {
             c.constant = targetH
@@ -96,14 +182,76 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
 
+    private func showToast(_ text: String) {
+        toastLabel.text = "  \(text)  "
+        toastLabel.alpha = 1
+        UIView.animate(withDuration: 0.25, delay: 1.6, options: .curveEaseOut) {
+            self.toastLabel.alpha = 0
+        }
+    }
+
+    private func openDrawer(_ mode: KeyboardDrawerMode) {
+        if activeDrawer == mode {
+            closeDrawer()
+            return
+        }
+        closeDrawer()
+        resetEditing()
+        activeDrawer = mode
+        let opening = cursor()
+        let drawerView = KeyboardDrawerView(
+            mode: mode,
+            hasFullAccess: hasFullAccess,
+            clipboard: clipboard,
+            profile:profile,
+            applySettings: { [weak self] in self?.applyProfile() },
+            readyToInsert: { [weak self] in opening != nil && opening == self?.cursor() },
+            translateService: translateService,
+            onInsertText: { [weak self] text in
+                self?.inputProxy.insertText(text)
+            },
+            onToast: { [weak self] msg in
+                self?.showToast(msg)
+            },
+            onClose: { [weak self] in
+                self?.closeDrawer()
+            }
+        )
+        let host = UIHostingController(rootView: drawerView)
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        host.view.backgroundColor = .clear
+        view.insertSubview(host.view, belowSubview: toastLabel)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: toolbarContainer.bottomAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        host.didMove(toParent: self)
+        drawerHost = host
+    }
+
+    private func closeDrawer() {
+        gemini.cancelInFlight()
+        activeDrawer = .none
+        if let host = drawerHost {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            drawerHost = nil
+        }
+    }
+
     private func currentContextFingerprint() -> String {
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        let after = textDocumentProxy.documentContextAfterInput ?? ""
+        let before = inputProxy.documentContextBeforeInput ?? ""
+        let after = inputProxy.documentContextAfterInput ?? ""
         return "\(before.suffix(48))|\(after.prefix(16))"
     }
 
     private func previousWordBeforeCurrentToken() -> String {
-        guard let before = textDocumentProxy.documentContextBeforeInput else { return "" }
+        guard let context = inputProxy.documentContextBeforeInput else { return "" }
+        let before = context.suffix(96)
         let trimmed = before.dropLast(currentToken.count).trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
     }
@@ -112,48 +260,61 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         toolbarContainer.subviews.forEach { $0.removeFromSuperview() }
         let stack = UIStackView()
         stack.axis = .horizontal
-        stack.distribution = .fillEqually
+        stack.distribution = .fill
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         toolbarContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: toolbarContainer.topAnchor, constant: 4),
             stack.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -4),
-            stack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 0),
+            stack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: 0),
         ])
 
-        if !suggestions.isEmpty {
-            for (idx, item) in suggestions.prefix(3).enumerated() {
-                let btn = UIButton(type: .system)
-                btn.setTitle(item.word, for: .normal)
-                btn.setTitleColor(.white, for: .normal)
-                btn.titleLabel?.font = .systemFont(ofSize: 15, weight: idx == 0 ? .semibold : .regular)
-                btn.tag = idx
-                btn.addTarget(self, action: #selector(didTapSuggestion(_:)), for: .touchUpInside)
-                stack.addArrangedSubview(btn)
+        func icon(_ symbol:String,_ action:Selector,_ name:String,_ width:CGFloat) {
+            let button = UIButton(type:.system)
+            button.setImage(UIImage(systemName:symbol) ?? UIImage(systemName:"character.book.closed"),for:.normal)
+            button.tintColor = .white
+            button.accessibilityLabel = name
+            button.addTarget(self,action:action,for:.touchUpInside)
+            stack.addArrangedSubview(button)
+            button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:width).isActive = true
+        }
+        let typing = !suggestions.isEmpty && activeDrawer == .none
+        icon("square.grid.2x2.fill",#selector(toggleHeightPreset),"Cycle height",typing ? 0.09 : 0.14)
+        icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",typing ? 0.09 : 0.24)
+        if typing {
+            for i in 0..<3 {
+                let button = UIButton(type:.system)
+                button.tag = i
+                button.setTitle(i < suggestions.count ? suggestions[i].word : "",for:.normal)
+                button.titleLabel?.adjustsFontSizeToFitWidth = true
+                button.titleLabel?.minimumScaleFactor = 0.7
+                button.setTitleColor(.white,for:.normal)
+                button.addTarget(self,action:#selector(didTapSuggestion(_:)),for:.touchUpInside)
+                stack.addArrangedSubview(button)
+                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:0.24).isActive = true
             }
         } else {
-            let icons: [(String, Selector, String)] = [
-                ("square.grid.2x2.fill", #selector(toggleHeightPreset), "Layout Presets"),
-                ("doc.on.clipboard", #selector(pasteFromClipboard), "Clipboard Paste"),
-                ("translate", #selector(openTranslateHint), "Translate (Host App)"),
-                ("gearshape.fill", #selector(toggleGlassEffect), "Toggle Liquid Glass"),
-                ("globe", #selector(handleNextKeyboard), "System Dictation / Switch Keyboard")
-            ]
-            for (sym, sel, label) in icons {
-                let btn = UIButton(type: .system)
-                btn.setImage(UIImage(systemName: sym), for: .normal)
-                btn.tintColor = UIColor(white: 0.92, alpha: 0.95)
-                btn.accessibilityLabel = label
-                btn.addTarget(self, action: sel, for: .touchUpInside)
-                stack.addArrangedSubview(btn)
-            }
+            icon("translate",#selector(openTranslateDrawer),"Translate",0.24)
+            icon("gearshape.fill",#selector(toggleGlassEffect),"Keyboard settings",0.24)
         }
+        let globe = UIButton(type:.system)
+        globe.setImage(UIImage(systemName:"globe"),for:.normal)
+        globe.tintColor = .white
+        globe.accessibilityLabel = "Switch keyboard for system dictation"
+        globe.addTarget(self,action:#selector(handleInputModeList(from:with:)),for:.allTouchEvents)
+        stack.addArrangedSubview(globe)
     }
 
     // MARK: - KeyboardCanvasDelegate
     public func canvasDidTapKey(_ key: KeySpec) {
+        if stamp != nil && stamp != cursor() { resetEditing() }
+        if key.id != "backspace" { lastAutoUndo = nil; undoStamp = nil }
+        if isSwipeResult && key.id != "backspace" {
+            if key.id.hasPrefix("char_") { inputProxy.insertText(" ") }
+            resetEditing()
+        }
         switch key.id {
         case "shift":
             let now = CACurrentMediaTime()
@@ -164,25 +325,27 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }
             lastShiftTapTime = now
             return
-
         case "backspace":
             handleBackspace()
             return
-
         case "mode_symbols":
+            closeDrawer()
             canvasView.page = .symbols
             return
         case "mode_symbols2":
+            closeDrawer()
             canvasView.page = .symbols2
             return
         case "mode_letters":
+            closeDrawer()
             canvasView.page = .letters
             return
         case "mode_numpad":
+            closeDrawer()
             canvasView.page = .numpad
             return
         case "mode_emoji":
-            openInlineDrawer(.emojiGif)
+            openDrawer(.emojiAndGif)
             return
         case "return_action":
             commitBoundary(separator: "\n")
@@ -194,217 +357,144 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             break
         }
 
-        // Immediate literal insertion independent of suggestion computation
         let ch = (key.kind == "char" && canvasView.shiftState > 0) ? key.label.uppercased() : key.label
-        textDocumentProxy.insertText(ch)
+        if [",","!","?",";"].contains(ch) { commitBoundary(separator:ch); return }
+        inputProxy.insertText(ch)
         lastAutoUndo = nil
-
-        if key.kind == "char" {
+        undoStamp = nil
+        if key.kind == "char" && ch.first?.isLetter == true {
             currentToken.append(ch)
             if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
             refreshSuggestionsAsync()
-        } else {
-            currentToken = ""
-            suggestions = []
-            rebuildToolbar()
-        }
+        } else { resetEditing() }
     }
 
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
-        let out = (canvasView.shiftState > 0) ? accent.uppercased() : accent
-        textDocumentProxy.insertText(out)
-        currentToken.append(out)
+        inputProxy.insertText(canvasView.shiftState > 0 ? accent.uppercased() : accent)
         if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
-        refreshSuggestionsAsync()
+        resetEditing()
     }
+    public func canvasDidRequestRepeatBackspace() { handleBackspace() }
 
-    public func canvasDidRequestRepeatBackspace() {
-        handleBackspace()
-    }
-
-    public func canvasDidCommitSwipe(points: [CGPoint], durationMs: Double) {
+    public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
+        guard profile.value.swipe else { return }
         let prev = previousWordBeforeCurrentToken()
-        let results = engine.decodeSwipeSync(points: points, durationMs: durationMs, prevWord: prev, maxOut: 3)
-        guard let top = results.first else { return }
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        let prefix = (!before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")) ? " " : ""
-        textDocumentProxy.insertText(prefix + top.word)
-        currentToken = ""
-        suggestions = results
-        rebuildToolbar()
+        let start = cursor()
+        generation += 1
+        let ticket = generation
+        let decoder = engine
+        DispatchQueue.global(qos:.userInitiated).async {
+            let results = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, ticket == self.generation, start == self.cursor(), let top = results.first else { return }
+                let prefix = start?.before.last?.isWhitespace == false ? " " : ""
+                self.inputProxy.insertText(prefix + top.word)
+                self.resetEditing()
+                self.currentToken = top.word
+                self.stamp = self.cursor()
+                self.isSwipeResult = true
+                self.suggestions = results
+                self.rebuildToolbar()
+            }
+        }
     }
 
     private func handleBackspace() {
-        // One-action undo immediately after an auto-applied correction
-        if let undo = lastAutoUndo, undo.contextFingerprint == currentContextFingerprint() {
-            let deleteLen = undo.appliedWord.count + undo.trailingSeparator.count
-            for _ in 0..<deleteLen { textDocumentProxy.deleteBackward() }
-            textDocumentProxy.insertText(undo.originalTyped + undo.trailingSeparator)
-            engine.recordRejection(typed: undo.originalTyped, rejectedCorrection: undo.appliedWord)
-            lastAutoUndo = nil
+        if let undo = lastAutoUndo, let expected = undoStamp, expected == cursor(),
+           expected.before.hasSuffix(undo.appliedWord + undo.trailingSeparator) {
+            for _ in 0..<(undo.appliedWord.count + undo.trailingSeparator.count) { inputProxy.deleteBackward() }
+            inputProxy.insertText(undo.originalTyped + undo.trailingSeparator)
+            reject(undo.originalTyped,undo.appliedWord)
+            resetEditing()
             return
         }
-        textDocumentProxy.deleteBackward()
-        if !currentToken.isEmpty {
+        let continuing = stamp != nil && stamp == cursor() && !currentToken.isEmpty
+        inputProxy.deleteBackward()
+        if continuing {
             currentToken.removeLast()
             refreshSuggestionsAsync()
-        } else {
-            suggestions = []
-            rebuildToolbar()
-        }
+        } else { resetEditing() }
     }
 
-    private func commitBoundary(separator: String) {
+    private func commitBoundary(separator:String) {
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
-        currentToken = ""
-
-        if !token.isEmpty {
-            let cands = engine.suggestSync(token: token, prevWord: prev, maxOut: 3)
-            if let top = cands.first, top.autoApply, top.word != token {
-                for _ in 0..<token.count { textDocumentProxy.deleteBackward() }
-                textDocumentProxy.insertText(top.word + separator)
-                lastAutoUndo = UndoRecord(
-                    originalTyped: token,
-                    appliedWord: top.word,
-                    trailingSeparator: separator,
-                    contextFingerprint: currentContextFingerprint()
-                )
-                suggestions = []
+        let safe = stamp != nil && stamp == cursor() && stamp?.permits(token) == true
+        if safe, profile.value.correct, !isSwipeResult, separator != "\n",
+           let top = suggestions.first, top.autoApply, top.word != token {
+            for _ in token { inputProxy.deleteBackward() }
+            inputProxy.insertText(top.word + separator)
+            resetEditing()
+            undoStamp = cursor()
+            lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:top.word,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
+            return
+        }
+        inputProxy.insertText(separator)
+        resetEditing()
+        if safe {
+            learn(token,prev:prev)
+            let next = profile.value.next(token)
+            if !next.isEmpty {
+                suggestions = next.map { SuggestionItem(word:$0,score:1,autoApply:false) }
+                stamp = cursor()
                 rebuildToolbar()
-                return
             }
         }
-        textDocumentProxy.insertText(separator)
-        if !token.isEmpty {
-            engine.observeBoundaryWord(token, prevWord: prev)
-        }
-        suggestions = []
-        rebuildToolbar()
     }
 
     private func refreshSuggestionsAsync() {
+        generation += 1
+        let ticket = generation
         let token = currentToken
+        if !suggestions.isEmpty { suggestions = []; rebuildToolbar() }
+        guard token.count <= 28, let expected = cursor(), expected.permits(token) else { resetEditing(); return }
+        stamp = expected
         let prev = previousWordBeforeCurrentToken()
-        guard !token.isEmpty else {
-            suggestions = []
-            rebuildToolbar()
-            return
-        }
-        engine.suggestAsync(token: token, prevWord: prev) { [weak self] items in
-            guard let self, self.currentToken == token else { return }
-            self.suggestions = items
+        engine.suggestAsync(token:token,prevWord:prev) { [weak self] items in
+            guard let self, self.generation == ticket, self.cursor() == expected else { return }
+            var list = items
+            let literal = SuggestionItem(word:token,score:0,autoApply:false)
+            if !list.contains(where:{ $0.word == token }) { list.insert(literal,at:min(1,list.count)) }
+            if let next = self.profile.value.next(prev).first(where:{ $0.hasPrefix(token) && $0 != token }) {
+                list.removeAll { $0.word == next }
+                list.insert(SuggestionItem(word:next,score:10,autoApply:false),at:0)
+            }
+            self.suggestions = Array(list.prefix(3))
             self.rebuildToolbar()
         }
     }
 
-    // MARK: - Toolbar Actions
-    @objc private func didTapSuggestion(_ sender: UIButton) {
-        guard sender.tag < suggestions.count else { return }
+    @objc private func didTapSuggestion(_ sender:UIButton) {
+        guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
+              currentToken.isEmpty || expected.permits(currentToken) else { resetEditing(); return }
         let chosen = suggestions[sender.tag].word
         let prev = previousWordBeforeCurrentToken()
-        if chosen.lowercased() == currentToken.lowercased() && !currentToken.isEmpty {
-            if let top = suggestions.first, top.word.lowercased() != chosen.lowercased() {
-                engine.recordRejection(typed: currentToken, rejectedCorrection: top.word)
-            }
+        if chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
+            reject(chosen,alternate.word)
         }
-        for _ in 0..<currentToken.count { textDocumentProxy.deleteBackward() }
-        textDocumentProxy.insertText(chosen + " ")
-        engine.recordAcceptance(chosen, prevWord: prev)
-        currentToken = ""
-        suggestions = []
-        rebuildToolbar()
+        if chosen != currentToken {
+            for _ in currentToken { inputProxy.deleteBackward() }
+            inputProxy.insertText(chosen)
+        }
+        inputProxy.insertText(" ")
+        learn(chosen,prev:prev,explicit:true)
+        resetEditing()
     }
 
     @objc private func toggleHeightPreset() {
+        closeDrawer()
         let all = HeightPreset.allCases
         if let idx = all.firstIndex(of: activePreset) {
             activePreset = all[(idx + 1) % all.count]
+            profile.value.preset = activePreset
             updateHeightConstraint()
+            showToast("Height: \(activePreset.title)")
         }
     }
 
-    @objc private func pasteFromClipboard() {
-        openInlineDrawer(.clipboard)
+    @objc private func openClipboardDrawer() {
+        openDrawer(.clipboard)
     }
-
-    @objc private func openTranslateHint() {
-        openInlineDrawer(.translate)
-    }
-
-    private func openInlineDrawer(_ drawer: ActiveInlineDrawer) {
-        closeInlineDrawer()
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        let snippet = String(before.suffix(240)).trimmingCharacters(in: .whitespacesAndNewlines)
-        let root = InlineDrawerHostView(
-            drawer: drawer,
-            hasFullAccess: hasFullAccess,
-            clipboard: clipboard,
-            tenorService: tenor,
-            geminiService: gemini,
-            initialSnippet: snippet,
-            contextFingerprint: currentContextFingerprint(),
-            onInsertText: { [weak self] text in
-                self?.textDocumentProxy.insertText(text)
-            },
-            onShowBanner: { [weak self] msg in
-                self?.showToastBanner(msg)
-            },
-            onClose: { [weak self] in
-                self?.closeInlineDrawer()
-            }
-        )
-        let host = UIHostingController(rootView: root)
-        host.view.backgroundColor = .clear
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        addChild(host)
-        view.addSubview(host.view)
-        NSLayoutConstraint.activate([
-            host.view.topAnchor.constraint(equalTo: toolbarContainer.bottomAnchor),
-            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        host.didMove(toParent: self)
-        drawerHost = host
-    }
-
-    private func closeInlineDrawer() {
-        drawerHost?.willMove(toParent: nil)
-        drawerHost?.view.removeFromSuperview()
-        drawerHost?.removeFromParent()
-        drawerHost = nil
-    }
-
-    private func showToastBanner(_ text: String) {
-        bannerLabel?.removeFromSuperview()
-        let label = UILabel()
-        label.text = "  \(text)  "
-        label.font = .systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .white
-        label.backgroundColor = UIColor.black.withAlphaComponent(0.85)
-        label.layer.cornerRadius = 12
-        label.layer.masksToBounds = true
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            label.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-            label.heightAnchor.constraint(equalToConstant: 26)
-        ])
-        bannerLabel = label
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self, weak label] in
-            label?.removeFromSuperview()
-            if self?.bannerLabel === label { self?.bannerLabel = nil }
-        }
-    }
-
-    @objc private func toggleGlassEffect() {
-        glassEnabled.toggle()
-        canvasView.glassEnabled = glassEnabled
-    }
-
-    @objc private func handleNextKeyboard() {
-        advanceToNextInputMode()
-    }
+    @objc private func openTranslateDrawer() { openDrawer(.translate) }
+    @objc private func toggleGlassEffect() { openDrawer(.settings) }
 }

@@ -12,9 +12,31 @@ public protocol KeyboardCanvasDelegate: AnyObject {
 public final class KeyboardCanvasView: UIView {
     public weak var delegate: KeyboardCanvasDelegate?
 
-    public var page: KeyboardPage = .letters { didSet { setNeedsDisplay() } }
+    public var page: KeyboardPage = .letters { didSet { setNeedsLayout(); setNeedsDisplay() } }
+    public var swipeEnabled = true
+    private var overlapping = Set<ObjectIdentifier>()
+    private var order: [ObjectIdentifier] = []
+    private var pending: [ObjectIdentifier: () -> Void] = [:]
+    private func flush() {
+        while let id = order.first, let action = pending.removeValue(forKey:id) {
+            order.removeFirst()
+            action()
+        }
+    }
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        accessibilityElements = spec.keys(for:page).map { key in
+            let item = AccessibleKey(accessibilityContainer:self)
+            item.accessibilityTraits = .keyboardKey
+            let names = ["space":"Space","backspace":"Delete","shift":"Shift","return_action":returnKeyType == .search ? "Search":"Return","mode_numpad":"Number pad","mode_emoji":"Emoji","mode_symbols2":"More symbols"]
+            item.accessibilityLabel = names[key.id] ?? displayLabel(for:key)
+            item.accessibilityFrameInContainerSpace = key.rect(in:bounds)
+            item.activate = { [weak self] in self?.delegate?.canvasDidTapKey(key) }
+            return item
+        }
+    }
     public var shiftState: Int = 0 { didSet { setNeedsDisplay() } } // 0=lower, 1=shift, 2=caps
-    public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsDisplay() } }
+    public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsLayout(); setNeedsDisplay() } }
     public var glassEnabled: Bool = true { didSet { setNeedsDisplay() } }
 
     private let spec: LayoutSpec
@@ -46,6 +68,7 @@ public final class KeyboardCanvasView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     public func keyAt(point: CGPoint) -> KeySpec? {
+        guard bounds.contains(point), point.y >= bounds.height*spec.toolbarHeightRatio else { return nil }
         let keys = spec.keys(for: page)
         if let exact = keys.first(where: { $0.rect(in: bounds).contains(point) }) {
             return exact
@@ -67,16 +90,19 @@ public final class KeyboardCanvasView: UIView {
     // MARK: - Multi-Touch Rollover Handling
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         let now = CACurrentMediaTime()
-        for touch in touches {
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let pt = touch.location(in: self)
             guard let key = keyAt(point: pt) else { continue }
             let id = ObjectIdentifier(touch)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
             activeTouches[id] = (key, pt, now, [norm])
+            order.append(id)
+            if activeTouches.count > 1 { overlapping.formUnion(activeTouches.keys) }
             popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
 
             if key.id == "backspace" {
-                delegate?.canvasDidTapKey(key)
+                pending[id] = { [weak self] in self?.delegate?.canvasDidTapKey(key) }
+                flush()
                 startBackspaceRepeat()
             }
         }
@@ -84,14 +110,14 @@ public final class KeyboardCanvasView: UIView {
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard var entry = activeTouches[id] else { continue }
             let pt = touch.location(in: self)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
             entry.path.append(norm)
             activeTouches[id] = entry
-            if page == .letters && activeTouches.count == 1 && entry.key.kind == "char" {
+            if swipeEnabled && page == .letters && activeTouches.count == 1 && entry.key.kind == "char" {
                 let dist = hypot(pt.x - entry.start.x, pt.y - entry.start.y)
                 if dist > 22.0 {
                     popupKey = nil
@@ -104,9 +130,10 @@ public final class KeyboardCanvasView: UIView {
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         let now = CACurrentMediaTime()
-        for touch in touches {
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
+            let multi = overlapping.remove(id) != nil
             if entry.key.id == "backspace" {
                 stopBackspaceRepeat()
                 continue
@@ -115,13 +142,17 @@ public final class KeyboardCanvasView: UIView {
             let endPt = touch.location(in: self)
             let moved = hypot(endPt.x - entry.start.x, endPt.y - entry.start.y)
 
-            if page == .letters && entry.key.kind == "char" && moved > 36.0 && durationMs >= 60.0 {
-                delegate?.canvasDidCommitSwipe(points: entry.path, durationMs: durationMs)
-            } else if durationMs >= 420.0, moved < 18.0, let alt = Self.accentMap[entry.key.label]?.first {
-                delegate?.canvasDidLongPressKey(entry.key, accent: alt)
-            } else {
-                delegate?.canvasDidTapKey(entry.key)
+            pending[id] = { [weak self] in
+                guard let self else { return }
+                if self.swipeEnabled && !multi && self.page == .letters && entry.key.id.hasPrefix("char_") &&
+                    moved > 36 && durationMs >= 110 && entry.path.count >= 5 {
+                    self.delegate?.canvasDidCommitSwipe(points:entry.path,durationMs:durationMs)
+                } else if durationMs >= 420, moved < 18, let options = Self.accentMap[entry.key.label] {
+                    let index = min(options.count-1,Int((durationMs-420)/280))
+                    self.delegate?.canvasDidLongPressKey(entry.key,accent:options[index])
+                } else { self.delegate?.canvasDidTapKey(entry.key) }
             }
+            flush()
         }
         swipeTrail.removeAll()
         popupKey = nil
@@ -129,7 +160,13 @@ public final class KeyboardCanvasView: UIView {
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches { activeTouches.removeValue(forKey: ObjectIdentifier(touch)) }
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) { let id = ObjectIdentifier(touch)
+            activeTouches.removeValue(forKey:id)
+            overlapping.remove(id)
+            order.removeAll { $0 == id }
+            pending[id] = nil
+        }
+        flush()
         stopBackspaceRepeat()
         swipeTrail.removeAll()
         popupKey = nil
@@ -141,6 +178,7 @@ public final class KeyboardCanvasView: UIView {
         backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
             self?.delegate?.canvasDidRequestRepeatBackspace()
         }
+        backspaceTimer?.fireDate = Date().addingTimeInterval(0.42)
     }
 
     private func stopBackspaceRepeat() {
@@ -179,7 +217,13 @@ public final class KeyboardCanvasView: UIView {
 
             let display = displayLabel(for: k)
             if !display.isEmpty {
-                let fontSize: CGFloat = (display.count > 2 || display.contains("\n")) ? 13.0 : 20.0
+                if display == "⌕", let symbol = UIImage(systemName:"magnifyingglass") {
+                    let side = min(r.height*0.56,r.width*0.60)
+                    symbol.withTintColor(.white,renderingMode:.alwaysOriginal).draw(in:CGRect(x:r.midX-side/2,y:r.midY-side/2,width:side,height:side))
+                    continue
+                }
+                let fontSize: CGFloat = display.contains("\n") ? min(13,r.height*0.38) :
+                    (display.count > 2 ? min(14,r.width/CGFloat(display.count)*1.45) : min(r.height*0.68,k.kind == "digit_wide" ? 27 : 21))
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: UIFont.systemFont(ofSize: fontSize, weight: .regular),
                     .foregroundColor: palette.labelColor
@@ -251,5 +295,14 @@ public final class KeyboardCanvasView: UIView {
         case .next: return "Next"
         default: return "↵"
         }
+    }
+}
+
+
+private final class AccessibleKey: UIAccessibilityElement {
+    var activate: (() -> Void)?
+    override func accessibilityActivate() -> Bool {
+        activate?()
+        return true
     }
 }

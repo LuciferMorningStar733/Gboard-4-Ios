@@ -30,7 +30,6 @@ void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word);
 void gb_engine_clear_personal_words(GBEngineHandle* engine);
 void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction);
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word);
-void gb_engine_record_bigram(GBEngineHandle* engine, const char* prev_word, const char* word);
 
 // Returns number of candidates written (up to max_out).
 size_t gb_engine_suggest(

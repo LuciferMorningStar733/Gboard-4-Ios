@@ -1,0 +1,164 @@
+import XCTest
+import UIKit
+@testable import GlassBoard
+
+@MainActor
+private final class Document: NSObject, UITextDocumentProxy {
+    var text = ""
+    var right = ""
+    var selectedText: String?
+    var documentIdentifier = UUID()
+    var documentContextBeforeInput:String? { text }
+    var documentContextAfterInput:String? { right }
+    var documentInputMode:UITextInputMode? { nil }
+    var hasText:Bool { !text.isEmpty }
+    var returnKeyType:UIReturnKeyType = .search
+    func insertText(_ value:String) { text += value }
+    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+    func adjustTextPosition(byCharacterOffset offset:Int) {}
+    func setMarkedText(_ markedText:String, selectedRange:NSRange) {}
+    func unmarkText() {}
+}
+
+final class Integration: XCTestCase {
+    func testLearningRestoresAndRejects() {
+        let name = UUID().uuidString
+        let store = UserDefaults(suiteName:name)!
+        defer { store.removePersistentDomain(forName:name) }
+        let profile = LocalProfile(store)
+        for _ in 0..<3 { profile.value.observe("GachibowliX",after:"in") }
+        profile.value.rejected["teh"] = "the"
+        let copy = LocalProfile(store)
+        XCTAssertEqual(copy.value.words["GachibowliX"],3)
+        XCTAssertEqual(copy.value.next("in"),["GachibowliX"])
+        let engine = OfflineEngineWrapper()
+        engine.configure(copy.value)
+        XCTAssertFalse(engine.suggestSync(token:"teh",prevWord:"on").first?.autoApply == true)
+        copy.value.clear()
+        XCTAssertTrue(LocalProfile(store).value.words.isEmpty)
+        XCTAssertTrue(copy.restore(profile.encoded()))
+        XCTAssertFalse(copy.restore("bad data"))
+    }
+
+    @MainActor func testClipboardAndEmoji() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let store = LocalClipboardStore(defaults:defaults)
+        XCTAssertNil(store.captureSystemPasteboardOnTap(hasFullAccess:false))
+        store.saveText("hello",pinned:true)
+        store.saveText("temporary")
+        let image = UIGraphicsImageRenderer(size:CGSize(width:16,height:16)).image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x:0,y:0,width:16,height:16))
+        }
+        let clip = try XCTUnwrap(store.saveImage(image))
+        XCTAssertNotNil(LocalClipboardStore(defaults:defaults).thumbnail(clip))
+        XCTAssertFalse(store.copyImageToPasteboard(clip,hasFullAccess:false))
+        let future = LocalClipboardStore(defaults:defaults,now:{ Date().addingTimeInterval(86405) })
+        XCTAssertEqual(future.loadSnippets().compactMap { $0.text },["hello"])
+        XCTAssertNil(store.loadImage(for:clip))
+        XCTAssertTrue(EmojiCatalog.categories.flatMap { $0.emojis }.contains("🇮🇳"))
+    }
+
+    @MainActor func testControllerWithSyntheticProxy() async throws {
+        let doc = Document()
+        let board = KeyboardViewController()
+        board.testProxy = doc
+        board.loadViewIfNeeded()
+        let spec = LayoutSpec.loadBundled()
+        let canvas = board.testCanvas
+        canvas.returnKeyType = .search
+        func tap(_ id:String) {
+            guard let key = spec.keys(for:canvas.page).first(where:{ $0.id == id }) else { XCTFail(id); return }
+            board.canvasDidTapKey(key)
+        }
+        func shot(_ name:String,height:CGFloat) {
+            board.view.frame = CGRect(x:0,y:0,width:428,height:height)
+            board.view.setNeedsLayout()
+            board.view.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds:board.view.bounds).image { ctx in
+                board.view.layer.render(in:ctx.cgContext)
+            }
+            let item = XCTAttachment(image:image)
+            item.name = "Hosted controller, synthetic proxy — " + name
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        for mode in KeyboardPage.allCases {
+            canvas.page = mode
+            for size in [CGSize(width:428,height:248), CGSize(width:820,height:192)] {
+                canvas.frame = CGRect(origin:.zero,size:size)
+                for key in spec.keys(for:mode) {
+                    let rect = key.rect(in:canvas.bounds)
+                    for x in [rect.minX+0.2,rect.midX,rect.maxX-0.2] {
+                        XCTAssertEqual(canvas.keyAt(point:CGPoint(x:x,y:rect.midY))?.id,key.id)
+                    }
+                }
+            }
+        }
+        canvas.page = .letters
+        shot("Compact",height:248)
+        board.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UIStackView }.first?.arrangedSubviews.first.map { ($0 as? UIButton)?.sendActions(for:.touchUpInside) }
+        shot("Letters",height:280)
+        tap("mode_symbols")
+        shot("Symbols",height:280)
+        tap("symbol_₹"); tap("sym_quest"); tap("mode_numpad")
+        shot("Pad",height:280)
+        tap("space"); tap("num_0"); tap("return_action")
+        XCTAssertEqual(doc.text,"₹? 0\n")
+        tap("mode_letters")
+        doc.text = "on "
+        for c in "teh" { tap("char_"+String(c)) }
+        for _ in 0..<150 {
+            if board.testSuggestions.first?.autoApply == true { break }
+            try await Task.sleep(nanoseconds:20_000_000)
+        }
+        shot("Typing",height:280)
+        tap("space")
+        XCTAssertEqual(doc.text,"on the ")
+        tap("backspace")
+        XCTAssertEqual(doc.text,"on teh ")
+        for c in "recieve" { tap("char_"+String(c)) }
+        try await Task.sleep(nanoseconds:100_000_000)
+        doc.text = "moved elsewhere"
+        tap("space")
+        XCTAssertEqual(doc.text,"moved elsewhere ")
+        let start = CACurrentMediaTime()
+        for _ in 0..<50 { tap("char_a"); tap("char_l") }
+        XCTAssertTrue(doc.text.hasSuffix(String(repeating:"al",count:50)))
+        print("Synthetic delegate to proxy ms/tap", (CACurrentMediaTime()-start)*10)
+        canvas.returnKeyType = .default
+        tap("return_action")
+        XCTAssertTrue(doc.text.hasSuffix("\n"))
+    }
+}
+
+private final class OfflineStub: URLProtocol {
+    override class func canInit(with request:URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        if request.value(forHTTPHeaderField:"x-goog-api-key") == "quota" {
+            let response = HTTPURLResponse(url:request.url!,statusCode:429,httpVersion:nil,headerFields:nil)!
+            client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        } else { client?.urlProtocol(self,didFailWithError:URLError(.notConnectedToInternet)) }
+    }
+    override func stopLoading() {}
+}
+final class NetworkGuards:XCTestCase {
+    func testQuotaAndNetwork() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [OfflineStub.self]
+        let service = GeminiFixService(session:URLSession(configuration:config))
+        for (token,expected) in [("quota",GeminiFixError.quotaExceeded429),("offline",GeminiFixError.noNetwork)] {
+            do { _ = try await service.discoverAvailableModels(apiKey:token); XCTFail() }
+            catch { XCTAssertEqual(error as? GeminiFixError,expected) }
+        }
+        do { _ = try await TranslateService().translate(text:"hello",target:.hindi,hasFullAccess:false); XCTFail() }
+        catch { XCTAssertEqual(error as? GeminiFixError,.noNetwork) }
+        XCTAssertFalse(GeminiFixService.permitted("OTP 123456"))
+        XCTAssertFalse(GeminiFixService.permitted("password"))
+        XCTAssertNil(RelayConfig.decode("http://invalid"))
+    }
+}

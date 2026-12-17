@@ -1,0 +1,38 @@
+$ bash Tests/run.sh
+=== GLASSBOARD 76K-WORD C++17 BENCHMARK (native host) ===
+Vocabulary loaded:          76828 words (131.83 ms cold load)
+Top-1 correction accuracy:  44/45 (97.78%)
+Top-3 recall:               44/45 (97.78%)
+Auto-apply precision:       37/37 (100.00%)
+Auto-apply coverage:        37/45 (82.22%)
+Protected/slang/tech false: 0/43 (0.00%)
+Swipe Top-1 (eng+tech+slang):8/8
+Mean suggest latency:       13.91 us/token
+Mean swipe decode latency:  47.25 us/gesture
+ALL 76K-WORD ENGINE TESTS PASSED.
+Peak RSS MiB 18.53
+Held out n=36 top1=33 top3=34 precision=27/27 coverage=27/36 false=0/113
+Literal baseline top1=0 top3=0 coverage=0 false=0 (precision undefined)
+Suggest us p50=2.203 p95=8.543 max=140.092
+Rejection, personal removal, flags and accidental swipe passed
+Peak RSS MiB 18.39
+Auto miss huse -> use expected house
+Auto miss sotry -> sorry expected story
+Auto miss sevice -> device expected service
+Development stress n=296 top1=250 top3=276 precision=199/202 coverage=202/296 clean false=0/103
+Peak RSS MiB 18.39
+Disjoint validation n=1021 top1=943 top3=980 precision=807/807 coverage=807/1021 clean false=0/343
+Adjacent swap baseline top1=top3=332 precision=332/353 coverage=353/1021 clean false=0/343
+Peak RSS MiB 23.77
+$ node Tests/relay.mjs
+Relay offline mocks passed: unauthorized, digits, quota without retry, discovery, translation, header-only key
+$ python3 Tests/static.py
+letters 44 unique IDs, all within bounds and no overlap
+symbols 35 unique IDs, all within bounds and no overlap
+symbols2 35 unique IDs, all within bounds and no overlap
+numpad 23 unique IDs, all within bounds and no overlap
+Symbol slots, pad space, source plist, attached dictionary SHA-256 passed
+$ python3 Tests/geometry.py
+letters 44 max center / width error % 0.779 0.606 outside 2% 0
+symbols 35 max center / width error % 0.691 0.547 outside 2% 0
+numpad 23 max center / width error % 1.618 0.283 outside 2% 0

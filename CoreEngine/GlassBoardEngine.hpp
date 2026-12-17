@@ -48,7 +48,6 @@ public:
     void clear_personal_words();
     void record_rejection(const std::string& typed, const std::string& rejected_correction);
     void record_acceptance(const std::string& word);
-    void record_bigram(const std::string& prev_word, const std::string& word);
 
     std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3) const;
     std::vector<Candidate> decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word = "", size_t max_out = 3) const;
@@ -66,7 +65,10 @@ private:
     std::vector<SwipeTemplate> swipe_templates_;
     std::unordered_map<std::string, uint32_t> lower_to_idx_;
     // SymSpell-style 1-delete hash index for O(1) candidate lookup over 75k+ words
-    std::unordered_map<std::string, std::vector<uint32_t>> delete_index_;
+    std::vector<std::pair<uint32_t,uint32_t>> delete_index_;
+    std::unordered_map<std::string,std::string> custom_;
+    std::vector<uint32_t> alphabetical_;
+    void finalize_index();
     std::unordered_map<std::string, std::string> contractions_;
     std::unordered_map<std::string, std::string> split_phrases_;
     std::unordered_map<std::string, std::unordered_map<std::string, float>> bigrams_;

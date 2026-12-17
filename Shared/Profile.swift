@@ -1,0 +1,95 @@
+import Foundation
+import Combine
+
+struct Profile: Codable, Equatable {
+    var preset = HeightPreset.compact
+    var fine = 0.0
+    var glass = true, correct = true, swipe = true, learn = true
+    var words: [String:Int] = [:]
+    var pins = Set<String>()
+    var rejected: [String:String] = [:]
+    var pairs: [String:Int] = [:]
+
+    static func allowed(_ s: String) -> Bool {
+        (2...28).contains(s.count) && s.allSatisfy { $0.isASCII && $0.isLetter }
+    }
+    mutating func observe(_ word:String, after prev:String, explicit:Bool = false) {
+        guard learn, Self.allowed(word) else { return }
+        if words.count >= 512, words[word] == nil,
+           let victim = words.filter({ !pins.contains($0.key) }).min(by: { $0.value < $1.value })?.key {
+            remove(victim)
+        }
+        if words.count < 512 || words[word] != nil {
+            words[word] = min(255,(words[word] ?? 0) + (explicit ? 3 : 1))
+        }
+        if Self.allowed(prev) {
+            let key = prev.lowercased() + " " + word
+            if pairs.count >= 768 && pairs[key] == nil, let victim = pairs.min(by: { $0.value < $1.value })?.key {
+                pairs.removeValue(forKey:victim)
+            }
+            pairs[key] = min(255,(pairs[key] ?? 0)+1)
+        }
+    }
+    mutating func remove(_ word:String) {
+        words[word] = nil
+        pins.remove(word)
+        rejected[word] = nil
+        pairs = pairs.filter { !$0.key.hasSuffix(" " + word) && !$0.key.hasPrefix(word.lowercased()+" ") }
+    }
+    mutating func clear() {
+        words.removeAll()
+        pins.removeAll()
+        pairs.removeAll()
+        rejected.removeAll()
+    }
+    func next(_ previous:String) -> [String] {
+        let prefix = previous.lowercased()+" "
+        return pairs.filter { $0.key.hasPrefix(prefix) && $0.value >= 2 }
+            .sorted { $0.value > $1.value }.prefix(3).map { String($0.key.dropFirst(prefix.count)) }
+    }
+}
+
+// Separate sandbox per target. Profile transfer is explicit and never includes credentials or clipboard.
+final class LocalProfile: ObservableObject {
+    private let store: UserDefaults
+    private static let key = "gb.profile.v3"
+    @Published var value: Profile {
+        didSet {
+            if let data = try? JSONEncoder().encode(value) { store.set(data,forKey:Self.key) }
+        }
+    }
+    init(_ store:UserDefaults = .standard) {
+        self.store = store
+        value = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? Profile()
+    }
+    func encoded() -> String {
+        guard let data = try? JSONEncoder().encode(value) else { return "" }
+        return "GB3-" + data.base64EncodedString()
+    }
+    @discardableResult func restore(_ code:String) -> Bool {
+        guard code.hasPrefix("GB3-"), code.utf8.count < 200000,
+              let data = Data(base64Encoded:String(code.dropFirst(4))),
+              let p = try? JSONDecoder().decode(Profile.self, from:data),
+              (-18...24).contains(p.fine), p.words.count <= 512, p.pairs.count <= 768,
+              p.rejected.count <= 512, p.pins.isSubset(of:Set(p.words.keys)),
+              p.words.keys.allSatisfy(Profile.allowed), p.words.values.allSatisfy({ (1...255).contains($0) }),
+              p.pairs.keys.allSatisfy({ $0.components(separatedBy:" ").count == 2 && $0.components(separatedBy:" ").allSatisfy(Profile.allowed) }),
+              p.pairs.values.allSatisfy({ (1...255).contains($0) }),
+              p.rejected.allSatisfy({ Profile.allowed($0.key) && $0.value.count <= 32 }) else { return false }
+        value = p
+        return true
+    }
+}
+
+struct CursorStamp: Equatable {
+    let id: UUID
+    let before: String
+    let after: String?
+    func permits(_ token:String) -> Bool {
+        guard !token.isEmpty, before.hasSuffix(token), after?.first?.isLetter != true,
+              after?.first?.isNumber != true else { return false }
+        let prefix = before.dropLast(token.count)
+        return (prefix.isEmpty || prefix.last?.isWhitespace == true) &&
+            (after?.isEmpty != false || after?.first?.isWhitespace == true)
+    }
+}

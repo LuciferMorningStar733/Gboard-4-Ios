@@ -4,7 +4,6 @@ import Security
 public enum GeminiFixError: Error, Equatable {
     case disabledByDefault
     case disclosureNotAccepted
-    case fullAccessRequired
     case missingCredentials
     case noNetwork
     case quotaExceeded429
@@ -12,17 +11,6 @@ public enum GeminiFixError: Error, Equatable {
     case staleContext
     case invalidResponse
     case httpStatus(Int)
-}
-
-public enum TranslationLanguage: String, CaseIterable, Identifiable {
-    case english = "English"
-    case hindi = "Hindi"
-    case hinglish = "Hinglish (Roman Hindi)"
-    case telugu = "Telugu"
-    case tamil = "Tamil"
-    case urdu = "Urdu"
-
-    public var id: String { rawValue }
 }
 
 public struct GeminiFixRequest: Equatable {
@@ -47,7 +35,7 @@ public final class GeminiFixService {
     public var isEnabled: Bool = false
     public var freeTierDisclosureAccepted: Bool = false
     public var relayEndpointURL: URL?
-    public var preferredModel: String?
+    public var relayToken: String?
 
     private let session: URLSession
     private var activeTask: Task<GeminiFixPreview, Error>?
@@ -60,7 +48,7 @@ public final class GeminiFixService {
             cfg.timeoutIntervalForRequest = 8.0
             cfg.timeoutIntervalForResource = 10.0
             cfg.waitsForConnectivity = false
-            self.session = URLSession(configuration: cfg)
+            self.session = URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
         }
     }
 
@@ -114,10 +102,12 @@ public final class GeminiFixService {
     /// Queries the live Gemini /v1beta/models endpoint for the configured key
     /// and selects the fastest available Flash-Lite / Flash text model supporting generateContent.
     public func discoverAvailableModels(apiKey: String) async throws -> [String] {
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models?key=\(apiKey)") else {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models") else {
             throw GeminiFixError.invalidResponse
         }
-        let (data, resp) = try await performRequest(URLRequest(url: url))
+        var request = URLRequest(url:url)
+        request.setValue(apiKey,forHTTPHeaderField:"x-goog-api-key")
+        let (data, resp) = try await performRequest(request)
         guard let http = resp as? HTTPURLResponse else { throw GeminiFixError.invalidResponse }
         if http.statusCode == 429 { throw GeminiFixError.quotaExceeded429 }
         guard (200...299).contains(http.statusCode) else { throw GeminiFixError.httpStatus(http.statusCode) }
@@ -139,19 +129,24 @@ public final class GeminiFixService {
 
     /// Manual AI Fix: strictly bounded to the user-selected snippet; returns a preview that MUST be
     /// verified against current cursor fingerprint before applying.
-    public func requestFix(_ req: GeminiFixRequest, overrideKey: String? = nil) async throws -> GeminiFixPreview {
+    public func requestFix(_ req: GeminiFixRequest, overrideKey: String? = nil, target:TranslateTargetLanguage? = nil) async throws -> GeminiFixPreview {
         guard isEnabled else { throw GeminiFixError.disabledByDefault }
         guard freeTierDisclosureAccepted else { throw GeminiFixError.disclosureNotAccepted }
 
-        let snippet = String(req.snippet.trimmingCharacters(in: .whitespacesAndNewlines).prefix(280))
+        let snippet = req.snippet
+        guard Self.permitted(snippet) else { throw GeminiFixError.invalidResponse }
+        let instruction = target.map { "Translate to " + $0.rawValue } ?? "Correct spelling and grammar. Preserve Indian English, Hinglish and names."
         guard !snippet.isEmpty else { throw GeminiFixError.invalidResponse }
 
         let task = Task<GeminiFixPreview, Error> {
             if let relay = relayEndpointURL {
+                guard relay.scheme == "https",relay.host != nil,relay.user == nil,relay.query == nil,
+                      let secret = relayToken,!secret.isEmpty else { throw GeminiFixError.missingCredentials }
                 var r = URLRequest(url: relay)
+                r.setValue("Bearer " + secret,forHTTPHeaderField:"Authorization")
                 r.httpMethod = "POST"
                 r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                r.httpBody = try JSONSerialization.data(withJSONObject: ["snippet": snippet])
+                r.httpBody = try JSONSerialization.data(withJSONObject: ["snippet": snippet,"language":target?.rawValue ?? ""])
                 let (data, resp) = try await performRequest(r)
                 guard let http = resp as? HTTPURLResponse else { throw GeminiFixError.invalidResponse }
                 if http.statusCode == 429 { throw GeminiFixError.quotaExceeded429 }
@@ -164,24 +159,15 @@ public final class GeminiFixService {
             guard let apiKey = overrideKey ?? loadAPIKeyFromKeychain(), !apiKey.isEmpty else {
                 throw GeminiFixError.missingCredentials
             }
-            let model: String
-            if let pref = preferredModel, !pref.isEmpty {
-                model = pref
-            } else {
-                let models = try await discoverAvailableModels(apiKey: apiKey)
-                guard let picked = models.first(where: { $0.contains("flash-lite") }) ?? models.first else {
-                    throw GeminiFixError.invalidResponse
-                }
-                model = picked
-            }
-
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else {
+            let models = try await discoverAvailableModels(apiKey:apiKey)
+            guard let model = models.first(where:{ $0.contains("flash-lite") }) ?? models.first else { throw GeminiFixError.invalidResponse }
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
                 throw GeminiFixError.invalidResponse
             }
             let payload: [String: Any] = [
                 "contents": [[
                     "parts": [[
-                        "text": "Fix spelling and grammar only. Preserve Indian English (colour, organise), Hinglish (haan, yaar), names, and meaning. Return ONLY the corrected text:\n\(snippet)"
+                        "text": "\(instruction). Return only plain text:\n\(snippet)"
                     ]]
                 ]],
                 "generationConfig": ["temperature": 0.1, "maxOutputTokens": 128]
@@ -189,6 +175,7 @@ public final class GeminiFixService {
             var r = URLRequest(url: url)
             r.httpMethod = "POST"
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.setValue(apiKey,forHTTPHeaderField:"x-goog-api-key")
             r.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
             let (data, resp) = try await performRequest(r)
@@ -222,90 +209,11 @@ public final class GeminiFixService {
         return preview.suggested
     }
 
-    /// Explicit, manual-only inline translation between English, Hindi, Hinglish, Telugu, Tamil, and Urdu.
-    /// Gated behind Allow Full Access ON + visible free-tier disclosure + runtime BYOK or self-hosted HTTPS relay.
-    public func requestTranslation(
-        _ req: GeminiFixRequest,
-        from source: TranslationLanguage,
-        to target: TranslationLanguage,
-        hasFullAccess: Bool,
-        overrideKey: String? = nil
-    ) async throws -> GeminiFixPreview {
-        guard hasFullAccess else { throw GeminiFixError.fullAccessRequired }
-        guard freeTierDisclosureAccepted else { throw GeminiFixError.disclosureNotAccepted }
-        let snippet = String(req.snippet.trimmingCharacters(in: .whitespacesAndNewlines).prefix(320))
-        guard !snippet.isEmpty else { throw GeminiFixError.invalidResponse }
-
-        if let relay = relayEndpointURL {
-            var r = URLRequest(url: relay)
-            r.httpMethod = "POST"
-            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            r.httpBody = try JSONSerialization.data(withJSONObject: [
-                "snippet": snippet,
-                "mode": "translate",
-                "from": source.rawValue,
-                "to": target.rawValue
-            ])
-            let (data, resp) = try await performRequest(r)
-            guard let http = resp as? HTTPURLResponse else { throw GeminiFixError.invalidResponse }
-            if http.statusCode == 429 { throw GeminiFixError.quotaExceeded429 }
-            guard (200...299).contains(http.statusCode) else { throw GeminiFixError.httpStatus(http.statusCode) }
-            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            guard let translated = obj?["text"] as? String else { throw GeminiFixError.invalidResponse }
-            return GeminiFixPreview(
-                original: snippet,
-                suggested: translated.trimmingCharacters(in: .whitespacesAndNewlines),
-                modelUsed: (obj?["model"] as? String) ?? "relay",
-                contextFingerprint: req.contextFingerprint
-            )
-        }
-
-        guard let apiKey = overrideKey ?? loadAPIKeyFromKeychain(), !apiKey.isEmpty else {
-            throw GeminiFixError.missingCredentials
-        }
-        let model: String
-        if let pref = preferredModel, !pref.isEmpty {
-            model = pref
-        } else {
-            let models = try await discoverAvailableModels(apiKey: apiKey)
-            guard let picked = models.first(where: { $0.contains("flash-lite") }) ?? models.first else {
-                throw GeminiFixError.invalidResponse
-            }
-            model = picked
-        }
-
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else {
-            throw GeminiFixError.invalidResponse
-        }
-        let prompt = "Translate from \(source.rawValue) to \(target.rawValue). Keep natural tone and names intact. Return ONLY the translated text:\n\(snippet)"
-        let payload: [String: Any] = [
-            "contents": [["parts": [["text": prompt]]]],
-            "generationConfig": ["temperature": 0.2, "maxOutputTokens": 192]
-        ]
-        var r = URLRequest(url: url)
-        r.httpMethod = "POST"
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        let (data, resp) = try await performRequest(r)
-        guard let http = resp as? HTTPURLResponse else { throw GeminiFixError.invalidResponse }
-        if http.statusCode == 429 { throw GeminiFixError.quotaExceeded429 }
-        guard (200...299).contains(http.statusCode) else { throw GeminiFixError.httpStatus(http.statusCode) }
-
-        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let cands = root?["candidates"] as? [[String: Any]]
-        let content = cands?.first?["content"] as? [String: Any]
-        let parts = content?["parts"] as? [[String: Any]]
-        guard let text = parts?.first?["text"] as? String else { throw GeminiFixError.invalidResponse }
-
-        return GeminiFixPreview(
-            original: snippet,
-            suggested: text.trimmingCharacters(in: .whitespacesAndNewlines),
-            modelUsed: model,
-            contextFingerprint: req.contextFingerprint
-        )
+    static func permitted(_ text:String) -> Bool {
+        !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && text.count <= 280 &&
+        !text.contains(where:{ $0.isNumber }) &&
+        text.range(of:"(?i)password|passcode|otp|secret|api[_ -]?key|bearer|https?://|@",options:.regularExpression) == nil
     }
-
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(for: request)
@@ -318,5 +226,12 @@ public final class GeminiFixService {
             }
             throw err
         }
+    }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

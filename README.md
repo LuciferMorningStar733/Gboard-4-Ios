@@ -1,125 +1,53 @@
-<div align="center">
+# GlassBoard · private source build
 
-<img src="docs/overlays/hero_banner.png" alt="GlassBoard Hero Banner" width="820"/>
+The supplied ZIP is the base for this working tree. Its dictionary matches the separately supplied TSV byte for byte. See ATTRIBUTION.md before any distribution. No source was pushed. No signing material, API key, App Group or shared Keychain entitlement is included.
 
-# GlassBoard
+## Build status
 
-**Native iOS Keyboard Extension • Sub-Millisecond C++17 SymSpell + SHARK2 Engine • Apple Liquid Glass UI**
+The revised Swift code has not been compiled in this Linux workspace. The pre-existing public Gboard-4-Ios run 49903862890 on acc77a2aec6372f99a325e95cc0a54539e3b3766 failed in GlassBoardTests.swift line 75, checking GachibowliX after two observations. Packaging was skipped. That revision differs from the upload. Its results do not validate this build. The replacement stores observations before promoting at three uses, permits mixed case and tests persistence with a fresh profile. Review the new test after a real Xcode run.
 
-![Platform](https://img.shields.io/badge/iOS-18%2B%20%2F%2027-0ea5e9?style=flat-square&logo=apple)
-![Engine](https://img.shields.io/badge/Core-C%2B%2B17%20SymSpell%20%2B%20SHARK2-6366f1?style=flat-square)
-![Lexicon](https://img.shields.io/badge/Seed%20Lexicon-76%2C827%20Words%20(en--IN%20%2B%20Hinglish)-10b981?style=flat-square)
-![Latency](https://img.shields.io/badge/Lookup%20Latency-22.36%20%C2%B5s%2Ftoken-f59e0b?style=flat-square)
-![Privacy](https://img.shields.io/badge/Offline--First-Full%20Access%20Optional-64748b?style=flat-square)
-![Distribution](https://img.shields.io/badge/SideStore-IPA%20Ready-38bdf8?style=flat-square)
+The included workflow is build-only. Push the project contents at repository root on a branch matching glassboard-audit-* in an authorized repository, or dispatch the workflow once it is on the default branch. It uses macOS 26, Xcode 26.3 and XcodeGen from Homebrew. It runs the C++ tests, archives for generic iPhoneOS, checks arm64, platform, identifiers, resource files and keyboard principal class, then archives Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex with its host. The unsigned IPA artifact has a SHA-256 and a commit record. The simulator step creates an iPhone 14 Plus using a compatible installed runtime and exports an xcresult plus hosted-controller screenshots. A missing runtime fails that step. Check simulator success before treating the earlier IPA artifact as tested. No Releases or store uploads.
 
-</div>
+## Test evidence
 
----
+Run bash Tests/verify-local.sh from project root with Bash, a C++17 compiler, Python 3 with NumPy and Node 22+. See docs/verification.txt for exact local output. Tests/geometry.py recomputes plane transforms and writes docs/key-measurements.csv. Run node Tests/render.cjs PHOTO_DIRECTORY OUTPUT.png with @napi-rs/canvas and the three named attachments for the comparison sheet. No photos are included in this source snapshot.
 
-## Visual Preview & Perspective-Matched Geometry
+| Linux test | Top 1 | Top 3 | Precision | Coverage | Clean changes |
+| --- | --- | --- | --- | --- | --- |
+| Supplied cases, revised ambiguous wont expectation | 44/45 | 44/45 | 37/37 | 37/45 | 0/43 |
+| Additional typed cases | 33/36 | 34/36 | 27/27 | 27/36 | 0/113 |
+| Development stress after tuning | 250/296 | 276/296 | 199/202 | 202/296 | 0/103 |
+| Separate synthetic validation | 943/1021 | 980/1021 | 807/807 | 807/1021 | 0/343 |
+| First exact adjacent swap baseline on validation | 332/1021 | 332/1021 | 332/353 | 353/1021 | 0/343 |
 
-GlassBoard maps 1:1 perspective-rectified key geometry onto a dark translucent Apple Liquid Glass surface. Horizontal key centers remain locked across **Compact** (`256 pt` default), **Reference** (`278 pt`), and **Tall** (`304 pt`) height presets, and identical whether Glass is ON or OFF.
+The seed has 76,827 rows. The additional fallback “lets” brings the runtime count to 76,828. The supplied and hand-written cases informed development, including a rule for “teh”. The initial stress run missed seven automatic changes. Requiring a larger lead over competing single edits reduced that to three. See docs/initial-stress.txt and docs/verification.txt. The separate validation used only lowercase non-proper entries above the seed's default frequency, five or more letters, excluding words found in earlier fixture files. It generated one adjacent swap, deletion and neighbouring-key substitution per word, skipping no-ops. See docs/validation.tsv. Seed-derived, isolated synthetic errors favour this algorithm. No comparison to Gboard, personal writing, natural error distribution or end-to-end accuracy is implied.
 
-<p align="center">
-  <img src="docs/overlays/preview_compact_and_typing.png" alt="GlassBoard Compact Low-Profile & Live Typing Preview" width="760"/>
-  <br/>
-  <em>Compact Low-Profile Layout & Live 3-Candidate Suggestion Strip</em>
-</p>
+The Linux native benchmark peaked at 18.53 MiB. The validation process also holds a second lexicon for the baseline and peaked at 23.77 MiB. Timings exclude UIKit, Swift, network, profile hydration, real touch handling and rendering. 8/8 swipe paths are synthetic. The gesture templates are capped at 12,000 frequent words, not the entire seed. No universal iOS memory ceiling is assumed.
 
-| Letters Mode (44 Keys) | Symbols Mode (35 Keys) | Number Pad Mode (23 Keys) |
-| :---: | :---: | :---: |
-| <img src="docs/overlays/overlay_letters.png" alt="Letters Overlay" width="260"/> | <img src="docs/overlays/overlay_symbols.png" alt="Symbols Overlay" width="260"/> | <img src="docs/overlays/overlay_numpad.png" alt="Number Pad Overlay" width="260"/> |
-| Permanent `1–0` row, QWERTY with inset home row, Shift / double-tap Caps, `?123`, `,`, Emoji, Space, `.`, Context Action | `1–0`, `@ # ₹ _ & - + ( ) /`, `=\<`, `* " ' : ; ! ?` (`?` before `⌫`), `ABC`, `,`, `12/34` | Left `+ - * /` operator rail, `1–9` grid, right `%` / `␣` / `⌫` rail, `ABC`, `,`, `!?#`, wide `0`, `=`, `.` |
+## Layout and typing
 
----
+Coordinates are fractions of the keyboard canvas. Photo corners, visible key centres and widths were manually estimated with regular row spacing and slope fits. The homography maps each cropped keyboard to a unit rectangle. Centre error as a percentage of nominal usable width is 100 times hypot(deltaX, deltaY × 280/428). The reported maxima cover 44 letter-page keys, 35 symbols and 23 pad keys. Toolbar icons and iOS-owned insets are excluded. Calibration and comparison share the same photos. Rail divisions, blur-obscured glyphs and margins are estimates. The pad's open-top glyph sends an ASCII space. The secondary symbols page is inferred. The proof uses approximate icons and fonts. It is a geometry drawing, not a native screenshot.
 
-## Architecture & Data Flow
+Compact defaults to 248 pt, Reference 280 and Tall 312. Toolbar and key heights scale with the selected preset but do not shift when suggestions appear. Horizontal geometry is independent of glass and height. The globe occupies the microphone slot. The system controls its own bottom area. The action sends a newline and follows the field's return type. The host decides submission. Secure fields, some phone fields and apps that disallow extensions use Apple's keyboard.
 
-```mermaid
-flowchart LR
-    Touch["Multi-Touch Canvas<br/>(Two-Thumb + Swipe)"] --> Insert["Immediate Literal Insert<br/>textDocumentProxy"]
-    Touch --> Core["C++17 CoreEngine<br/>76,827-Word SymSpell + SHARK2"]
-    Core --> Strip["3-Candidate Strip<br/>& Auto-Replace Gate"]
-    Core <--> Learn["AdaptiveLearningStore<br/>Local Words, Bigrams, Rejections"]
+Suggestions run on a serial worker. Insertions do not wait for the dictionary. The keyboard skips correction if the candidate has not arrived, context is unavailable, text is selected, a suffix differs, or the cursor stamp changes. A period is literal to avoid changing potential domains. Undo requires an immediate matching stamp and retains the separator. Rejection suppresses further changes for that literal. Only the visible bounded context and document identifier are available. Identical repeated context cannot guarantee unique cursor identification. Long holds cycle accent choice by duration. Verify two-thumb ordering, rotation, VoiceOver, popups and physical swipes on device.
 
-    Toolbar["Fixed-Height Toolbar"] --> Clip["Clipboard Drawer<br/>Text + Sandbox Images (24h)"]
-    Toolbar --> Emoji["Emoji / GIF Drawer<br/>Offline Emoji + Optional Tenor"]
-    Toolbar --> Trans["Manual Translate Drawer<br/>6 Languages (Explicit Only)"]
+## Privacy and access
 
-    style Core fill:#1e293b,stroke:#38bdf8,color:#f8fafc
-    style Learn fill:#1e293b,stroke:#34d399,color:#f8fafc
-    style Insert fill:#0f172a,stroke:#64748b,color:#f8fafc
-```
+- Full Access off supports local typing, predictions, swipe, emoji and the keyboard gear controls. The adaptive profile uses the extension's own defaults. It holds at most 512 word counts and 768 pairs, plus rejections. Consistent entries promote after three observations or explicit acceptance. To disable this use the gear. Clear removes words, pairs and rejections. Persistence after SideStore refresh is untested.
+- The app and keyboard have separate storage. Host profile controls do not directly change the keyboard. For round-trip editing with Full Access on, use Copy profile in the gear, Import profile in the app, edit, copy there and import back in the gear. Import replaces the receiving profile. The local pasteboard transfer expires after two minutes and contains readable personal vocabulary. Do not use it on a device where another app might read the pasteboard without your consent.
+- Host snippets work separately with normal Copy and Paste. The keyboard only reads the clipboard on an explicit action with Full Access. Use Capture, tap text to insert, or tap an image and Paste in the destination. Long-press for delete and pin. Unpinned history expires on the next store access after 24 hours. The store caps history at 30, text at 8,192 characters and still images at six megapixels. JPEG conversion drops transparency. Images live in purgeable app caches. GIF capture stores native GIF data up to 4 MB. Tenor shut down June 30, 2026. There is no live GIF search.
+- AI Fix is a manual host action. Free service content may be reviewed or used for product improvement. Use only non-sensitive snippets. The filter blocks numbers and common credential markers but cannot identify every secret. Direct key storage uses device-only Keychain in the app, never the extension. Remove the key in the app and revoke it in Google AI Studio. No working key, quota, availability or signing behaviour has been verified. The app copies reviewed output instead of overwriting another app's document.
+- Optional private relay setup uses relay/cloudflare-worker.js as a module Worker. Configure GEMINI_API_KEY and an independent random RELAY_TOKEN of at least 24 characters as server secrets. Disable request body logging. Use your own HTTPS endpoint and token in the app. No relay was deployed. For inline translation, copy the relay setup, open Translate with Full Access and load the setup. The transfer contains the relay credential, never Google's key. It expires from the local pasteboard in one minute. The extension retains it in memory for its session. Review the destination. Copy the intended snippet, load text, choose language, consent and send. Check the preview and tap Insert at the unchanged cursor. A changed context or missing context requires a fresh attempt. Rotate compromised tokens on your worker. No automatic network requests on normal typing.
 
-```
-GlassBoard/
-├── CoreEngine/                     # C++17 SymSpell 1-delete index + SHARK2 swipe decoder
-│   ├── GlassBoardEngine.hpp
-│   ├── GlassBoardEngine.cpp
-│   ├── GlassBoardBridge.h          # Objective-C/Swift C-ABI bridge
-│   └── benchmark_and_tests.cpp
-├── Shared/
-│   ├── lexicon_en_in.tsv           # 76,827-word seed (en-IN, Hinglish, Deccani, Tech, Slang)
-│   ├── layout_spec.json            # Normalized [0, 1] perspective-rectified key geometry
-│   ├── LayoutSpec.swift            # Compact / Reference / Tall presets (locked horizontal centers)
-│   ├── AdaptiveLearningStore.swift # 100% local persistent learning, pins, bigrams, rejections
-│   ├── LocalClipboardStore.swift   # Local text + image clipboard with 24h expiry & pinning
-│   ├── EmojiCatalog.swift          # Offline Apple Color Emoji categories
-│   ├── TenorGIFService.swift       # Optional Keychain-backed Tenor API v2 GIF search
-│   └── GeminiFixService.swift      # Optional manual-only AI Fix & 6-language Translate
-├── GlassBoardKeyboard/             # UIInputViewController extension (RequestsOpenAccess = false)
-├── GlassBoardApp/                  # Host app: onboarding, presets, dictionary, playground, privacy
-└── GlassBoardTests/                # XCTest suite
-```
+## Platform references
 
----
+- [Apple keyboard restrictions](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html)
+- [Apple open access](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard)
+- [SideStore](https://docs.sidestore.io/docs/faq.html)
+- [Google models](https://ai.google.dev/api/models) and [terms](https://ai.google.dev/gemini-api/terms)
+- [Google Tenor retirement](https://support.google.com/tenor/answer/10455265)
 
-## Offline Engine & Benchmark Results
+## EXPLICITLY NOT DONE
 
-Verified locally via `CoreEngine/benchmark_and_tests.cpp` against the 76,827-word `en-IN` + Hinglish + Techie + Internet Slang seed:
-
-| Metric | Measured Result | Target |
-| :--- | :--- | :--- |
-| **Seed Vocabulary Loaded** | `76,827` words (`452.01 ms` cold load) | `>= 75,000` words |
-| **Top-1 Correction Accuracy** | `44 / 45` (`97.78%`) | High-accuracy offline |
-| **Top-3 Recall** | `44 / 45` (`97.78%`) | Candidate strip coverage |
-| **Auto-Apply Precision** | `42 / 42` (`100.00%`) | `>= 97.0%` |
-| **Auto-Apply Coverage** | `42 / 45` (`93.33%`) | Non-trivial auto-apply |
-| **Protected / Slang / Tech False Fixes** | `0 / 43` (`0.00%`) | `0%` false corrections |
-| **Swipe Top-1 (English + Tech + Slang)** | `8 / 8` (`100%`) | SHARK2 path + shape |
-| **Mean Suggest Latency** | `22.36 µs / token` (`0.022 ms`) | `< 1 ms / token` |
-| **Mean Swipe Decode Latency** | `249.88 µs / gesture` (`0.25 ms`) | Real-time 120Hz |
-
-### Intelligence Highlights
-- **Contractions & Splits:** `dont` → `don't`, `im` → `I'm`, `cant` → `can't`, `youre` → `you're`, `inthe` → `in the`, `thankyou` → `thank you`, `alot` → `a lot`.
-- **On-Device Adaptive Learning:** Automatically learns new words after consistent use (`>= 2` occurrences), boosts accepted bigrams, and suppresses rejected corrections triggered via one-action undo—100% local, zero cloud sync or telemetry.
-- **Protected Tokens:** Preserves URLs, emails, OTPs, numbers, code identifiers (`camelCase`, `snake_case`), repeated expressive letters (`hiiii`, `noooo`), `en-IN` spellings (`colour`, `organise`), and Indian place/slang tokens (`Ameerpet`, `Sanathnagar`, `Balanagar`, `haan`, `yaar`, `bava`, `macha`).
-
----
-
-## Privacy & Capability Matrix
-
-| Feature / Drawer | `Allow Full Access` **OFF** | `Allow Full Access` **ON** |
-| :--- | :--- | :--- |
-| **3-Page Keyboard + Swipe + Autocorrect** | 100% Functional | 100% Functional |
-| **On-Device Adaptive Learning** | 100% Functional (Local) | 100% Functional (Local) |
-| **Emoji Tab (`[Emoji \| GIF]`)** | 100% Functional (Offline) | 100% Functional |
-| **GIF Tab (Tenor API v2)** | Shows setup prompt | Live search + `com.compuserve.gif` copy (Keychain key) |
-| **Clipboard (Text + Images)** | Host-saved snippets | Tap-only `UIPasteboard` capture + image copy (24h expiry) |
-| **Inline Translate & AI Fix** | Blocked (no network) | Explicit manual preview (`English`, `Hindi`, `Hinglish`, `Telugu`, `Tamil`, `Urdu`) |
-
----
-
-## SideStore Installation
-
-1. Download **`GlassBoard-unsigned.ipa`** from the [Releases](../../releases) page.
-2. Open **SideStore** on your iPhone and import `GlassBoard-unsigned.ipa` (**Keep App Extensions** if prompted).
-3. Go to **Settings → General → Keyboard → Keyboards → Add New Keyboard…** → **GlassBoard**.
-4. Leave **Allow Full Access OFF** for pure offline typing, or enable it only for system pasteboard capture, Tenor GIF search, and manual Gemini Translate/AI Fix.
-5. Refresh in SideStore before the 7-day Personal Team expiry.
-
----
-
-## License & Attribution
-See [ATTRIBUTION.md](ATTRIBUTION.md) for dictionary and icon notices. No proprietary keyboard binaries, artwork, or hardcoded API keys are included.
+No macOS build of this revision, IPA, IPA checksum, simulator test result or native screenshot. No physical install, SideStore re-signing, entitlement verification, iOS 27 compatibility result, actual width or inset measurement, device memory measurement or tap-to-insert latency. No live API calls, third-party app submission tests or verified upstream license chain. See PHYSICAL_TEST_CARD.md for the single device pass.

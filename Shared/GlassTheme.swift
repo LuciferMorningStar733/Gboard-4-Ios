@@ -13,10 +13,10 @@ public struct GlassSurfaceBackdrop: View {
     }
 
     public var body: some View {
-        let useGlass = glassEnabled && !reduceTransparency
+        let useGlass = glassEnabled && !reduceTransparency && contrast != .increased
         let baseColor = contrast == .increased
             ? Color(red: 0.08, green: 0.09, blue: 0.11)
-            : Color(red: 0.11, green: 0.12, blue: 0.15).opacity(useGlass ? 0.72 : 0.96)
+            : Color(red: 0.11, green: 0.12, blue: 0.15).opacity(useGlass ? 0.72 : 1)
 
         ZStack {
             baseColor

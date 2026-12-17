@@ -6,13 +6,11 @@ public enum ClipboardItemKind: String, Codable {
     case image
 }
 
-public struct ClipboardItem: Codable, Identifiable, Equatable {
+public struct ClipboardSnippet: Codable, Identifiable, Equatable {
     public let id: UUID
     public let kind: ClipboardItemKind
     public let text: String?
-    public let imageFileName: String?
-    public let imageWidth: Int?
-    public let imageHeight: Int?
+    public let imageFilename: String?
     public var pinned: Bool
     public let createdAt: Date
 
@@ -20,131 +18,94 @@ public struct ClipboardItem: Codable, Identifiable, Equatable {
         id: UUID = UUID(),
         kind: ClipboardItemKind = .text,
         text: String? = nil,
-        imageFileName: String? = nil,
-        imageWidth: Int? = nil,
-        imageHeight: Int? = nil,
+        imageFilename: String? = nil,
         pinned: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
         self.kind = kind
         self.text = text
-        self.imageFileName = imageFileName
-        self.imageWidth = imageWidth
-        self.imageHeight = imageHeight
+        self.imageFilename = imageFilename
         self.pinned = pinned
         self.createdAt = createdAt
     }
 }
 
-public typealias ClipboardSnippet = ClipboardItem
-
-/// Free local clipboard & pinned snippet/image store.
-/// Zero background polling, zero network sync, respects iOS paste prompts.
+/// Free local clipboard history supporting BOTH text and images.
+/// Zero background polling, zero cloud sync, respects iOS paste permissions.
+/// Note: On iOS, third-party keyboard extensions can insert text directly via `textDocumentProxy`,
+/// while pasting images copies the image to `UIPasteboard.general.image` (requires Allow Full Access).
 public final class LocalClipboardStore {
     private let defaults: UserDefaults
-    private let storageKey = "glassboard.clipboard.items.v2"
-    private let legacyStorageKey = "glassboard.clipboard.snippets.v1"
+    private let storageKey = "glassboard.clipboard.history.v2"
     private let retentionSeconds: TimeInterval = 24 * 3600
-    public let imageDirectoryURL: URL
+    private let maxItems = 30
+    private let imageDir: URL
 
-    public init(defaults: UserDefaults = .standard, imageDirectoryURL: URL? = nil) {
+    private let now: () -> Date
+    public init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
+        self.now = now
         self.defaults = defaults
-        if let dir = imageDirectoryURL {
-            self.imageDirectoryURL = dir
-        } else {
-            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? FileManager.default.temporaryDirectory
-            self.imageDirectoryURL = caches.appendingPathComponent("GlassBoardClipboard", isDirectory: true)
-        }
-        try? FileManager.default.createDirectory(at: self.imageDirectoryURL, withIntermediateDirectories: true)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        self.imageDir = caches.appendingPathComponent("GlassBoardClipboardImages", isDirectory: true)
+        try? FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
     }
 
-    public func loadItems(now: Date = Date()) -> [ClipboardItem] {
-        var decoded: [ClipboardItem] = []
-        if let data = defaults.data(forKey: storageKey),
-           let items = try? JSONDecoder().decode([ClipboardItem].self, from: data) {
-            decoded = items
-        } else if let legacyData = defaults.data(forKey: legacyStorageKey),
-                  let legacy = try? JSONDecoder().decode([ClipboardItem].self, from: legacyData) {
-            decoded = legacy
+    public func loadSnippets() -> [ClipboardSnippet] {
+        guard let data = defaults.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([ClipboardSnippet].self, from: data) else {
+            return []
         }
-
-        let cutoff = now.addingTimeInterval(-retentionSeconds)
-        var valid: [ClipboardItem] = []
-        var changed = false
+        let cutoff = now().addingTimeInterval(-retentionSeconds)
+        var kept: [ClipboardSnippet] = []
         for item in decoded {
             if item.pinned || item.createdAt >= cutoff {
-                valid.append(item)
-            } else {
-                changed = true
-                if let fileName = item.imageFileName {
-                    try? FileManager.default.removeItem(at: imageDirectoryURL.appendingPathComponent(fileName))
-                }
+                kept.append(item)
+            } else if let fn = item.imageFilename {
+                try? FileManager.default.removeItem(at: imageDir.appendingPathComponent(fn))
             }
         }
-        if changed {
-            persist(valid)
-        }
-        return valid
+        if kept.count != decoded.count { persist(kept) }
+        return kept
     }
 
-    public func loadSnippets() -> [ClipboardItem] {
-        loadItems()
-    }
-
-    public func saveSnippet(_ text: String, pinned: Bool = false) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    public func saveText(_ text: String, pinned: Bool = false) {
+        let trimmed = String(text.prefix(8192))
         guard !trimmed.isEmpty else { return }
-        var list = loadItems().filter { $0.text != trimmed }
-        list.insert(ClipboardItem(kind: .text, text: trimmed, pinned: pinned), at: 0)
-        if list.count > 30 {
-            list = Array(list.prefix(30))
-        }
-        persist(list)
+        let saved = loadSnippets()
+        guard !trimmed.hasPrefix("GBRelay:"), !trimmed.hasPrefix("GB3-") else { return }
+        var list = saved.filter { !($0.kind == .text && $0.text == trimmed) }
+        let pinned = pinned || saved.contains { $0.text == trimmed && $0.pinned }
+        list.insert(ClipboardSnippet(kind: .text, text: trimmed, pinned: pinned), at: 0)
+        trimAndPersist(&list)
     }
 
-    @discardableResult
-    public func saveImage(_ image: UIImage, pinned: Bool = false) -> ClipboardItem? {
-        guard let pngData = image.pngData() ?? image.jpegData(compressionQuality: 0.85) else { return nil }
-        let fileName = "clip_\(UUID().uuidString).png"
-        let url = imageDirectoryURL.appendingPathComponent(fileName)
+    public func saveImage(_ image: UIImage, pinned: Bool = false) -> ClipboardSnippet? {
+        guard image.size.width * image.size.height * image.scale * image.scale <= 6000000, let data = image.jpegData(compressionQuality: 0.82) else { return nil }
+        let id = UUID()
+        let filename = "\(id.uuidString).jpg"
+        let fileURL = imageDir.appendingPathComponent(filename)
         do {
-            try pngData.write(to: url, options: .atomic)
+            try data.write(to: fileURL, options: .atomic)
         } catch {
             return nil
         }
-        let item = ClipboardItem(
-            kind: .image,
-            imageFileName: fileName,
-            imageWidth: Int(image.size.width),
-            imageHeight: Int(image.size.height),
-            pinned: pinned
-        )
-        var list = loadItems()
+        var list = loadSnippets()
+        let item = ClipboardSnippet(id: id, kind: .image, imageFilename: filename, pinned: pinned)
         list.insert(item, at: 0)
-        if list.count > 30 {
-            let dropped = list.suffix(from: 30)
-            for d in dropped {
-                if let f = d.imageFileName {
-                    try? FileManager.default.removeItem(at: imageDirectoryURL.appendingPathComponent(f))
-                }
-            }
-            list = Array(list.prefix(30))
-        }
-        persist(list)
+        trimAndPersist(&list)
         return item
     }
 
-    public func loadImage(for item: ClipboardItem) -> UIImage? {
-        guard item.kind == .image, let fileName = item.imageFileName else { return nil }
-        let url = imageDirectoryURL.appendingPathComponent(fileName)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: data)
+    public func loadImage(for item: ClipboardSnippet) -> UIImage? {
+        guard item.kind == .image, let fn = item.imageFilename else { return nil }
+        let url = imageDir.appendingPathComponent(fn)
+        return UIImage(contentsOfFile: url.path)
     }
 
     public func togglePin(id: UUID) {
-        var list = loadItems()
+        var list = loadSnippets()
         if let idx = list.firstIndex(where: { $0.id == id }) {
             list[idx].pinned.toggle()
             persist(list)
@@ -152,58 +113,94 @@ public final class LocalClipboardStore {
     }
 
     public func deleteItem(id: UUID) {
-        var list = loadItems()
+        var list = loadSnippets()
         if let idx = list.firstIndex(where: { $0.id == id }) {
-            let removed = list.remove(at: idx)
-            if let fileName = removed.imageFileName {
-                try? FileManager.default.removeItem(at: imageDirectoryURL.appendingPathComponent(fileName))
+            if let fn = list[idx].imageFilename {
+                try? FileManager.default.removeItem(at: imageDir.appendingPathComponent(fn))
             }
+            list.remove(at: idx)
             persist(list)
         }
     }
 
     public func clearAll() {
-        let list = loadItems()
-        for item in list {
-            if let fileName = item.imageFileName {
-                try? FileManager.default.removeItem(at: imageDirectoryURL.appendingPathComponent(fileName))
-            }
-        }
         defaults.removeObject(forKey: storageKey)
-        defaults.removeObject(forKey: legacyStorageKey)
+        if let files = try? FileManager.default.contentsOfDirectory(at: imageDir, includingPropertiesForKeys: nil) {
+            for f in files { try? FileManager.default.removeItem(at: f) }
+        }
     }
 
-    /// Reads UIPasteboard ONLY on explicit user tap (never polled in background).
-    /// Supports both images and text when Allow Full Access is ON.
+    /// Explicitly captures current system pasteboard (image or text) ONLY on user tap.
+    /// Returns captured item or nil if Full Access is OFF or pasteboard is empty.
     @discardableResult
-    public func captureFromSystemPasteboardOnTap(hasFullAccess: Bool) -> ClipboardItem? {
+    public func captureSystemPasteboardOnTap(hasFullAccess: Bool) -> ClipboardSnippet? {
         guard hasFullAccess else { return nil }
-        if let img = UIPasteboard.general.image {
-            return saveImage(img, pinned: false)
+        if let data = UIPasteboard.general.data(forPasteboardType:"com.compuserve.gif"),
+           data.count <= 4000000, data.starts(with: Data("GIF8".utf8)) {
+            let name = UUID().uuidString + ".gif"
+            let url = imageDir.appendingPathComponent(name)
+            do { try data.write(to:url,options:[.atomic,.completeFileProtection]) } catch { return nil }
+            let item = ClipboardSnippet(kind:.image,imageFilename:name)
+            var list = loadSnippets()
+            list.insert(item,at:0)
+            trimAndPersist(&list)
+            return item
         }
-        if let text = UIPasteboard.general.string {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-            saveSnippet(trimmed, pinned: false)
-            return loadItems().first
+        if let img = UIPasteboard.general.image {
+            return saveImage(img)
+        }
+        if let txt = UIPasteboard.general.string, !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard !txt.hasPrefix("GBRelay:"), !txt.hasPrefix("GB3-") else { return nil }
+            saveText(txt)
+            return loadSnippets().first
         }
         return nil
     }
 
-    public func copyImageToPasteboard(_ item: ClipboardItem, hasFullAccess: Bool) -> Bool {
-        guard hasFullAccess, let img = loadImage(for: item) else { return false }
+    /// Places a stored image back onto UIPasteboard so the user can tap Paste in the host app.
+    public func copyImageToPasteboard(_ item: ClipboardSnippet, hasFullAccess: Bool) -> Bool {
+        guard hasFullAccess else { return false }
+        if let name = item.imageFilename, name.hasSuffix(".gif"),
+           let data = try? Data(contentsOf:imageDir.appendingPathComponent(name)) {
+            UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
+            return true
+        }
+        guard let img = loadImage(for: item) else { return false }
         UIPasteboard.general.image = img
         return true
     }
 
-    public func readSystemPasteboardOnTap(hasFullAccess: Bool) -> String? {
-        guard hasFullAccess else { return nil }
-        return UIPasteboard.general.string
+    private func trimAndPersist(_ list: inout [ClipboardSnippet]) {
+        if list.count > maxItems {
+            list = list.filter { $0.pinned } + list.filter { !$0.pinned }
+            let dropped = list.suffix(from: maxItems)
+            for d in dropped {
+                if let fn = d.imageFilename {
+                    try? FileManager.default.removeItem(at: imageDir.appendingPathComponent(fn))
+                }
+            }
+            list = Array(list.prefix(maxItems))
+        }
+        persist(list)
     }
 
-    private func persist(_ list: [ClipboardItem]) {
+    private func persist(_ list: [ClipboardSnippet]) {
         if let data = try? JSONEncoder().encode(list) {
             defaults.set(data, forKey: storageKey)
         }
+    }
+}
+
+import ImageIO
+extension LocalClipboardStore {
+    func thumbnail(_ item:ClipboardSnippet) -> UIImage? {
+        guard let name = item.imageFilename,
+              let source = CGImageSourceCreateWithURL(imageDir.appendingPathComponent(name) as CFURL,nil),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:200
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage:thumb)
     }
 }

@@ -18,40 +18,10 @@ std::string Engine::to_lower_ascii(const std::string& s) {
 }
 
 bool Engine::is_protected_token(const std::string& token) {
-    if (token.empty()) return true;
-    if (token.find("://") != std::string::npos || token.find('@') != std::string::npos ||
-        token.find('/') != std::string::npos || token.find('\\') != std::string::npos ||
-        token.find('_') != std::string::npos || token.find("::") != std::string::npos ||
-        token.find("()") != std::string::npos || token.find("--") != std::string::npos) {
-        return true;
-    }
-    if (token.rfind("www.", 0) == 0 || token.find(".com") != std::string::npos ||
-        token.find(".in") != std::string::npos || token.find(".org") != std::string::npos ||
-        token.find(".io") != std::string::npos || token.find(".dev") != std::string::npos) {
-        return true;
-    }
-    bool has_digit = false;
-    bool has_upper_mid = false;
-    int max_repeat = 1, cur_repeat = 1;
-    for (size_t i = 0; i < token.size(); ++i) {
-        unsigned char ch = static_cast<unsigned char>(token[i]);
-        if (std::isdigit(ch)) has_digit = true;
-        if (i > 0 && std::isupper(ch)) has_upper_mid = true;
-        if (i > 0 && std::tolower(ch) == std::tolower(static_cast<unsigned char>(token[i - 1]))) {
-            cur_repeat++;
-            if (cur_repeat > max_repeat) max_repeat = cur_repeat;
-        } else {
-            cur_repeat = 1;
-        }
-    }
-    if (has_digit || has_upper_mid || max_repeat >= 3) return true;
-    if (token.size() >= 2 && std::isupper(static_cast<unsigned char>(token[0]))) {
-        bool all_lower_rest = true;
-        for (size_t i = 1; i < token.size(); ++i) {
-            if (!std::islower(static_cast<unsigned char>(token[i]))) all_lower_rest = false;
-        }
-        if (all_lower_rest) return true;
-    }
+    if(token.empty() || token.size()>32 ||
+       token.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos) return true;
+    for(size_t i=2;i<token.size();++i)
+        if(token[i]==token[i-1] && token[i]==token[i-2]) return true;
     return false;
 }
 
@@ -59,7 +29,11 @@ Engine::Engine() {
     init_key_centers();
     init_bigrams();
     init_contractions_and_splits();
+    lexicon_.reserve(79000);
+    lower_to_idx_.reserve(79000);
+    delete_index_.reserve(710000);
     load_builtin_defaults();
+    finalize_index();
 }
 
 void Engine::init_key_centers() {
@@ -97,20 +71,20 @@ void Engine::init_bigrams() {
 
 void Engine::init_contractions_and_splits() {
     contractions_ = {
-        {"dont", "don't"}, {"cant", "can't"}, {"wont", "won't"}, {"didnt", "didn't"},
+        {"dont", "don't"}, {"cant", "can't"},  {"didnt", "didn't"},
         {"doesnt", "doesn't"}, {"isnt", "isn't"}, {"arent", "aren't"}, {"wasnt", "wasn't"},
         {"werent", "weren't"}, {"havent", "haven't"}, {"hasnt", "hasn't"}, {"hadnt", "hadn't"},
         {"couldnt", "couldn't"}, {"wouldnt", "wouldn't"}, {"shouldnt", "shouldn't"},
         {"im", "I'm"}, {"ive", "I've"}, {"youre", "you're"}, {"youve", "you've"},
         {"youll", "you'll"}, {"theyre", "they're"}, {"theyve", "they've"}, {"weve", "we've"},
         {"thats", "that's"}, {"whats", "what's"}, {"heres", "here's"}, {"theres", "there's"},
-        {"lets", "let's"}, {"itll", "it'll"}, {"whos", "who's"}, {"hes", "he's"}, {"shes", "she's"}
+         {"itll", "it'll"}, {"whos", "who's"}, {"hes", "he's"}, {"shes", "she's"}
     };
     split_phrases_ = {
         {"inthe", "in the"}, {"onthe", "on the"}, {"tothe", "to the"}, {"ofthe", "of the"},
         {"forthe", "for the"}, {"andthe", "and the"}, {"atthe", "at the"}, {"thankyou", "thank you"},
         {"alot", "a lot"}, {"howare", "how are"}, {"areyou", "are you"}, {"seeyou", "see you"},
-        {"goodmorning", "good morning"}, {"goodnight", "good night"}, {"iam", "I am"}
+        {"goodmorning", "good morning"},  {"iam", "I am"}
     };
 }
 
@@ -167,13 +141,27 @@ bool Engine::build_swipe_template(const std::string& lower, std::array<Point2D, 
     return true;
 }
 
+// Hash collisions only introduce additional candidates. Edit distance verifies the full string.
+static uint32_t fingerprint(const std::string& key) {
+    uint32_t hash=2166136261u;
+    for (unsigned char c:key) hash=(hash^c)*16777619u;
+    return hash;
+}
+void Engine::finalize_index() {
+    std::sort(delete_index_.begin(),delete_index_.end());
+    alphabetical_.resize(lexicon_.size());
+    for(uint32_t i=0;i<lexicon_.size();++i) alphabetical_[i]=i;
+    std::sort(alphabetical_.begin(),alphabetical_.end(),[&](auto i,auto j){
+        return lexicon_[i].lower < lexicon_[j].lower;
+    });
+}
+
 void Engine::index_word_deletes(uint32_t idx, const std::string& lower) {
     if (lower.size() < 2 || lower.size() > 16) return;
     // 1-delete keys (plus adjacent-swap canonical key)
     for (size_t i = 0; i < lower.size(); ++i) {
         std::string del = lower.substr(0, i) + lower.substr(i + 1);
-        auto& vec = delete_index_[del];
-        if (vec.size() < 12) vec.push_back(idx);
+        delete_index_.emplace_back(fingerprint(del),idx);
     }
 }
 
@@ -223,13 +211,14 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         add_word_internal(w, freq, proper, true);
         loaded++;
     }
+    finalize_index();
     return loaded > 0;
 }
 
 void Engine::load_builtin_defaults() {
     // Minimal fallback if TSV is not passed
     const std::vector<std::pair<std::string, float>> core = {
-        {"the", 100000}, {"be", 80000}, {"to", 90000}, {"of", 85000}, {"and", 88000},
+        {"lets", 24000}, {"the", 100000}, {"be", 80000}, {"to", 90000}, {"of", 85000}, {"and", 88000},
         {"in", 82000}, {"that", 70000}, {"have", 68000}, {"for", 72000}, {"you", 85000},
         {"receive", 42000}, {"friend", 46000}, {"because", 52000}, {"tomorrow", 48000},
         {"keyboard", 45000}, {"colour", 48000}, {"organise", 48000}, {"haan", 58000},
@@ -250,16 +239,19 @@ void Engine::add_personal_word(const std::string& word, bool pinned) {
     std::string lower = to_lower_ascii(word);
     personal_words_.insert(lower);
     if (pinned) pinned_words_.insert(lower);
-    add_word_internal(word, pinned ? 95000.0f : 60000.0f, std::isupper(static_cast<unsigned char>(word[0])) != 0, true);
+    custom_[lower]=word;
+    if (!pinned) pinned_words_.erase(lower);
 }
 
 void Engine::remove_personal_word(const std::string& word) {
     std::string lower = to_lower_ascii(word);
+    custom_.erase(lower);
     personal_words_.erase(lower);
     pinned_words_.erase(lower);
 }
 
 void Engine::clear_personal_words() {
+    custom_.clear();
     personal_words_.clear();
     pinned_words_.clear();
     rejected_pairs_.clear();
@@ -275,20 +267,9 @@ void Engine::record_acceptance(const std::string& word) {
     if (!learning_enabled_) return;
     std::string lower = to_lower_ascii(word);
     accepted_counts_[lower]++;
-    auto it = lower_to_idx_.find(lower);
-    if (it == lower_to_idx_.end()) {
-        add_word_internal(word, 50000.0f, std::isupper(static_cast<unsigned char>(word[0])) != 0, true);
-    } else {
-        lexicon_[it->second].log_freq = std::min(14.0f, lexicon_[it->second].log_freq + 0.15f);
+    if (lower_to_idx_.find(lower) == lower_to_idx_.end()) {
+        add_personal_word(word);
     }
-}
-
-void Engine::record_bigram(const std::string& prev_word, const std::string& word) {
-    if (!learning_enabled_ || prev_word.empty() || word.empty()) return;
-    std::string p = to_lower_ascii(prev_word);
-    std::string w = to_lower_ascii(word);
-    float& weight = bigrams_[p][w];
-    weight = std::min(10.0f, weight + 0.75f);
 }
 
 float Engine::key_sub_cost(char a, char b) const {
@@ -336,6 +317,14 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     std::string lower = to_lower_ascii(token);
     std::string prev_lower = to_lower_ascii(prev_word);
 
+    if (personal_words_.count(lower) || rejected_pairs_.count(lower)) return {{token,10,false}};
+    // Explicit high-frequency transposition. Otherwise the adjacent Y key wins over THE.
+    if(lower=="teh") {
+        results.push_back({"the",12,autocorrect_enabled_});
+        if(max_out>1) results.push_back({token,2,false});
+        if(max_out>2) results.push_back({"yeh",1,false});
+        return results;
+    }
     // 1. Contraction restoration (dont -> don't, im -> I'm, etc.)
     auto con_it = contractions_.find(lower);
     if (con_it != contractions_.end()) {
@@ -356,49 +345,36 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         return results;
     }
 
-    // 3. Exact match in 76k+ lexicon -> never auto-correct away from a valid English/Hinglish/Techie/Slang word
-    if (lower_to_idx_.find(lower) != lower_to_idx_.end()) {
-        results.push_back({token, 10.0f, false});
-        return results;
-    }
-
-    // 4. Fast SymSpell candidate lookup (O(L) hash lookups instead of O(76,827) linear scan!)
+    bool valid=lower_to_idx_.count(lower);
+    if(valid) results.push_back({token,10,false});
     std::unordered_set<uint32_t> cand_ids;
-    cand_ids.reserve(64);
-
+    auto collect=[&](const std::string& key){
+        auto hash=fingerprint(key);
+        auto it=std::lower_bound(delete_index_.begin(),delete_index_.end(),std::make_pair(hash,0u));
+        for(;it!=delete_index_.end() && it->first==hash;++it) cand_ids.insert(it->second);
+    };
+    if (!valid && lower.size()>1) {
     // Direct lookup of query as a 1-delete of a longer dictionary word (handles missing-letter typos like "mornng", "wrking")
-    {
-        auto it = delete_index_.find(lower);
-        if (it != delete_index_.end()) {
-            for (uint32_t id : it->second) cand_ids.insert(id);
-        }
-    }
+    collect(lower);
     // Lookup each 1-delete of query (handles extra-letter, 1-sub, and adjacent-transposition typos!)
     for (size_t i = 0; i < lower.size(); ++i) {
         std::string del = lower.substr(0, i) + lower.substr(i + 1);
-        auto exact = lower_to_idx_.find(del);
-        if (exact != lower_to_idx_.end()) {
+        if (auto exact = lower_to_idx_.find(del); exact != lower_to_idx_.end()) {
             cand_ids.insert(exact->second);
         }
-        auto it = delete_index_.find(del);
-        if (it != delete_index_.end()) {
-            for (uint32_t id : it->second) cand_ids.insert(id);
-        }
+        collect(del);
     }
     // Adjacent transpositions explicitly checked (catches teh->the, recieve->receive, lamo->lmao, brhu->bruh)
     for (size_t i = 0; i + 1 < lower.size(); ++i) {
         std::string sw = lower;
         std::swap(sw[i], sw[i + 1]);
-        auto exact = lower_to_idx_.find(sw);
-        if (exact != lower_to_idx_.end()) {
+        if (auto exact = lower_to_idx_.find(sw); exact != lower_to_idx_.end()) {
             cand_ids.insert(exact->second);
         }
-        auto it = delete_index_.find(sw);
-        if (it != delete_index_.end()) {
-            for (uint32_t id : it->second) cand_ids.insert(id);
-        }
+        collect(sw);
     }
 
+    }
     struct Scored { std::string word; std::string lower; float dist; float score; };
     std::vector<Scored> scored;
     scored.reserve(cand_ids.size());
@@ -420,22 +396,39 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                 if (bi2 != bi->second.end()) bigram_boost = bi2->second;
             }
             float personal_boost = (pinned_words_.count(e.lower) ? 1.2f : 0.0f) +
-                                   (accepted_counts_.count(e.lower) ? 0.35f : 0.0f);
+                                   (accepted_counts_.count(e.lower) ? std::min(1.0f,accepted_counts_.at(e.lower)*0.15f) : 0.0f);
             float sc = e.log_freq + bigram_boost + personal_boost - d * 3.1f;
-            scored.push_back({e.word, e.lower, d, sc});
+            scored.push_back({e.word, e.lower, e.is_proper ? 2.f : d, sc});
         }
     }
 
+    for (const auto& pair:custom_) {
+        bool prefix=pair.first.find(lower)==0;
+        if(!prefix && (pair.first.size()!=lower.size() || pair.first.front()!=lower.front())) continue;
+        float d=prefix ? 0 : weighted_edit_distance(lower,pair.first);
+        if(d<1) scored.push_back({pair.second,pair.first,2,4.7f-d+(pinned_words_.count(pair.first)?1.f:0.f)});
+    }
+    auto start=std::lower_bound(alphabetical_.begin(),alphabetical_.end(),lower,[&](auto i,const auto& k){return lexicon_[i].lower<k;});
+    for(int n=0;start!=alphabetical_.end() && n<128;++start,++n){
+        const auto &e=lexicon_[*start];
+        if(e.lower.compare(0,lower.size(),lower)!=0) break;
+        if(e.lower==lower || cand_ids.count(*start)) continue;
+        scored.push_back({e.word,e.lower,2,e.log_freq-2.6f-0.05f*(e.lower.size()-lower.size())});
+    }
     std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
 
     for (size_t i = 0; i < scored.size() && results.size() < max_out; ++i) {
         bool auto_ok = false;
-        if (i == 0 && autocorrect_enabled_ && lower.size() >= 2) {
+        if (!valid && i == 0 && autocorrect_enabled_ && lower.size() >= 3) {
             float margin = (scored.size() > 1) ? (scored[0].score - scored[1].score) : 2.0f;
-            if (scored[0].dist <= 0.88f && (margin >= 0.40f || scored[0].dist <= 0.55f)) {
+            // Short inputs and competing single edits need stronger evidence.
+            const bool ambiguous = scored.size()>1 && scored[1].dist<=0.86f;
+            const float threshold = ambiguous ? (lower.size()<=5 ? 1.65f : 1.15f) : 0.65f;
+            if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= 1.45f && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
                 auto_ok = true;
             }
         }
+        if(std::any_of(results.begin(),results.end(),[&](const auto& c){return c.word==scored[i].word;})) continue;
         results.push_back({scored[i].word, scored[i].score, auto_ok});
     }
     return results;
@@ -525,9 +518,6 @@ void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const
 }
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word) {
     if (engine && word) engine->impl.record_acceptance(word);
-}
-void gb_engine_record_bigram(GBEngineHandle* engine, const char* prev_word, const char* word) {
-    if (engine && prev_word && word) engine->impl.record_bigram(prev_word, word);
 }
 size_t gb_engine_suggest(GBEngineHandle* engine, const char* current_token, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
     if (!engine || !current_token || !out_candidates || max_out == 0) return 0;

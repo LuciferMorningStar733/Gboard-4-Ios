@@ -16,21 +16,21 @@ public struct UndoRecord: Equatable {
 }
 
 /// Thread-safe Swift wrapper around the C++17 76k-word SymSpell + SHARK2 engine.
-/// Automatically loads bundled `lexicon_en_in.tsv` and hydrates on-device adaptive learning.
+/// Automatically loads bundled `lexicon_en_in.tsv` (English + en-IN + Hinglish + Techie + Slang).
 public final class OfflineEngineWrapper {
     private var handle: OpaquePointer?
     private let queue = DispatchQueue(label: "com.local.glassboard.engine", qos: .userInteractive)
-    public let learningStore: AdaptiveLearningStore
 
-    public init(lexiconPath: String? = nil, learningStore: AdaptiveLearningStore = .shared) {
-        self.learningStore = learningStore
+    public init(lexiconPath: String? = nil) {
         let resolvedPath = lexiconPath ?? Self.defaultBundledLexiconPath()
-        if let path = resolvedPath {
-            self.handle = gb_engine_create(path)
-        } else {
-            self.handle = gb_engine_create(nil)
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let path = resolvedPath {
+                self.handle = gb_engine_create(path)
+            } else {
+                self.handle = gb_engine_create(nil)
+            }
         }
-        hydrateFromLearningStore()
     }
 
     private static func defaultBundledLexiconPath() -> String? {
@@ -46,104 +46,59 @@ public final class OfflineEngineWrapper {
         if let h = handle { gb_engine_destroy(h) }
     }
 
-    public func hydrateFromLearningStore() {
-        queue.sync {
-            guard let h = handle else { return }
-            gb_engine_set_flags(
-                h,
-                learningStore.autocorrectEnabled,
-                learningStore.swipeEnabled,
-                learningStore.learningEnabled
-            )
-            for item in learningStore.loadPersonalWords() {
-                gb_engine_add_personal_word(h, item.word, item.isPinned)
+    func configure(_ profile:Profile) {
+        queue.async { [weak self] in
+            guard let self, let h = self.handle else { return }
+            gb_engine_clear_personal_words(h)
+            gb_engine_set_flags(h,true,true,true)
+            for (word,n) in profile.words where n >= 3 || profile.pins.contains(word) {
+                gb_engine_add_personal_word(h,word,profile.pins.contains(word))
+                gb_engine_record_acceptance(h,word)
             }
-            for rej in learningStore.loadRejections() {
-                gb_engine_record_rejection(h, rej.typed, rej.rejected)
-            }
-            for (bi, count) in learningStore.loadBigrams() {
-                for _ in 0..<min(count, 5) {
-                    gb_engine_record_bigram(h, bi.prev, bi.word)
-                }
-            }
+            for (word,change) in profile.rejected { gb_engine_record_rejection(h,word,change) }
+            gb_engine_set_flags(h,profile.correct,profile.swipe,profile.learn)
         }
     }
 
     public func setFlags(autocorrect: Bool, swipe: Bool, learning: Bool) {
-        learningStore.autocorrectEnabled = autocorrect
-        learningStore.swipeEnabled = swipe
-        learningStore.learningEnabled = learning
         queue.async { [weak self] in
-            guard let h = self?.handle else { return }
+            guard let self, let h = self.handle else { return }
             gb_engine_set_flags(h, autocorrect, swipe, learning)
         }
     }
 
     public func addPersonalWord(_ word: String, pinned: Bool = false) {
-        learningStore.saveOrUpdateWord(word, pinned: pinned)
-        queue.sync {
-            guard let h = handle else { return }
+        queue.async { [weak self] in
+            guard let self, let h = self.handle else { return }
             gb_engine_add_personal_word(h, word, pinned)
         }
     }
 
     public func removePersonalWord(_ word: String) {
-        learningStore.deleteWord(word)
-        queue.sync {
-            guard let h = handle else { return }
+        queue.async { [weak self] in
+            guard let self, let h = self.handle else { return }
             gb_engine_remove_personal_word(h, word)
         }
     }
 
     public func clearPersonalWords() {
-        learningStore.clearAll()
-        queue.sync {
-            guard let h = handle else { return }
+        queue.async { [weak self] in
+            guard let self, let h = self.handle else { return }
             gb_engine_clear_personal_words(h)
         }
     }
 
     public func recordRejection(typed: String, rejectedCorrection: String) {
-        learningStore.recordRejection(typed: typed, rejected: rejectedCorrection)
         queue.async { [weak self] in
-            guard let h = self?.handle else { return }
+            guard let self, let h = self.handle else { return }
             gb_engine_record_rejection(h, typed, rejectedCorrection)
         }
     }
 
-    public func recordAcceptance(_ word: String, prevWord: String = "") {
-        if learningStore.learningEnabled {
-            learningStore.saveOrUpdateWord(word, pinned: nil)
-            if !prevWord.isEmpty {
-                learningStore.recordBigram(prev: prevWord, word: word)
-            }
-        }
+    public func recordAcceptance(_ word: String) {
         queue.async { [weak self] in
-            guard let h = self?.handle else { return }
+            guard let self, let h = self.handle else { return }
             gb_engine_record_acceptance(h, word)
-            if !prevWord.isEmpty {
-                gb_engine_record_bigram(h, prevWord, word)
-            }
-        }
-    }
-
-    public func observeBoundaryWord(_ word: String, prevWord: String = "") {
-        guard learningStore.learningEnabled, !word.isEmpty else { return }
-        if !isProtectedToken(word) {
-            let promoted = learningStore.observeTypedWord(word)
-            if promoted {
-                queue.async { [weak self] in
-                    guard let h = self?.handle else { return }
-                    gb_engine_add_personal_word(h, word, false)
-                }
-            }
-        }
-        if !prevWord.isEmpty {
-            learningStore.recordBigram(prev: prevWord, word: word)
-            queue.async { [weak self] in
-                guard let h = self?.handle else { return }
-                gb_engine_record_bigram(h, prevWord, word)
-            }
         }
     }
 
@@ -152,7 +107,10 @@ public final class OfflineEngineWrapper {
     }
 
     public func suggestSync(token: String, prevWord: String = "", maxOut: Int = 3) -> [SuggestionItem] {
-        queue.sync {
+        queue.sync { suggestOnQueue(token:token, prevWord:prevWord, maxOut:maxOut) }
+    }
+
+    private func suggestOnQueue(token:String, prevWord:String, maxOut:Int) -> [SuggestionItem] {
             guard let h = handle, !token.isEmpty else { return [] }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let count = gb_engine_suggest(h, token, prevWord, &buffer, maxOut)
@@ -163,13 +121,12 @@ public final class OfflineEngineWrapper {
                 }
                 return SuggestionItem(word: word, score: c.score, autoApply: c.auto_apply)
             }
-        }
     }
 
     public func suggestAsync(token: String, prevWord: String = "", completion: @escaping ([SuggestionItem]) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
-            let items = self.suggestSync(token: token, prevWord: prevWord, maxOut: 3)
+            let items = self.suggestOnQueue(token: token, prevWord: prevWord, maxOut: 3)
             DispatchQueue.main.async { completion(items) }
         }
     }

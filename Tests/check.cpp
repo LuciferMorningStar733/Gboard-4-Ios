@@ -1,0 +1,51 @@
+#include "../CoreEngine/GlassBoardEngine.hpp"
+#include <fstream>
+#include <iostream>
+#include <cassert>
+#include <chrono>
+#include <algorithm>
+using namespace glassboard;
+using namespace std;
+int main(){
+ Engine e;
+ assert(e.load_lexicon_tsv("Shared/lexicon_en_in.tsv") && e.vocabulary_size()>=75000);
+ ifstream input("Tests/heldout.tsv"), protectedWords("Tests/protected.txt");
+ string p,t,w;
+ int n=0, one=0, three=0, applied=0, good=0, clean=0, bad=0;
+ vector<double> timings;
+ while(input>>p>>t>>w){
+   ++n;
+   auto a=e.suggest(t,p);
+   auto correct=[&](auto c){return Engine::to_lower_ascii(c.word)==w;};
+   one+=!a.empty() && correct(a.front());
+   three+=any_of(a.begin(),a.end(),correct);
+   if(!a.empty() && a.front().auto_apply){
+     ++applied; good+=correct(a.front());
+     if(!correct(a.front())) cout<<"Wrong auto "<<t<<" -> "<<a.front().word<<endl;
+   }
+   for(int i=0;i<50;i++){
+     auto start=chrono::steady_clock::now();
+     e.suggest(t,p);
+     timings.push_back(chrono::duration<double,micro>(chrono::steady_clock::now()-start).count());
+   }
+ }
+ while(protectedWords>>t){
+   ++clean; auto a=e.suggest(t);
+   if(!a.empty()&&a.front().auto_apply&&a.front().word!=t){bad++;cout<<"False "<<t<<endl;}
+ }
+ sort(timings.begin(),timings.end());
+ cout<<"Held out n="<<n<<" top1="<<one<<" top3="<<three<<" precision="<<good<<"/"<<applied<<" coverage="<<applied<<"/"<<n<<" false="<<bad<<"/"<<clean<<endl;
+ cout<<"Literal baseline top1=0 top3=0 coverage=0 false=0 (precision undefined)"<<endl;
+ cout<<"Suggest us p50="<<timings[timings.size()/2]<<" p95="<<timings[timings.size()*95/100]<<" max="<<timings.back()<<endl;
+ assert(clean>=100 && n==36 && !bad && good>=0.97*applied && applied>=9 && timings[timings.size()*95/100]<1000);
+ for(string s:{"dont","cant","youre","im","thankyou","inthe","alot"}){
+   auto a=e.suggest(s); assert(a.at(0).auto_apply); e.record_rejection(s,a.front().word);
+   assert(!e.suggest(s).at(0).auto_apply);
+ }
+ assert(e.suggest("teh").at(0).word=="the" && e.suggest("teh").at(0).auto_apply);
+ e.add_personal_word("teh",true); assert(!e.suggest("teh","on").at(0).auto_apply);
+ e.remove_personal_word("teh");assert(e.suggest("teh","on").at(0).auto_apply);
+ assert(e.decode_swipe({{.1,.1},{.1,.12},{.1,.11},{.1,.12}},150).empty());
+ e.set_flags(false,false,false); assert(!e.suggest("recieve").at(0).auto_apply);
+ cout<<"Rejection, personal removal, flags and accidental swipe passed"<<endl;
+}
