@@ -48,8 +48,11 @@ struct ManualAI: View {
             } else {
                 SecureField("Gemini key",text:$key)
                 Button("Save in device Keychain") {
-                    guard !key.isEmpty else { return }
-                    status = service.saveAPIKeyToKeychain(key) ? "Saved in the app only." : "Keychain unavailable. Use your relay."
+                    let parsed:String
+                    do { parsed=try GeminiFixService.parseGeminiKey(key) }
+                    catch let problem as GeminiFixService.KeyInputError {status=problem.message;return}
+                    catch {status="Copy your key again.";return}
+                    status = service.saveAPIKeyToKeychain(parsed) ? "Saved in the app only." : "Keychain unavailable. Use your relay."
                     key = ""
                 }
             }

@@ -16,6 +16,9 @@ func serviceMessage(_ error:Error) -> String {
     case .noNetwork: return "Offline. Typing still works."
     case .timeout: return "Request timed out."
     case .quotaExceeded429: return "Quota reached. Try later."
+    case .httpStatus(400): return "Request rejected (400). Check the copied key and request format."
+    case .httpStatus(401): return "Authentication failed (401). Check or replace the provider key."
+    case .httpStatus(403): return "Access denied (403). Check project permissions and key restrictions."
     case .missingCredentials: return "Configure a key or private relay."
     default: return "No result. Check the service or credentials."
     }

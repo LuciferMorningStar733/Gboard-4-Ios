@@ -616,3 +616,18 @@ extension RedlineTests {
         XCTAssertEqual(canvas.calibrated(CGPoint(x:r.midX,y:r.midY))?.id,"char_e")
     }
 }
+
+extension NetworkGuards {
+    func testGeminiPaste() throws {
+        let suffix=String(repeating:"n",count:36)
+        let dotted="AQ."+String(repeating:"c",count:260)+"_-."
+            + suffix+"=="
+        for input in [dotted,"AIza"+suffix,"opaque-"+suffix] {
+            XCTAssertTrue(try GeminiFixService.parseGeminiKey("\u{feff} \n\""+input+"\"\r\n\u{200B}")==input)
+        }
+        for invalid in ["","short","AQ.…"+suffix,"AIza***"+suffix,"AQ."+suffix+"\r\nInjected: value",
+                        "https://example.com/"+suffix,"GEMINI_API_KEY="+suffix,"Bearer "+suffix,String(repeating:"a",count:4200)] {
+            XCTAssertThrowsError(try GeminiFixService.parseGeminiKey(invalid))
+        }
+    }
+}

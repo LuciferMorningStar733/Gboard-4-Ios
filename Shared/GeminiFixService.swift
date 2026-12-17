@@ -60,6 +60,37 @@ public final class GeminiFixService {
 
     // MARK: - Keychain BYOK (Explicit Opt-In)
     @discardableResult
+    // Treat the key as opaque. Only reject unusable or unsafe clipboard input.
+    // Google determines validity when the user explicitly requests a model list.
+    static func parseGeminiKey(_ raw:String) throws -> String {
+        guard raw.utf8.count<=8192 else {throw KeyInputError.length}
+        let trim=CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:"\u{FEFF}\u{200B}"))
+        var key=raw.trimmingCharacters(in:trim)
+        if key.count>=2,let first=key.first,first==key.last,first=="\"" || first=="'" || first=="\u{60}" {
+            key=String(key.dropFirst().dropLast()).trimmingCharacters(in:trim)
+        }
+        guard !key.isEmpty else {throw KeyInputError.empty}
+        guard !key.contains("…"), !key.contains("..."), !key.contains("*"), !key.contains("•") else {throw KeyInputError.masked}
+        guard !key.contains(where:{$0.isWhitespace}) else {throw KeyInputError.multiple}
+        let padding=key.hasSuffix("==") ? 2 : (key.hasSuffix("=") ? 1 : 0)
+        let alphabet=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~+/")
+        guard key.dropLast(padding).unicodeScalars.allSatisfy({alphabet.contains($0)}) else {throw KeyInputError.format}
+        guard (20...4096).contains(key.utf8.count) else {throw KeyInputError.length}
+        return key
+    }
+    enum KeyInputError:Error {
+        case empty,masked,multiple,format,length
+        var message:String {
+            switch self {
+            case .empty:return "Nothing pasted. Copy the key from Google AI Studio."
+            case .masked:return "This looks like a hidden key. Use the Copy button beside the full key in AI Studio."
+            case .multiple:return "Paste one key only, without spaces, commands or line breaks."
+            case .format:return "Copy only the key value from AI Studio. Leave out labels, links and commands."
+            case .length:return "This looks incomplete or too long. Copy the full key from AI Studio."
+            }
+        }
+    }
+
     public func saveAPIKeyToKeychain(_ apiKey: String) -> Bool {
         let data = Data(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
         let query: [String: Any] = [
@@ -67,8 +98,10 @@ public final class GeminiFixService {
             kSecAttrService as String: Self.keychainService,
             kSecAttrAccount as String: self.keychainAccount
         ]
-        SecItemDelete(query as CFDictionary)
-        guard !data.isEmpty else { return true }
+        guard !data.isEmpty else { return false }
+        let status=SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if status==errSecSuccess {return true}
+        guard status==errSecItemNotFound else {return false}
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly

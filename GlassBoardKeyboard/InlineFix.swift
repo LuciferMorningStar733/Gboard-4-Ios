@@ -34,6 +34,7 @@ struct InlineFix: View {
     let apply:(GeminiFixPreview,Bool)->Bool
     let close:()->Void
     @State private var service = GeminiFixService()
+    @State private var check:Task<Void,Never>?
     @State private var enabled = false
     @State private var configured = false
     @State private var action="Grammar"
@@ -45,6 +46,7 @@ struct InlineFix: View {
     @State private var remember = false
 
     private func cancel() {
+        check?.cancel(); check=nil
         ticket = UUID()
         service.cancelInFlight()
         running = false
@@ -80,7 +82,25 @@ struct InlineFix: View {
         ScrollView {
             VStack(alignment:.leading,spacing:10) {
                 if access {
+                    if !message.isEmpty { Text(message).font(.caption.bold()).accessibilityLabel(message) }
                     if configured {
+                        HStack {
+                            Button(check == nil ? "Test key" : "Cancel test") {
+                                if check != nil {cancel(); return}
+                                guard let key=service.loadAPIKeyFromKeychain() else {configured=false;message="Keychain unavailable. Paste again after unlocking.";return}
+                                let generation=ticket
+                                message="Checking model access…"
+                                check=Task { @MainActor in
+                                    defer { if generation==ticket {check=nil} }
+                                    do {
+                                        let models=try await service.discoverAvailableModels(apiKey:key)
+                                        guard generation==ticket else {return}
+                                        message=models.isEmpty ? "Key accepted. No compatible Flash model available." : "Key accepted. Gemini Flash models available."
+                                    } catch {if generation==ticket {message=serviceMessage(error)}}
+                                }
+                            }.buttonStyle(.bordered).disabled(running)
+                            Text("Checks Google’s model list without sending any typed text.").font(.caption)
+                        }
                         Picker("Edit",selection:$action) {
                             ForEach(["Grammar","Formal","Casual","Rephrase","Shorten"],id:\.self) { Text($0) }
                         }.onChange(of:action) { _,_ in cancel(); enabled=false }
@@ -105,22 +125,21 @@ struct InlineFix: View {
                                 Toggle("I approve sending this text",isOn:$enabled).onChange(of:enabled) { _,_ in cancel() }
                                 Button(running ? "Cancel" : "Send to Gemini") {
                                     if running { cancel() } else { send(sample) }
-                                }.disabled(!enabled).buttonStyle(.borderedProminent)
+                                }.disabled(!enabled || check != nil).buttonStyle(.borderedProminent)
                             }
                         } else { Text("Place the cursor after a short, non-sensitive word. Numbers, links and sensitive formats are blocked.") }
                     }
-                    if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
                     if !configured {
                         Text("Connect Gemini").font(.headline)
                         Text("Copy your own Gemini key from AI Studio and paste it here only. This saves it to the keyboard’s device-only Keychain. Other apps with paste access or a compromised device could expose it. Overwrite the clipboard after setup.").font(.caption)
                         PasteButton(payloadType:String.self) { strings in
-                            guard let raw = strings.first else { return }
-                            let key = raw.trimmingCharacters(in:.whitespacesAndNewlines)
-                            guard key.range(of:"^[A-Za-z0-9_-]{24,160}$",options:.regularExpression) != nil else {
-                                message = "Check the key format."; return
-                            }
+                            guard strings.count==1, let raw=strings.first else {message="Copy just one Gemini key.";return}
+                            let key:String
+                            do { key=try GeminiFixService.parseGeminiKey(raw) }
+                            catch let problem as GeminiFixService.KeyInputError {message=problem.message;return}
+                            catch {message="Copy the full key from Google AI Studio.";return}
                             configured = service.saveAPIKeyToKeychain(key)
-                            message = configured ? "Saved. The first request checks available models." : "Keychain unavailable. Use AI Fix in GlassBoard."
+                            message = configured ? "Saved on this device. Tap Test key to verify access." : "Keychain unavailable. Use AI Fix in GlassBoard."
                         }
                     } else {
                         Button("Remove keyboard key",role:.destructive) {
