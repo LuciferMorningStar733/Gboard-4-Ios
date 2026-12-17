@@ -76,19 +76,24 @@ struct ContentView: View {
     @ViewBuilder private var intro:some View {
                 Section {
                     HStack(spacing:14) {
-                        Image("Mark").resizable().scaledToFit().frame(width:60,height:60)
-                            .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
-                        VStack(alignment:.leading,spacing:4) {
-                            Text("Redline").font(.title2.bold())
-                            Label("Offline typing",systemImage:"checkmark.seal.fill").font(.subheadline).foregroundStyle(.secondary)
+                        Image("Mark").resizable().scaledToFit().frame(width:54,height:54)
+                            .clipShape(RoundedRectangle(cornerRadius:13,style:.continuous))
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("GlassBoard").font(.title3.bold())
+                            Label("On-device typing",systemImage:"checkmark.shield").font(.subheadline).foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        Text("1.2").font(.caption.bold()).padding(7).background(.thinMaterial,in:Capsule())
                     }
-                    Label("Choose Frost Glass from the keyboard gear for a translucent light finish.",systemImage:"circle.lefthalf.filled")
-                    Label("Tap sparkles on the keyboard to review a word or phrase with Gemini. Inline AI requires Full Access and separate setup.",systemImage:"sparkles")
+                    Label("The highlighted blue word replaces your spelling on Space. Tap your spelling to keep it, or press Backspace to undo.",systemImage:"text.badge.checkmark")
                         .font(.subheadline)
+                    DisclosureGroup("Live keyboard settings") {
+                        Text("Use the gear on the keyboard to apply changes immediately. This app keeps its own profile. To move changes across, copy the profile here and import it from the keyboard with Full Access.")
+                        Text("The sparkles button opens manual AI editing. Only a request you approve sends text.")
+                    }
                     DisclosureGroup("Add GlassBoard") {
                     Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → GlassBoard. Hold the globe to switch. Try typing offline first.")
-                    Text("Use the keyboard gear for live controls. This app edits a separate profile. Full Access is optional for clipboard transfer and inline translation.").font(.footnote)
+
                 }
                 }
                 Section("Playground") {

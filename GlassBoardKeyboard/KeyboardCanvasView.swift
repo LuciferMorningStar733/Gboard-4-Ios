@@ -530,7 +530,7 @@ final class KeycapView: UIView {
                         UIColor.white.withAlphaComponent(amount * (light ? 0.63 : 0.12)).cgColor]
         sheen.locations = [0,0.12,0.78,1]
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowRadius = 0.8
+        layer.shadowRadius = 1.3
         layer.shadowOffset = CGSize(width:0,height:0.75)
         layer.shadowOpacity = options.finish == .clear ? 0 : Float(amount) * (light ? 0.12 : 0.24)
     }
@@ -574,6 +574,7 @@ final class KeycapView: UIView {
         let h = bounds.height
         let w = bounds.width
         let pill = key.kind == "pill_modifier" || key.kind == "action"
+        let primary=key.id=="return_action" && display != "↵" && !options.custom
         layer.cornerRadius = pill ? min(w,h)/2 : min(CGFloat(options.radius),min(w,h)/2)
         sheen.cornerRadius = layer.cornerRadius
         layer.shadowPath = UIBezierPath(roundedRect:bounds,cornerRadius:layer.cornerRadius).cgPath
@@ -596,7 +597,8 @@ final class KeycapView: UIView {
         if !sheen.isHidden && options.finish == .clear {
             base=base.withAlphaComponent(lightCap ? 0.32 : 0.4)
         }
-        highlight = palette.pressedFill
+        if primary { base=UIColor(red:0.055,green:0.37,blue:0.88,alpha:1) }
+        highlight = primary ? UIColor(red:0.04,green:0.27,blue:0.68,alpha:1) : palette.pressedFill
         backgroundColor = pressed ? highlight : base
         let symbol:String?
         switch keyID {
@@ -608,12 +610,12 @@ final class KeycapView: UIView {
         }
         let side = min(23,min(w*0.69,h*0.64))
         icon.frame = CGRect(x:(w-side)/2,y:(h-side)/2,width:side,height:side)
-        icon.tintColor = palette.labelColor
+        icon.tintColor = primary ? .white : palette.labelColor
         icon.image = symbol.flatMap { UIImage(systemName:$0,withConfiguration:UIImage.SymbolConfiguration(pointSize:side,weight:.medium)) }
         icon.isHidden = icon.image == nil
         title.isHidden = !icon.isHidden
         title.text = display
-        title.textColor = palette.labelColor
+        title.textColor = primary ? .white : palette.labelColor
         let twoLines = display.contains("\n")
         title.numberOfLines = twoLines ? 2 : 1
         title.adjustsFontSizeToFitWidth = !twoLines
@@ -622,7 +624,8 @@ final class KeycapView: UIView {
         else if display.count > 2 { size = min(14,h*0.52) }
         else if key.kind == "digit_wide" { size = min(27,h*0.69) }
         else { size = min(options.native ? 23 : CGFloat(options.size),min(h*0.72,w*0.8)) }
-        title.font = .systemFont(ofSize:size,weight:display.count > 2 || lightCap ? .medium : .regular)
+        let font=UIFont.systemFont(ofSize:size,weight:display.count > 2 || lightCap ? .medium : .regular)
+        title.font = options.native ? font : UIFont(descriptor:font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor,size:size)
         title.frame = bounds.insetBy(dx:1,dy:0)
         title.setNeedsDisplay()
     }

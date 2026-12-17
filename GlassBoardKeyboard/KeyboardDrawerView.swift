@@ -23,6 +23,7 @@ enum EmojiCatalog {
 
 /// Unified Liquid Glass drawer host for Clipboard (Text + Images), Emoji/GIF, and Translate.
 struct KeyboardDrawerView: View {
+    let settings:()->Void
     let selectTool:(BoardTool)->Void
     let mode: KeyboardDrawerMode
     let hasFullAccess: Bool
@@ -38,11 +39,12 @@ struct KeyboardDrawerView: View {
     let onToast: (String) -> Void
     let onClose: () -> Void
 
-    init(mode:KeyboardDrawerMode,selectTool:@escaping(BoardTool)->Void,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
+    init(mode:KeyboardDrawerMode,settings:@escaping()->Void,selectTool:@escaping(BoardTool)->Void,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
          opening:CursorStamp?,applyFix:@escaping (GeminiFixPreview,Bool)->Bool,
          testHaptic:@escaping () -> Void, applySettings:@escaping () -> Void, readyToInsert:@escaping () -> Bool,
          translateService:TranslateService,onInsertText:@escaping (String) -> Void,
          onToast:@escaping (String) -> Void,onClose:@escaping () -> Void) {
+        self.settings=settings
         self.selectTool=selectTool
         self.mode = mode
         self.hasFullAccess = hasFullAccess
@@ -125,6 +127,7 @@ struct KeyboardDrawerView: View {
             switch mode {
             case .tools:
                 ScrollView {
+                    Button(action:settings){Label("Keyboard settings",systemImage:"gearshape")}.buttonStyle(.bordered)
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3)) {
                         ForEach(BoardTool.allCases,id:\.self) { tool in
                             Button { selectTool(tool) } label: {

@@ -118,7 +118,7 @@ public final class OfflineEngineWrapper {
     }
 
     private func suggestOnQueue(token:String, prevWord:String, maxOut:Int) -> [SuggestionItem] {
-            guard let h = handle, !token.isEmpty else { return [] }
+            guard let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let count = gb_engine_suggest(h, token, prevWord, &buffer, maxOut)
             return (0..<count).map { idx in

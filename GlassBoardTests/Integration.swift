@@ -631,3 +631,76 @@ extension NetworkGuards {
         }
     }
 }
+
+extension RedlineTests {
+    func testJoinedPhraseAndOrdinaryTypos() {
+        let e=OfflineEngineWrapper()
+        for (typed,wanted) in [("eveeytime","every time"),("uodates","updates"),("remembr","remember"),("autocorect","autocorrect")] {
+            let item=e.suggestSync(token:typed).first
+            XCTAssertEqual(item?.word,wanted)
+            XCTAssertTrue(item?.autoApply==true)
+        }
+    }
+    @MainActor func testPeriodCapitalizationAndLinks() throws {
+        let suite=UUID().uuidString
+        let store=UserDefaults(suiteName:suite)!
+        defer {store.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(store)
+        profile.value.options.capitalize=true
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(store);board.testProxy=doc;board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func type(_ text:String) throws {
+            for c in text {
+                let id=c==" " ? "space" : (c=="." ? "punct_period" : "char_"+String(c))
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            }
+        }
+        try type("teh.")
+        XCTAssertEqual(doc.text,"Teh.")
+        try type(" ")
+        XCTAssertEqual(doc.text,"The. ")
+        board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="backspace"}))
+        XCTAssertEqual(doc.text,"Teh. ")
+        doc.text="open "
+        try type("recieve.com ")
+        XCTAssertEqual(doc.text,"open recieve.com ")
+        try type("recieve.")
+        doc.text="elsewhere"
+        try type(" ")
+        XCTAssertEqual(doc.text,"elsewhere ")
+    }
+
+    @MainActor func testStableStripAndNextWord() async throws {
+        let doc=Document(),board=KeyboardViewController()
+        let suite=UUID().uuidString
+        let store=UserDefaults(suiteName:suite)!
+        defer {store.removePersistentDomain(forName:suite)}
+        board.useTestDefaults(store);board.testProxy=doc;board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String) throws {board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))}
+        try tap("char_t")
+        let center=try XCTUnwrap(board.testStrip.dropFirst().first)
+        try tap("char_e");try tap("char_h")
+        for _ in 0..<100 {
+            if center.currentTitle=="the"{break}
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        XCTAssertTrue(board.testStrip[1]===center)
+        XCTAssertEqual(center.currentTitle,"the")
+        XCTAssertEqual(board.testStrip[0].currentTitle,"teh")
+        try tap("space")
+        XCTAssertEqual(doc.text,"the ")
+        for c in "thank" {try tap("char_"+String(c))}
+        try tap("space")
+        for _ in 0..<100 {
+            if board.testSuggestions.contains(where:{$0.word=="you"}){break}
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        XCTAssertEqual(doc.text,"the thank ")
+        let next=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="you"})
+        next.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"the thank you ")
+    }
+}

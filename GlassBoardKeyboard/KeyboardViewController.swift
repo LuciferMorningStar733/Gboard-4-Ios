@@ -6,6 +6,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testProxy: UITextDocumentProxy?
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
+    var testStrip:[UIButton] { candidateButtons }
     func selectForTest(_ tool:BoardTool) { runTool(tool) }
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
@@ -76,6 +77,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         startMonitor()
     }
     private func resetEditing() {
+        autoInitial=false
+        pendingPeriod=nil
         taps.removeAll()
         spaceStamp=nil
         generation += 1
@@ -98,6 +101,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     @objc private func refreshMaterial() {
         let p=profile.value
         let amount=p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
+        candidateButtons.removeAll()
         canvasView.theme=effectiveTheme
         canvasView.glassStrength=amount
         surface?.rootView=GlassSurfaceBackdrop(theme:effectiveTheme,strength:amount,finish:p.options.finish)
@@ -147,6 +151,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var toastLabel: UILabel!
     private var heightConstraint: NSLayoutConstraint?
 
+    private var autoInitial=false
+    private var pendingPeriod:(stamp:CursorStamp,typed:String,replacement:String)?
+    private var proseField:Bool {
+        switch inputProxy.keyboardType ?? .default {
+        case .URL,.emailAddress,.numberPad,.decimalPad,.phonePad,.asciiCapableNumberPad,.namePhonePad:return false
+        default:return true
+        }
+    }
     private var currentToken: String = ""
     private var lastAutoUndo: UndoRecord?
     private var lastShiftTapTime: CFTimeInterval = 0
@@ -242,6 +254,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func selectionDidChange(_ textInput:UITextInput?) {
         super.selectionDidChange(textInput)
         contextRevision &+= 1
+        if let p=pendingPeriod,p.stamp != cursor(){pendingPeriod=nil}
         if canvasView != nil { observeContext() }
     }
 
@@ -300,7 +313,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let opening = cursor()
         let revision = contextRevision
         let drawerView = KeyboardDrawerView(
-            mode: mode, selectTool:{ [weak self] in self?.runTool($0) },
+            mode: mode, settings:{[weak self] in self?.openDrawer(.settings)}, selectTool:{ [weak self] in self?.runTool($0) },
             hasFullAccess: hasFullAccess,
             clipboard: clipboard,
             profile:profile,
@@ -375,7 +388,43 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return trimmed.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
     }
 
+    private var candidateButtons=[UIButton]()
+    private func updateCandidates() {
+        let style=effectiveTheme
+        let o=profile.value.options
+        let correcting = automatic?.autoApply==true && profile.value.correct && !isSwipeResult && !profile.value.pins.contains(currentToken) && (profile.value.words[currentToken] ?? 0)<3
+        let literal=suggestions.firstIndex{$0.word==currentToken}
+        let center=correcting || isSwipeResult || currentToken.isEmpty ? 0 : (literal==0 && suggestions.count>1 ? 1 : 0)
+        let left=literal.flatMap{$0 != center ? $0 : nil} ?? (center==0 ? 1 : 0)
+        let order=[left,center,3-left-center]
+        for (slot,button) in candidateButtons.enumerated() {
+            let index=order[slot]
+            let item=suggestions.indices.contains(index) ? suggestions[index] : nil
+            let word=item?.word ?? ""
+            let marked=slot==1 && o.highlight && !word.isEmpty
+            let highlighted=marked && correcting
+            let tint=style.isLight ? UIColor(red:0.02,green:0.28,blue:0.66,alpha:1) : UIColor(red:0.65,green:0.86,blue:1,alpha:1)
+            button.tag=index
+            button.isEnabled=item != nil
+            button.titleLabel?.font = .systemFont(ofSize:CGFloat(o.barSize),weight:marked ? .semibold : .regular)
+            button.backgroundColor=marked ? (highlighted ? tint : style.ink).withAlphaComponent(highlighted ? 0.14 : 0.07) : .clear
+            button.layer.borderWidth=highlighted ? 0.55 : 0
+            button.layer.borderColor=tint.withAlphaComponent(0.24).cgColor
+            button.setTitle(word,for:.normal)
+            button.setTitleColor(highlighted ? tint : style.ink,for:.normal)
+            button.accessibilityLabel=word
+            button.accessibilityHint=highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
+        }
+    }
     private func rebuildToolbar() {
+        let o=profile.value.options
+        let resting=suggestions.isEmpty && !o.showBar && currentToken.isEmpty
+        let typing=o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
+        if typing && !resting && candidateButtons.count==3 {
+            updateCandidates()
+            return
+        }
+        candidateButtons.removeAll()
         toolbarContainer.subviews.forEach { $0.removeFromSuperview() }
         let stack = UIStackView()
         stack.axis = .horizontal
@@ -387,8 +436,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let amount = glass ? CGFloat(canvasView.glassStrength) : 0
         stack.layer.cornerCurve = .continuous
         stack.layer.cornerRadius = min(20,max(11,(activePreset.baseHeightPt+fineHeightOffset)*0.066))
-        stack.backgroundColor = UIColor.white.withAlphaComponent(amount * (style.isLight ? 0.83 : 0.15))
-        stack.layer.borderColor = UIColor.white.withAlphaComponent(amount*0.88).cgColor
+        stack.backgroundColor = UIColor.white.withAlphaComponent(amount * (style.isLight ? 0.79 : 0.105))
+        stack.layer.borderColor = UIColor.white.withAlphaComponent(amount*(style.isLight ? 0.92 : 0.28)).cgColor
         stack.layer.borderWidth = amount > 0 ? 0.65 : 0
         toolbarContainer.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -401,17 +450,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         func icon(_ symbol:String,_ action:Selector,_ name:String,_ width:CGFloat) {
             let button = UIButton(type:.system)
             button.setImage(UIImage(systemName:symbol) ?? UIImage(systemName:"character.book.closed"),for:.normal)
-            button.tintColor = effectiveTheme.ink
-            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:17,weight:.medium),forImageIn:.normal)
+            button.tintColor = symbol=="sparkles" && glass ? (style.isLight ? UIColor.systemIndigo : UIColor.systemTeal) : effectiveTheme.ink
+            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:16,weight:.medium),forImageIn:.normal)
             button.accessibilityLabel = name
             button.addTarget(self,action:#selector(feelControl),for:.touchDown)
             button.addTarget(self,action:action,for:.touchUpInside)
             stack.addArrangedSubview(button)
             button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:width).isActive = true
         }
-        let o=profile.value.options
-        let resting=suggestions.isEmpty && !o.showBar && currentToken.isEmpty
-        let typing = o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
         func menu() { icon("square.grid.2x2.fill",#selector(openMenu),"Tools",typing ? 0.092 : 0.16) }
         if o.leftMenu { menu() }
         if typing {
@@ -421,19 +467,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 let button = UIButton(type:.system)
                 button.tag = i
                 button.addTarget(self,action:#selector(feelControl),for:.touchDown)
-                button.titleLabel?.font = .systemFont(ofSize:CGFloat(o.barSize),weight:i == 0 ? .semibold : .regular)
-                if i == 0 && o.highlight {
-                    button.backgroundColor = style.ink.withAlphaComponent(style.isLight ? 0.065 : 0.11)
-                    button.layer.cornerRadius = stack.layer.cornerRadius
-                    button.layer.cornerCurve = .continuous
-                }
-                button.setTitle(resting ? ["I","the","and"][i] : (i < suggestions.count ? suggestions[i].word : ""),for:.normal)
+                button.layer.cornerRadius=stack.layer.cornerRadius
+                button.layer.cornerCurve = .continuous
+                if resting {
+                    button.titleLabel?.font = .systemFont(ofSize:CGFloat(o.barSize))
+                    button.setTitle(["I","the","and"][i],for:.normal)
+                } else {candidateButtons.append(button)}
                 button.titleLabel?.adjustsFontSizeToFitWidth = true
                 button.titleLabel?.minimumScaleFactor = 0.7
                 button.setTitleColor(effectiveTheme.ink,for:.normal)
                 button.addTarget(self,action:#selector(didTapSuggestion(_:)),for:.touchUpInside)
                 stack.addArrangedSubview(button)
-                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:o.alwaysAI ? 0.21 : 0.24).isActive = true
+                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:(o.alwaysAI ? 0.21 : 0.24)+(i==1 ? 0.032 : -0.016)).isActive = true
             }
         } else {
             for (i,tool) in o.tools.enumerated() {
@@ -449,6 +494,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         globe.accessibilityLabel = "Switch keyboard for system dictation"
         globe.addTarget(self,action:#selector(handleInputModeList(from:with:)),for:.allTouchEvents)
         stack.addArrangedSubview(globe)
+        if !candidateButtons.isEmpty {updateCandidates()}
     }
 
     // MARK: - KeyboardCanvasDelegate
@@ -477,6 +523,20 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public func canvasDidTapKey(_ key: KeySpec) {
         if stamp != nil && stamp != cursor() { resetEditing() }
+        if let period=pendingPeriod {
+            pendingPeriod=nil
+            if key.id=="space",profile.value.correct,cursor()==period.stamp,
+               period.stamp.before.hasSuffix(period.typed+".") {
+                let prefix=String(period.stamp.before.dropLast(period.typed.count+1))
+                resetEditing()
+                for _ in 0...period.typed.count {inputProxy.deleteBackward()}
+                inputProxy.insertText(period.replacement+". ")
+                undoStamp=CursorStamp(id:period.stamp.id,before:prefix,after:period.stamp.after).appending(period.replacement+". ")
+                lastAutoUndo=UndoRecord(originalTyped:period.typed,appliedWord:period.replacement,trailingSeparator:". ",contextFingerprint:currentContextFingerprint())
+                count { $0.corrections+=1; $0.words+=1; $0.taps+=1 }
+                return
+            }
+        }
         count { $0.taps+=1 }
         if key.id != "space" { spaceStamp=nil }
         if key.id != "backspace" { lastAutoUndo = nil; undoStamp = nil }
@@ -536,9 +596,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
 
         let before=profile.value.options.capitalize ? (inputProxy.documentContextBeforeInput ?? "") : ""
-        let cap=profile.value.options.capitalize && currentToken.isEmpty && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
+        let cap=profile.value.options.capitalize && proseField && canvasView.shiftState==0 && currentToken.isEmpty && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
             (before.isEmpty || before.hasSuffix("\n") || [". ","! ","? "].contains(where:before.hasSuffix))
         let ch = (key.kind == "char" && (canvasView.shiftState > 0 || cap)) ? key.label.uppercased() : key.label
+        // A dot can start a domain. Delay correction until a following space.
+        if ch==".",let expected=stamp,expected==cursor(),expected.permits(currentToken),
+           let replacement=correction(for:currentToken,previous:previousWordBeforeCurrentToken()),cursor()==expected {
+            let typed=currentToken
+            inputProxy.insertText(".")
+            resetEditing()
+            pendingPeriod=(expected.appending("."),typed,replacement)
+            return
+        }
         if [",","!","?",";"].contains(ch) { commitBoundary(separator:ch); return }
         var prior = cursor()
         if prior == nil, currentToken.isEmpty, inputProxy.selectedText?.isEmpty != false,
@@ -553,6 +622,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         undoStamp = nil
         if key.kind == "char" && ch.first?.isLetter == true {
             if let point=canvasView.lastTap, taps.count<40 { taps.append(point) }
+            if currentToken.isEmpty { autoInitial=cap }
             currentToken.append(ch)
             if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
             // UIKit can still return pre-insertion text on this turn. Track the
@@ -631,7 +701,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             for _ in 0..<(undo.appliedWord.count + undo.trailingSeparator.count) { inputProxy.deleteBackward() }
             inputProxy.insertText(undo.originalTyped + undo.trailingSeparator)
             count { $0.undos+=1 }
-            if profile.value.shortcuts?[undo.originalTyped] == nil { reject(undo.originalTyped,undo.appliedWord) }
+            if profile.value.shortcuts?[undo.originalTyped] == nil { reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased()) }
             resetEditing()
             return
         }
@@ -650,23 +720,43 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         "didnt":"didn't", "inthe":"in the", "alot":"a lot", "thankyou":"thank you"
     ]
 
+    private func present(_ word:String)->String {
+        autoInitial ? String(word.prefix(1)).uppercased()+String(word.dropFirst()) : word
+    }
     private func correction(for token:String,previous:String) -> String? {
-        let p = profile.value
-        guard p.correct, !isSwipeResult, !token.isEmpty, token.count <= 28,
-              p.rejected[token] == nil, !p.pins.contains(token),
-              (p.words[token] ?? 0) < 3 else { return nil }
-        if let saved = p.approvedFixes?[token] { return saved }
-        if let immediate = Self.immediateCorrections[token] { return immediate }
-        let top = automatic ?? engine.boundaryCandidate(token:token,previous:previous)
-        guard let top, top.autoApply, top.word != token else { return nil }
-        return top.word
+        let p=profile.value
+        let lookup=autoInitial ? token.lowercased() : token
+        guard p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
+              p.rejected[lookup]==nil,!p.pins.contains(lookup),!p.pins.contains(token),
+              (p.words[lookup] ?? 0)<3,(p.words[token] ?? 0)<3 else {return nil}
+        if let saved=p.approvedFixes?[lookup] ?? Self.immediateCorrections[lookup] {return present(saved)}
+        let context=stamp?.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ") ?? previous
+        let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context)
+        guard let top,top.autoApply,present(top.word) != token else {return nil}
+        return present(top.word)
+    }
+
+    private func predictNext(_ word:String) {
+        guard profile.value.options.suggestions,proseField,let expected=cursor(),expected.before.hasSuffix(" ") else {return}
+        let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
+        let local=profile.value.next(word)
+        let ticket=generation
+        engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
+            guard let self,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
+            var seen=Set<String>()
+            let words=(local+items.map{$0.word}).filter{seen.insert($0.lowercased()).inserted}
+            guard !words.isEmpty else {return}
+            self.stamp=expected
+            self.suggestions=words.prefix(3).map{SuggestionItem(word:$0,score:1,autoApply:false)}
+            self.rebuildToolbar()
+        }
     }
 
     private func commitBoundary(separator:String) {
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
         let expected = stamp
-        let safe = expected != nil && expected == cursor() && expected?.permits(token) == true
+        let safe = proseField && expected != nil && expected == cursor() && expected?.permits(token) == true
         if safe && !isSwipeResult && !token.isEmpty { count { $0.words+=1 } }
         let shortcut=isSwipeResult ? nil : profile.value.shortcuts?[token]
         if safe, separator != "\n", let expected,
@@ -678,6 +768,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             for _ in token { inputProxy.deleteBackward() }
             inputProxy.insertText(replacement + separator)
             undoStamp = result
+            if separator==" " && shortcut==nil {predictNext(replacement)}
             lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
             return
         }
@@ -686,17 +777,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             metrics.value.accept(taps); metrics.schedule()
         }
         inputProxy.insertText(separator)
-        let evaluated = automatic != nil || !suggestions.isEmpty
+        let evaluated = automatic != nil
         resetEditing()
         if safe {
             // Do not promote an unevaluated typo just because the worker was late.
             if evaluated || !profile.value.correct { learn(token,prev:prev) }
-            let next = profile.value.next(token)
-            if !next.isEmpty {
-                suggestions = next.map { SuggestionItem(word:$0,score:1,autoApply:false) }
-                stamp = cursor()
-                rebuildToolbar()
-            }
+            if separator==" " {predictNext(token)}
         }
     }
 
@@ -705,26 +791,37 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         generation += 1
         let ticket = generation
         let token = currentToken
-        if !suggestions.isEmpty { suggestions = []; rebuildToolbar() }
-        guard token.count <= 28, let expected, expected.permits(token) else { resetEditing(); return }
+        let lookup=autoInitial ? token.lowercased() : token
+        guard proseField,token.count <= 28, let expected, expected.permits(token) else { resetEditing(); return }
         stamp = expected
+        // Keep the strip in place during asynchronous ranking. Invalidate every
+        // old target synchronously, so a fast tap never inserts a stale word.
+        suggestions=[SuggestionItem(word:token,score:0,autoApply:false)]
+        rebuildToolbar()
         let history = expected.before.dropLast(token.count).split(whereSeparator:{ !$0.isLetter }).suffix(2)
         let prev = history.last.map(String.init) ?? ""
-        engine.suggestAsync(token:token,prevWord:history.joined(separator:" ")) { [weak self] items in
+        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" ")) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
-            var ranked = items
-            if let known = self.profile.value.approvedFixes?[token] ?? Self.immediateCorrections[token],
-               self.profile.value.rejected[token] == nil, !self.profile.value.pins.contains(token),
-               (self.profile.value.words[token] ?? 0) < 3 {
+            var ranked = items.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
+            if let raw = self.profile.value.approvedFixes?[lookup] ?? Self.immediateCorrections[lookup],
+               self.profile.value.rejected[lookup] == nil, !self.profile.value.pins.contains(lookup),
+               (self.profile.value.words[lookup] ?? 0) < 3 {
+                let known=self.present(raw)
                 ranked.removeAll { $0.word == known }
                 ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct),at:0)
             }
             self.automatic = ranked.first
             guard self.cursor() == expected || self.pendingEcho != nil else { return }
             var list = ranked
+            if let shortcut=self.profile.value.shortcuts?[token] {
+                list.removeAll{$0.word==shortcut}
+                let match=SuggestionItem(word:shortcut,score:20,autoApply:false)
+                list.insert(match,at:0)
+                self.automatic=nil
+            }
             let literal = SuggestionItem(word:token,score:0,autoApply:false)
             if !list.contains(where:{ $0.word == token }) { list.insert(literal,at:min(1,list.count)) }
-            if let next = self.profile.value.next(prev).first(where:{ $0.hasPrefix(token) && $0 != token }) {
+            if self.profile.value.shortcuts?[token]==nil,self.automatic?.autoApply != true, let next = self.profile.value.next(prev).first(where:{ $0.hasPrefix(token) && $0 != token }) {
                 list.removeAll { $0.word == next }
                 list.insert(SuggestionItem(word:next,score:10,autoApply:false),at:0)
             }
@@ -742,7 +839,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let chosen = suggestions[sender.tag].word
         let prev = previousWordBeforeCurrentToken()
         if !isSwipeResult, chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
-            reject(chosen,alternate.word)
+            if automatic?.autoApply==true {reject(autoInitial ? chosen.lowercased() : chosen,alternate.word)}
         }
         if chosen != currentToken {
             for _ in currentToken { inputProxy.deleteBackward() }

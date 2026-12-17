@@ -45,7 +45,7 @@ brikc	brick	brick	1	brick
 rick	brick	rick	0	rick
 beick	brick	brick	1	beick
 rbicked	bricked	bricked	1	bricked
-bicked	bricked	bricked	0	bicked
+bicked	bricked	bricked	1	bicked
 brucked	bricked	bricked	1	brucked
 cagro	cargo	cargo	1	cargo
 caro	cargo	cargo	0	caro
@@ -181,7 +181,7 @@ numoy	numpy	numpy	1	numoy
 ouath	oauth	oauth	1	oauth
 oath	oauth	oath	0	oath
 oaurh	oauth	oauth	1	oaurh
-lolama	ollama	ollama	0	ollama
+lolama	ollama	ollama	1	ollama
 olama	ollama	ollama	0	olama
 olkama	ollama	ollama	1	olkama
 noeui	oneui	oneui	1	oneui
@@ -340,13 +340,13 @@ cirnge	cringe	cringe	1	cringe
 crnge	cringe	cringe	1	crnge
 cribge	cringe	cringe	1	cribge
 crinegy	cringey	cringey	1	cringey
-cringy	cringey	cringey	0	cringy
+cringy	cringey	cringey	1	cringy
 xringey	cringey	cringey	1	xringey
 felxing	flexing	flexing	1	flexing
 flxing	flexing	flexing	1	flxing
 flezing	flexing	flexing	1	flezing
 ghostde	ghosted	ghosted	1	ghosted
-hosted	ghosted	ghosted	1	hosted
+hosted	ghosted	goated	0	hosted
 ggosted	ghosted	ghosted	1	ggosted
 goaetd	goated	goated	1	goated
 goatd	goated	goat	0	goatd
@@ -376,7 +376,7 @@ elgit	legit	legit	1	legit
 lgit	legit	lit	0	lgit
 lefit	legit	legit	0	lefit
 madling	malding	malding	1	malding
-maling	malding	malding	0	malign
+maling	malding	making	0	malign
 maldung	malding	malding	1	maldung
 emmes	memes	memes	1	memes
 mmes	memes	memes	1	mmes
@@ -400,7 +400,7 @@ rpaido	rapido	rapido	1	rapido
 raido	rapido	rapido	0	radio
 rapudo	rapido	rapido	1	rapudo
 ratieod	ratioed	ratioed	1	ratioed
-ratiod	ratioed	ratio	0	ratiod
+ratiod	ratioed	ratioed	0	ratiod
 eatioed	ratioed	ratioed	1	eatioed
 rofmlao	roflmao	roflmao	1	roflmao
 roflao	roflmao	roflmao	1	roflao
@@ -521,7 +521,7 @@ binadas	bindaas	bindaas	1	bindaas
 bindas	bindaas	bindaas	1	bindas
 bindass	bindaas	bindaas	1	bindass
 booht	bohot	bohot	1	bohot
-boht	bohot	bohot	0	both
+boht	bohot	both	0	both
 vohot	bohot	bohot	1	vohot
 chahca	chacha	chacha	1	chacha
 chaca	chacha	chacha	0	chaca
@@ -639,7 +639,7 @@ lsmba	lamba	lamba	1	lsmba
 leikn	lekin	lekin	1	lekin
 lekn	lekin	lekin	0	lekn
 kekin	lekin	lekin	1	kekin
-macaha	machaa	machaa	0	machaa
+macaha	machaa	machaa	1	machaa
 macha	machaa	macha	0	macha
 nachaa	machaa	machaa	1	nachaa
 matsi	masti	masti	1	masti
@@ -871,7 +871,7 @@ kitres	litres	litres	1	kitres
 merte	metre	metre	0	metre
 mete	metre	mete	0	mete
 netre	metre	metre	1	netre
-metrse	metres	metres	0	metres
+metrse	metres	metres	1	metres
 etres	metres	metres	0	etres
 mwtres	metres	metres	1	mwtres
 enighbour	neighbour	neighbour	1	neighbour
@@ -949,7 +949,7 @@ naybe	maybe	maybe	1	naybe
 alawys	always	always	1	always
 alwys	always	always	1	alwys
 alwats	always	always	1	alwats
-enver	never	never	1	never
+enver	never	never	0	never
 nver	never	never	0	nver
 necer	never	never	1	necer
 sitll	still	still	1	still
@@ -980,7 +980,7 @@ evrsion	version	version	1	version
 vrsion	version	version	1	vrsion
 veesion	version	version	1	veesion
 chagring	charging	charging	1	charging
-charing	charging	charging	0	charing
+charing	charging	charging	1	charing
 chargung	charging	charging	1	chargung
 autocorretc	autocorrect	autocorrect	1	autocorrect
 utocorrect	autocorrect	autocorrect	1	utocorrect
@@ -995,7 +995,7 @@ dictinoary	dictionary	dictionary	1	dictionary
 dictioary	dictionary	dictionary	1	dictioary
 dictionsry	dictionary	dictionary	1	dictionsry
 filse	files	files	0	files
-iles	files	ilea	0	iles
+iles	files	files	0	iles
 fules	files	files	0	fules
 oflder	folder	folder	1	folder
 flder	folder	folder	1	flder
