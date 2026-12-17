@@ -1,4 +1,5 @@
 #include "GlassBoardEngine.hpp"
+#include "SwipeModel.hpp"
 #include "GlassBoardBridge.h"
 #include <algorithm>
 #include <cctype>
@@ -33,7 +34,38 @@ Engine::Engine() {
     lower_to_idx_.reserve(79000);
     delete_index_.reserve(710000);
     load_builtin_defaults();
+    init_swipe_vocabulary();
     finalize_index();
+}
+
+// A small, authored conversational prior. Keep it out of the tap correction index.
+// Much of the supplied word list has a flat weight, including proper names.
+void Engine::init_swipe_vocabulary() {
+    std::istringstream words(R"(
+hi hey hello bye morning afternoon evening night today yesterday tomorrow later now soon thanks thank please sorry okay fine cool nice welcome
+am is are was were be being been has have had do did does doing done will would should can could may might must shall need needs want wants
+any all some both few many much each only other another again back still here there where when what why how which who whose whom then than
+he she me we us them they him her his our ours your yours their my mine its this that these those itself myself yourself up down out into
+too very also really just quite totally completely almost always never sometimes often maybe probably already even every ever yet more less
+good bad better best worse worst well great awesome amazing perfect decent right wrong correct true false easy hard fast slow full free sure
+man bro yes yeah nope nah ok lol wow mom dad pop love hate feel feels think thought know knew like see look looks hear say said tell told
+give gave get got getting take took taking go going gone come coming went make made making let lets put find found keep set use using used
+test tested testing tests check checked checking write writing read reading wrote send sent sending receive received call calling message messages
+type typed types typing swipe swiping swiped tap tapping taps press pressing touch touching move moving change changed changing changes fix fixed
+fixing work works working worked try tried trying run running play playing wait waiting open opening close closed turn turning start starting
+stop stopped show showing search searching add added update updated download downloading install installed delete deleted copy paste save saved
+build building built buy buying pay paid watch watching learn learning drive driving eat eating sleep sleeping meet meeting talk talking ask asking
+help helping hope hoping understand remember forget happen happened happens mean means meant miss missing think thinking bring leave left stay
+live living ready late happy sad busy little small big long short high low different same real new old next last first second third important
+friends friend family home office school college store shop car bike phone computer app apps screen recording video photo photos picture image
+time day days week month year hour minutes people person thing things something anything nothing everyone everything place way lot part world
+name word words text letter letters key keys number numbers language english hindi india money price cost water food lunch dinner tea coffee
+keyboard keyboards button buttons settings theme themes dark white black glass light colour colours percentage slider effect effects sound vibration
+haptics battery internet network data speed problem issue issues bug bugs wrong broken updated version file files link password account email
+damn shit bullshit crazy sick funny haha cool dude bruh bro nice lol lmao yaar haan bhai kya hai nahi kaise chalo jaldi
+)");
+    std::string w;
+    while(words>>w) everyday_.insert(w);
 }
 
 void Engine::init_key_centers() {
@@ -204,6 +236,8 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         add_word_internal(w, freq, proper, true);
         loaded++;
     }
+    swipe_extras_.clear();
+    for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
     finalize_index();
     return loaded > 0;
 }
@@ -427,6 +461,14 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     return results;
 }
 
+// Read-only, bounded statistical language model. No phrase text or network.
+template<size_t N>
+static float prior(const uint64_t (&data)[N],const std::string& phrase) {
+    uint64_t key=uint64_t(fingerprint(phrase))<<8;
+    const auto* p=std::lower_bound(data,data+N,key);
+    return p!=data+N && (*p>>8)==(key>>8) ? float(*p&255)/255 : 0;
+}
+
 std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out) const {
     std::vector<Candidate> results;
     if (!swipe_enabled_ || raw_points.size() < 3 || duration_ms < 60.0 || max_out == 0) return results;
@@ -441,50 +483,76 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     auto shape = normalize_shape(loc);
     Point2D start_pt = raw_points.front();
     Point2D end_pt = raw_points.back();
-    std::string prev_lower = to_lower_ascii(prev_word);
+    const auto context=to_lower_ascii(prev_word);
+    const auto prev_lower=context.substr(context.find_last_of(' ')+1);
 
     struct SwipeHit { std::string word; float score; };
     std::vector<SwipeHit> hits;
     hits.reserve(32);
 
-    // Use the current edited keyboard geometry. Keeping 676 lists of word
-    // IDs lets rare words participate without storing 76k expanded paths.
-    for(char first='a';first<='z';++first) {
-      const auto from=key_centers_.at(first);
-      const float ds=std::hypot(start_pt.x-from.x,start_pt.y-from.y);
-      if(ds>0.135f) continue;
-      for(char last='a';last<='z';++last) {
-       const auto to=key_centers_.at(last);
-       const float de=std::hypot(end_pt.x-to.x,end_pt.y-to.y);
-       if(de>0.135f) continue;
-       for(uint32_t idx:swipe_buckets_[(first-'a')*26+(last-'a')]) {
-        const auto& e=lexicon_[idx];
+    // Compare endpoints in key pitches. A row and a column should cost about
+    // the same even when their normalized distances differ.
+    auto metric=[](Point2D a, Point2D b) {
+        return std::hypot(a.x-b.x,0.61f*(a.y-b.y));
+    };
+    auto scoreWord=[&](const std::string& word,const std::string& lower,float freq,bool proper,float ds,float de){
+        if(ds>0.13f || de>0.13f) return;
         std::array<Point2D,24> ideal, idealShape;
-        if(!build_swipe_template(e.lower,ideal,idealShape)) continue;
-        float loc_dist = 0.0f, shape_dist = 0.0f;
-        for (size_t k = 0; k < 24; ++k) {
-            loc_dist += std::hypot(loc[k].x - ideal[k].x, loc[k].y - ideal[k].y);
-            shape_dist += std::hypot(shape[k].x - idealShape[k].x, shape[k].y - idealShape[k].y);
+        if(!build_swipe_template(lower,ideal,idealShape)) return;
+        float locDist=0, shapeDist=0;
+        // Small local shifts allow for rounded corners and slow turns. Preserve
+        // order by restricting each match to a narrow band on the ideal path.
+        for(int k=0;k<24;k++) {
+            float direct=metric(loc[k],ideal[k]);
+            float best=direct;
+            for(int j=std::max(0,k-2);j<=std::min(23,k+2);++j) {
+                float x=loc[k].x-ideal[j].x, y=(loc[k].y-ideal[j].y)*0.61f;
+                best=std::min(best,std::sqrt(x*x+y*y)+0.009f*std::abs(j-k));
+            }
+            locDist+=0.45f*direct+0.55f*best;
+            shapeDist+=metric(shape[k],idealShape[k]);
         }
-        loc_dist /= 24.0f;
-        shape_dist /= 24.0f;
-
-        float combined = 0.62f * loc_dist + 0.38f * shape_dist + 0.25f * (ds + de);
-        if (combined > 0.38f) continue;
-
-
-        float bigram_boost = 0.0f;
-        auto bi = bigrams_.find(prev_lower);
-        if (bi != bigrams_.end()) {
-            auto bi2 = bi->second.find(e.lower);
-            if (bi2 != bi->second.end()) bigram_boost = bi2->second * 0.25f;
+        locDist/=24; shapeDist/=24;
+        if(locDist>0.185f) return;
+        const bool common=everyday_.count(lower);
+        const bool known=personal_words_.count(lower);
+        float score=-15*locDist-3.4f*shapeDist-6.0f*(ds+de);
+        // Avoid letting frequency override an exact trace.
+        if(locDist<0.014f && ds+de<0.034f) score+=0.9f;
+        const float language=prior(prior0,lower);
+        score+=std::max({language,common ? 0.79f : 0.0f,std::clamp((freq-3.18f)*0.39f,0.0f,0.68f)});
+        if(!prev_lower.empty()) {
+            score+=prior(prior1,prev_lower+" "+lower);
+            if(context!=prev_lower) score+=prior(prior2,context+" "+lower);
         }
-        float score = -combined * 14.0f + e.log_freq * 0.20f + bigram_boost;
-        if (e.log_freq > 4.0f && std::adjacent_find(e.lower.begin(),e.lower.end()) != e.lower.end()) score += 0.01f;
-        hits.push_back({e.word, score});
-       }
-      }
+        if(!common && proper && freq<4 && !known && language<0.4f) score-=0.66f;
+        if(known) score+=pinned_words_.count(lower) ? 0.65f : 0.38f;
+        auto bi=bigrams_.find(prev_lower);
+        if(bi!=bigrams_.end()){
+            auto next=bi->second.find(lower);
+            if(next!=bi->second.end()) score+=0.24f*next->second;
+        }
+        if(freq>4 && std::adjacent_find(lower.begin(),lower.end())!=lower.end()) score+=0.01f;
+        hits.push_back({known ? custom_.at(lower) : (common ? lower : word),score});
+    };
+    for(char first='a';first<='z';++first) {
+        float ds=metric(start_pt,key_centers_.at(first));
+        if(ds>0.13f) continue;
+        for(char last='a';last<='z';++last) {
+            float de=metric(end_pt,key_centers_.at(last));
+            if(de>0.13f) continue;
+            for(auto idx:swipe_buckets_[(first-'a')*26+(last-'a')]) {
+                const auto& e=lexicon_[idx];
+                scoreWord(e.word,e.lower,e.log_freq,e.is_proper,ds,de);
+            }
+        }
     }
+    auto extra=[&](const std::string& w){
+        if(w.size()<2 || !key_centers_.count(w.front()) || !key_centers_.count(w.back())) return;
+        scoreWord(w,w,3.2f,false,metric(start_pt,key_centers_.at(w.front())),metric(end_pt,key_centers_.at(w.back())));
+    };
+    for(const auto& w:swipe_extras_) extra(w);
+    for(const auto& kv:custom_) if(!lower_to_idx_.count(kv.first) && !everyday_.count(kv.first)) extra(kv.first);
 
     // Duplicate letters collapse onto a single gesture point. When frequency
     // and shape tie (e.g. yar/yaar), prefer expanded boosted forms and shorter unranked forms.

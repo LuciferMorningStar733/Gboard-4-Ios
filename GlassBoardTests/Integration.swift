@@ -373,6 +373,8 @@ final class GlideTests: XCTestCase {
             }
             XCTAssertEqual(doc.text,original + (original.isEmpty ? "" : " ") + word)
         }
+        board.canvasDidTapKey(try XCTUnwrap(keys.first { $0.id == "backspace" }))
+        XCTAssertEqual(doc.text,"lol test wow")
     }
 }
 

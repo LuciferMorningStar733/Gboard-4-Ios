@@ -35,6 +35,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var surface: UIHostingController<GlassSurfaceBackdrop>?
     private var undoStamp: CursorStamp?
     private var isSwipeResult = false
+    private var swipeInsertion = ""
 
     private func cursor() -> CursorStamp? {
         let proxy = inputProxy
@@ -51,6 +52,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         currentToken = ""
         suggestions = []
         isSwipeResult = false
+        swipeInsertion = ""
         rebuildToolbar()
     }
     private var applied:Profile?
@@ -423,15 +425,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
         guard profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
-        let prev = previousWordBeforeCurrentToken()
         let start = cursor()
+        // The previous swipe is already in the proxy, even without trailing space.
+        let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
+        let prev = words.joined(separator:" ")
+        let learned = profile.value.learn ? profile.value.next(words.last.map(String.init) ?? "") : []
         let document = inputProxy.documentIdentifier
         let shift = canvasView.shiftState
         generation += 1
         let ticket = generation
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
-            let results = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev)
+            let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8)
+            let ranked = decoded.map { item -> SuggestionItem in
+                let boost:Float = learned.contains(item.word) ? 0.45 : 0
+                return SuggestionItem(word:item.word,score:item.score+boost,autoApply:false)
+            }.sorted { $0.score > $1.score }
+            let results = Array(ranked.prefix(3))
             DispatchQueue.main.async { [weak self] in
                 guard let self, ticket == self.generation, start == self.cursor(),
                       self.inputProxy.documentIdentifier == document, self.inputProxy.selectedText?.isEmpty != false,
@@ -444,6 +454,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 self.currentToken = word
                 self.stamp = self.cursor()
                 self.isSwipeResult = true
+                self.swipeInsertion = prefix + word
                 self.suggestions = results
                 self.rebuildToolbar()
             }
@@ -451,6 +462,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     private func handleBackspace() {
+        if isSwipeResult, let expected = stamp, expected == cursor(), !swipeInsertion.isEmpty,
+           expected.before.hasSuffix(swipeInsertion), expected.permits(currentToken) {
+            let inserted = swipeInsertion
+            resetEditing()
+            for _ in inserted { inputProxy.deleteBackward() }
+            return
+        }
         if let undo = lastAutoUndo, let expected = undoStamp, expected == cursor(),
            expected.before.hasSuffix(undo.appliedWord + undo.trailingSeparator) {
             for _ in 0..<(undo.appliedWord.count + undo.trailingSeparator.count) { inputProxy.deleteBackward() }
@@ -553,7 +571,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               currentToken.isEmpty || expected.permits(currentToken) else { resetEditing(); return }
         let chosen = suggestions[sender.tag].word
         let prev = previousWordBeforeCurrentToken()
-        if chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
+        if !isSwipeResult, chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
             reject(chosen,alternate.word)
         }
         if chosen != currentToken {

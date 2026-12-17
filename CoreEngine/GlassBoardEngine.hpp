@@ -58,6 +58,9 @@ private:
     std::vector<LexiconEntry> lexicon_;
     // Only the start/end buckets near the gesture need full path scoring.
     std::array<std::vector<uint32_t>,26*26> swipe_buckets_;
+    std::unordered_set<std::string> everyday_;
+    std::vector<std::string> swipe_extras_;
+    void init_swipe_vocabulary();
     std::unordered_map<std::string, uint32_t> lower_to_idx_;
     // SymSpell-style 1-delete hash index for O(1) candidate lookup over 75k+ words
     std::vector<std::pair<uint32_t,uint32_t>> delete_index_;

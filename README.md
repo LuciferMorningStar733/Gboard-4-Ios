@@ -63,3 +63,7 @@ No physical install, SideStore re-signing, entitlement verification, iOS 27 comp
 Use the keyboard gear for live changes. Graphite, Ocean and Violet Glass share a 0–100% slider for key transparency, highlights and the grouped surface. This is a visual blend, not a system blur radius. Reduce Transparency or increased contrast forces solid fills. Classic Dark and Classic White stay opaque. The host app edits a separate exportable profile. Earlier profiles keep the Glass switch preference.
 
 Key-down feedback uses a view-bound UIKit impact generator. Zero disables it, 10–30% selects light, 40–70% medium and 80–100% heavy. Use Test in the keyboard gear to check delivery on the device. UIKit does not report whether the phone physically vibrated. The keyboard does not require Full Access to request feedback.
+
+### Offline swipes in 1.0.5
+
+A compact statistical model learned from about 704k English tokens scores up to two preceding words. Local geometry alignment, seed frequency, conversational forms, chosen alternatives, pins and learned pairs also contribute. Full Access is unnecessary. One immediately following Backspace removes a swipe and its inserted leading space when the cursor and suffix still match. The noisy glide benchmark supplies the previous reference words for each trial. It measures isolated recognition with context and cannot measure cumulative sentence accuracy or real touches.
