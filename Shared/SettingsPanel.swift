@@ -6,10 +6,23 @@ struct SettingsPanel: View {
     let transfer: Bool
     let apply: () -> Void
     var openEditor:(() -> Void)? = nil
+    var testHaptic:(() -> Void)? = nil
     @State private var editing = false
     @State private var notice = ""
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
+            AppearanceSettings(profile:profile)
+            HStack {
+                let strength = Binding<Double>(get:{ profile.value.hapticStrength ?? 0.6 },
+                                               set:{ profile.value.hapticStrength = $0 })
+                Text("Haptics")
+                if let testHaptic {
+                    Button("Test",action:testHaptic).buttonStyle(.bordered).disabled(strength.wrappedValue == 0)
+                }
+                Slider(value:strength,in:0...1,step:0.1).accessibilityLabel("Key haptics")
+                Text(strength.wrappedValue == 0 ? "Off" : "\(Int((100*strength.wrappedValue).rounded()))%")
+                    .font(.caption).monospacedDigit()
+            }
             Button {
                 if let openEditor { openEditor() } else { editing.toggle() }
             } label: {
@@ -36,15 +49,6 @@ struct SettingsPanel: View {
                 Slider(value:height,in:224...344,step:1).accessibilityLabel("Portrait height")
                 Stepper("Height",value:height,in:224...344,step:1).labelsHidden()
             }
-            Toggle("Liquid Glass",isOn:$profile.value.glass)
-            HStack {
-                let strength = Binding<Double>(get:{ profile.value.hapticStrength ?? 0.6 },
-                                               set:{ profile.value.hapticStrength = $0 })
-                Text("Haptics")
-                Slider(value:strength,in:0...1,step:0.1).accessibilityLabel("Key haptics")
-                Text(strength.wrappedValue == 0 ? "Off" : "\(Int((100*strength.wrappedValue).rounded()))%")
-                    .font(.caption).monospacedDigit()
-            }
             Toggle("Autocorrect",isOn:$profile.value.correct)
             Toggle("Swipe",isOn:$profile.value.swipe)
             Toggle("Learn words and word pairs locally",isOn:$profile.value.learn)
@@ -63,5 +67,53 @@ struct SettingsPanel: View {
             Text(notice).font(.caption)
             Button("Clear personal words and history",role:.destructive) { profile.value.clear() }.buttonStyle(.bordered)
         }.onChange(of:profile.value) { _,_ in apply() }
+    }
+}
+
+private struct AppearanceSettings: View {
+    @ObservedObject var profile:LocalProfile
+    @Environment(\.accessibilityReduceTransparency) var reduced
+    @Environment(\.colorSchemeContrast) var contrast
+
+    var body: some View {
+        let theme = profile.value.activeTheme
+        let amount = profile.value.amount
+        let colors = KeycapPalette.resolved(theme:theme,strength:amount)
+        VStack(alignment:.leading,spacing:6) {
+            Picker("Theme",selection:Binding(get:{ profile.value.activeTheme },set:{ option in
+                var next = profile.value
+                next.theme = option
+                next.glass = option.isGlass
+                profile.value = next
+            })) {
+                ForEach(KeyboardTheme.allCases,id:\.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }.pickerStyle(.menu)
+            HStack(spacing:5) {
+                ForEach(["Q","W","E","R","T","↵"],id:\.self) { label in
+                    Text(label).font(.system(size:18,weight:.medium))
+                        .foregroundStyle(Color(uiColor:colors.labelColor))
+                        .frame(maxWidth:.infinity,minHeight:33)
+                        .background(Color(uiColor:label == "↵" ? colors.actionFill : colors.regularFill),in:RoundedRectangle(cornerRadius:7))
+                        .overlay(RoundedRectangle(cornerRadius:7).stroke(Color(uiColor:colors.rimHighlight),lineWidth:0.75))
+                }
+            }
+            .padding(7)
+            .background(GlassSurfaceBackdrop(theme:theme,strength:amount))
+            .clipShape(RoundedRectangle(cornerRadius:12))
+            .accessibilityHidden(true)
+            if theme.isGlass {
+                HStack {
+                    Text("Glass")
+                    Slider(value:Binding(get:{ profile.value.amount },set:{ profile.value.glassStrength = $0 }),
+                           in:0...1,step:0.01).accessibilityLabel("Glass effect")
+                    Text("\(Int((amount*100).rounded()))%").monospacedDigit().font(.caption)
+                }.disabled(reduced || contrast == .increased)
+                if reduced || contrast == .increased {
+                    Text("Accessibility settings keep the keyboard opaque.").font(.caption)
+                }
+            }
+        }
     }
 }

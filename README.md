@@ -57,3 +57,9 @@ Suggestions run on a serial worker. Insertions do not wait for the dictionary. T
 ## EXPLICITLY NOT DONE
 
 No physical install, SideStore re-signing, entitlement verification, iOS 27 compatibility result, actual width or inset measurement, device memory measurement or tap-to-insert latency. No live API calls, third-party app submission tests or verified upstream license chain. See PHYSICAL_TEST_CARD.md for the single device pass.
+
+### Appearance in 1.0.4
+
+Use the keyboard gear for live changes. Graphite, Ocean and Violet Glass share a 0–100% slider for key transparency, highlights and the grouped surface. This is a visual blend, not a system blur radius. Reduce Transparency or increased contrast forces solid fills. Classic Dark and Classic White stay opaque. The host app edits a separate exportable profile. Earlier profiles keep the Glass switch preference.
+
+Key-down feedback uses a view-bound UIKit impact generator. Zero disables it, 10–30% selects light, 40–70% medium and 80–100% heavy. Use Test in the keyboard gear to check delivery on the device. UIKit does not report whether the phone physically vibrated. The keyboard does not require Full Access to request feedback.

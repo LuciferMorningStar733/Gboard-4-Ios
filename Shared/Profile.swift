@@ -6,6 +6,10 @@ struct Profile: Codable, Equatable {
     var customKeys: [String:KeyArrangement]? = nil
     var fine = 0.0
     var hapticStrength: Double?
+    var theme: KeyboardTheme?
+    var glassStrength: Double?
+    var activeTheme: KeyboardTheme { theme ?? (glass ? .graphite : .dark) }
+    var amount: Double { glassStrength ?? 0.7 }
     var glass = true, correct = true, swipe = true, learn = true
     var words: [String:Int] = [:]
     var pins = Set<String>()
@@ -72,6 +76,7 @@ final class LocalProfile: ObservableObject {
         guard code.hasPrefix("GB3-"), code.utf8.count < 200000,
               let data = Data(base64Encoded:String(code.dropFirst(4))),
               let p = try? JSONDecoder().decode(Profile.self, from:data),
+              (0...1).contains(p.amount),
               (0...1).contains(p.hapticStrength ?? 0.6),
               (-88...96).contains(p.fine), p.validLayouts(LayoutSpec.loadBundled()), p.words.count <= 512, p.pairs.count <= 768,
               p.rejected.count <= 512, p.pins.isSubset(of:Set(p.words.keys)),

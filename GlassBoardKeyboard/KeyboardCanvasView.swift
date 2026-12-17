@@ -14,12 +14,32 @@ public final class KeyboardCanvasView: UIView {
 
     public var page: KeyboardPage = .letters { didSet { setNeedsLayout() } }
     public var swipeEnabled = true
-    var hapticStrength: CGFloat = 0.6
-    private lazy var impact = UIImpactFeedbackGenerator(style:.light)
-    private func pulse() {
+    var hapticStrength: CGFloat = 0.6 {
+        didSet { if oldValue != hapticStrength { prepareImpact() } }
+    }
+    private var impact: UIImpactFeedbackGenerator?
+    static func impactStyle(_ strength:CGFloat) -> UIImpactFeedbackGenerator.FeedbackStyle? {
+        guard strength > 0 else { return nil }
+        if strength < 0.4 { return .light }
+        return strength < 0.8 ? .medium : .heavy
+    }
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        prepareImpact()
+    }
+    private func prepareImpact() {
+        guard window != nil, let style = Self.impactStyle(hapticStrength) else {
+            impact = nil
+            return
+        }
+        impact = UIImpactFeedbackGenerator(style:style,view:self)
+        impact?.prepare()
+    }
+    func pulse() {
         guard hapticStrength > 0 else { return }
-        impact.impactOccurred(intensity:hapticStrength)
-        impact.prepare()
+        if impact == nil { prepareImpact() }
+        impact?.impactOccurred(intensity:hapticStrength)
+        impact?.prepare()
     }
 
     // Compare the whole stroke in key pitches. A loop can end exactly where it started.
@@ -63,13 +83,14 @@ public final class KeyboardCanvasView: UIView {
             let names = ["space":"Space","backspace":"Delete","shift":"Shift","return_action":returnKeyType == .search ? "Search":"Return","mode_numpad":"Number pad","mode_emoji":"Emoji","mode_symbols2":"More symbols"]
             item.accessibilityLabel = names[key.id] ?? displayLabel(for:key)
             item.accessibilityFrameInContainerSpace = key.rect(in:bounds)
-            item.activate = { [weak self] in self?.delegate?.canvasDidTapKey(key) }
+            item.activate = { [weak self] in self?.pulse(); self?.delegate?.canvasDidTapKey(key) }
             return item
         }
     }
     public var shiftState: Int = 0 { didSet { setNeedsLayout() } } // 0=lower, 1=shift, 2=caps
     public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsLayout() } }
-    public var glassEnabled: Bool = true { didSet { setNeedsLayout() } }
+    var theme: KeyboardTheme = .graphite { didSet { setNeedsLayout() } }
+    var glassStrength: Double = 0.7 { didSet { setNeedsLayout() } }
 
     private var spec: LayoutSpec { didSet { setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
@@ -235,7 +256,7 @@ public final class KeyboardCanvasView: UIView {
 
     private func layoutCaps() {
         let keys = spec.keys(for:page)
-        let palette = KeycapPalette.resolved(glassEnabled:glassEnabled)
+        let palette = KeycapPalette.resolved(theme:theme,strength:glassStrength)
         while caps.count < keys.count {
             let cap = KeycapView(frame:.zero)
             caps.append(cap)
@@ -264,7 +285,7 @@ public final class KeyboardCanvasView: UIView {
 
     fileprivate func drawFeedback() {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let palette = KeycapPalette.resolved(glassEnabled:glassEnabled)
+        let palette = KeycapPalette.resolved(theme:theme,strength:glassStrength)
         // Keypress popup clamped strictly inside extension bounds
         if let pk = popupKey, !UIAccessibility.isReduceMotionEnabled {
             let r = pk.rect(in: bounds)
@@ -292,7 +313,7 @@ public final class KeyboardCanvasView: UIView {
         // Swipe trail
         if swipeTrail.count > 1 {
             ctx.saveGState()
-            ctx.setStrokeColor(UIColor(red: 0.62, green: 0.78, blue: 1.0, alpha: 0.75).cgColor)
+            ctx.setStrokeColor((theme == .white ? UIColor.systemBlue : UIColor(red:0.62,green:0.78,blue:1,alpha:0.9)).cgColor)
             ctx.setLineWidth(4.0)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)

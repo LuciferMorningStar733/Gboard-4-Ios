@@ -24,7 +24,8 @@ struct KeyboardDrawerView: View {
     let mode: KeyboardDrawerMode
     let hasFullAccess: Bool
     let clipboard: LocalClipboardStore
-    let profile: LocalProfile
+    @ObservedObject var profile: LocalProfile
+    let testHaptic: () -> Void
     let applySettings: () -> Void
     let readyToInsert: () -> Bool
     let translateService: TranslateService
@@ -33,13 +34,14 @@ struct KeyboardDrawerView: View {
     let onClose: () -> Void
 
     init(mode:KeyboardDrawerMode,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
-         applySettings:@escaping () -> Void, readyToInsert:@escaping () -> Bool,
+         testHaptic:@escaping () -> Void, applySettings:@escaping () -> Void, readyToInsert:@escaping () -> Bool,
          translateService:TranslateService,onInsertText:@escaping (String) -> Void,
          onToast:@escaping (String) -> Void,onClose:@escaping () -> Void) {
         self.mode = mode
         self.hasFullAccess = hasFullAccess
         self.clipboard = clipboard
         self.profile = profile
+        self.testHaptic = testHaptic
         self.applySettings = applySettings
         self.readyToInsert = readyToInsert
         self.translateService = translateService
@@ -73,7 +75,7 @@ struct KeyboardDrawerView: View {
             HStack {
                 Text(drawerTitle)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                 Spacer()
                 if mode == .clipboard {
                     Button("Capture") {
@@ -103,7 +105,7 @@ struct KeyboardDrawerView: View {
                 }
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(Color.primary.opacity(0.8))
                 }
             }
             .padding(.horizontal, 10)
@@ -111,7 +113,7 @@ struct KeyboardDrawerView: View {
 
             switch mode {
             case .settings:
-                ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true }).padding() }
+                ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true },testHaptic:testHaptic).padding() }
             case .clipboard:
                 clipboardBody
             case .emojiAndGif:
@@ -124,7 +126,8 @@ struct KeyboardDrawerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.12, green: 0.13, blue: 0.17).opacity(0.95))
+        .background(Color(uiColor:profile.value.activeTheme.base))
+        .environment(\.colorScheme,profile.value.activeTheme == .white ? .light : .dark)
         .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 1 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
         .onDisappear { generation = UUID(); translateService.gemini.cancelInFlight() }
     }
@@ -175,7 +178,7 @@ struct KeyboardDrawerView: View {
                                     } else {
                                         Text(item.text ?? "")
                                             .font(.caption)
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(Color.primary)
                                             .lineLimit(3)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
@@ -193,7 +196,7 @@ struct KeyboardDrawerView: View {
                                     }
                                 }
                                 .padding(8)
-                                .background(Color.white.opacity(0.08))
+                                .background(Color.primary.opacity(0.08))
                                 .cornerRadius(10)
                             }.contextMenu {
                                 Button(item.pinned ? "Unpin" : "Pin") { clipboard.togglePin(id:item.id); snippets = clipboard.loadSnippets() }
@@ -215,10 +218,10 @@ struct KeyboardDrawerView: View {
                         selectedEmojiTab = idx
                     } label: {
                         Image(systemName: categories[idx].icon)
-                            .foregroundStyle(selectedEmojiTab == idx ? Color.white : Color.gray)
+                            .foregroundStyle(selectedEmojiTab == idx ? Color.primary : Color.gray)
                             .padding(.vertical, 4)
                             .padding(.horizontal, 8)
-                            .background(selectedEmojiTab == idx ? Color.white.opacity(0.15) : Color.clear)
+                            .background(selectedEmojiTab == idx ? Color.primary.opacity(0.15) : Color.clear)
                             .cornerRadius(8)
                     }
                 }
@@ -276,7 +279,7 @@ struct KeyboardDrawerView: View {
                         translateStatus = UIPasteboard.general.string ?? ""
                         if !GeminiFixService.permitted(translateStatus) { translateStatus = ""; onToast("Use 1–280 characters without numbers or secrets") }
                     }.disabled(working)
-                    Text(translateStatus).foregroundStyle(.white)
+                    Text(translateStatus).foregroundStyle(Color.primary)
                     Picker("Language",selection:$translateTarget) {
                         ForEach(TranslateTargetLanguage.allCases) { lang in Text(lang.rawValue).tag(lang) }
                     }.disabled(working).onChange(of:translateTarget) { _,_ in translateOutput = "" }

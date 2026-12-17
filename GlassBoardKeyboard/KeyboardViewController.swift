@@ -58,7 +58,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p = profile.value
         activePreset = p.preset
         fineHeightOffset = p.fine
-        glassEnabled = p.glass
+        overrideUserInterfaceStyle = p.activeTheme == .white ? .light : .dark
         if applied?.customKeys != p.customKeys || applied == nil {
             let resolved = layoutSpec.arranged(p.customKeys)
             canvasView.updateLayout(resolved)
@@ -71,8 +71,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         applied = p
         canvasView.hapticStrength = CGFloat(p.hapticStrength ?? 0.6)
         canvasView.swipeEnabled = p.swipe
-        canvasView.glassEnabled = p.glass
-        surface?.rootView = GlassSurfaceBackdrop(glassEnabled:p.glass)
+        canvasView.theme = p.activeTheme
+        canvasView.glassStrength = p.amount
+        surface?.rootView = GlassSurfaceBackdrop(theme:p.activeTheme,strength:p.amount)
         updateHeightConstraint()
         resetEditing()
     }
@@ -105,13 +106,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private var activePreset: HeightPreset = .compact
     private var fineHeightOffset: CGFloat = 0.0
-    private var glassEnabled: Bool = true
+
 
     public override func viewDidLoad() {
         super.viewDidLoad()
 
         // 1. Grouped Liquid Glass backdrop (single surface, not per-key blur)
-        let bgHost = UIHostingController(rootView: GlassSurfaceBackdrop(glassEnabled: glassEnabled))
+        let bgHost = UIHostingController(rootView: GlassSurfaceBackdrop(theme:profile.value.activeTheme,strength:profile.value.amount))
         surface = bgHost
         addChild(bgHost)
         bgHost.view.translatesAutoresizingMaskIntoConstraints = false
@@ -228,6 +229,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             hasFullAccess: hasFullAccess,
             clipboard: clipboard,
             profile:profile,
+            testHaptic: { [weak self] in self?.canvasView.pulse() },
             applySettings: { [weak self] in self?.applyProfile() },
             readyToInsert: { [weak self] in opening != nil && opening == self?.cursor() },
             translateService: translateService,
@@ -298,7 +300,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         func icon(_ symbol:String,_ action:Selector,_ name:String,_ width:CGFloat) {
             let button = UIButton(type:.system)
             button.setImage(UIImage(systemName:symbol) ?? UIImage(systemName:"character.book.closed"),for:.normal)
-            button.tintColor = .white
+            button.tintColor = profile.value.activeTheme.ink
             button.accessibilityLabel = name
             button.addTarget(self,action:action,for:.touchUpInside)
             stack.addArrangedSubview(button)
@@ -314,7 +316,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 button.setTitle(i < suggestions.count ? suggestions[i].word : "",for:.normal)
                 button.titleLabel?.adjustsFontSizeToFitWidth = true
                 button.titleLabel?.minimumScaleFactor = 0.7
-                button.setTitleColor(.white,for:.normal)
+                button.setTitleColor(profile.value.activeTheme.ink,for:.normal)
                 button.addTarget(self,action:#selector(didTapSuggestion(_:)),for:.touchUpInside)
                 stack.addArrangedSubview(button)
                 button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:0.24).isActive = true
@@ -325,7 +327,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         let globe = UIButton(type:.system)
         globe.setImage(UIImage(systemName:"globe"),for:.normal)
-        globe.tintColor = .white
+        globe.tintColor = profile.value.activeTheme.ink
         globe.accessibilityLabel = "Switch keyboard for system dictation"
         globe.addTarget(self,action:#selector(handleInputModeList(from:with:)),for:.allTouchEvents)
         stack.addArrangedSubview(globe)

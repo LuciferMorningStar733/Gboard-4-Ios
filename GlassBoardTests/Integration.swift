@@ -375,3 +375,64 @@ final class GlideTests: XCTestCase {
         }
     }
 }
+
+final class AppearanceTests: XCTestCase {
+    @MainActor func testThemesAndGeometry() throws {
+        let suite = UUID().uuidString
+        let store = UserDefaults(suiteName:suite)!
+        defer { store.removePersistentDomain(forName:suite) }
+        let local = LocalProfile(store)
+        local.value.glass = false
+        XCTAssertEqual(LocalProfile(store).value.activeTheme,.dark)
+        let spec = LayoutSpec.loadBundled()
+        let frame = CGRect(x:0,y:0,width:428,height:248)
+        for theme in KeyboardTheme.allCases {
+            local.value.theme = theme
+            local.value.glassStrength = 0.82
+            XCTAssertTrue(local.restore(local.encoded()))
+            let board = KeyboardViewController()
+            board.testProxy = Document()
+            board.useTestDefaults(store)
+            board.loadViewIfNeeded()
+            let canvas = board.testCanvas
+            XCTAssertEqual(canvas.theme,theme)
+            XCTAssertEqual(canvas.glassStrength,0.82)
+            board.view.frame = frame
+            board.view.setNeedsLayout()
+            board.view.layoutIfNeeded()
+            for key in spec.keys(for:.letters) {
+                XCTAssertEqual(canvas.keyAt(point:CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height))?.id,key.id)
+            }
+            let image = UIGraphicsImageRenderer(bounds:frame).image { ctx in
+                theme.base.setFill()
+                ctx.fill(frame)
+                board.view.layer.render(in:ctx.cgContext)
+            }
+            let shot = XCTAttachment(image:image)
+            shot.name = "Hosted layer — " + theme.rawValue
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        local.value.glassStrength = 1.3
+        XCTAssertFalse(local.restore(local.encoded()))
+    }
+
+    @MainActor func testSliderLimitsAndImpactStyles() {
+        for theme in KeyboardTheme.allCases {
+            func alpha(_ strength:Double,_ reduced:Bool = false,_ high:Bool = false) -> CGFloat {
+                KeycapPalette.resolved(theme:theme,strength:strength,reduced:reduced,high:high).regularFill.cgColor.alpha
+            }
+            XCTAssertEqual(alpha(0),1)
+            XCTAssertEqual(alpha(1,true),1)
+            XCTAssertEqual(alpha(1,false,true),1)
+            if theme.isGlass {
+                XCTAssertLessThan(alpha(1),alpha(0.5))
+                XCTAssertLessThan(alpha(0.5),alpha(0))
+            } else { XCTAssertEqual(alpha(1),1) }
+        }
+        XCTAssertNil(KeyboardCanvasView.impactStyle(0))
+        XCTAssertEqual(KeyboardCanvasView.impactStyle(0.2),.light)
+        XCTAssertEqual(KeyboardCanvasView.impactStyle(0.6),.medium)
+        XCTAssertEqual(KeyboardCanvasView.impactStyle(1),.heavy)
+    }
+}

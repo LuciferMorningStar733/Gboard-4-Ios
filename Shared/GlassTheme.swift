@@ -1,62 +1,92 @@
 import SwiftUI
 import UIKit
 
-/// Dark charcoal/slate Liquid Glass styling that preserves identical key geometry
-/// whether glass is enabled or disabled, and respects iOS accessibility settings.
-public struct GlassSurfaceBackdrop: View {
-    public var glassEnabled: Bool
+enum KeyboardTheme: String, Codable, CaseIterable {
+    case graphite = "Graphite Glass"
+    case ocean = "Ocean Glass"
+    case violet = "Violet Glass"
+    case dark = "Classic Dark"
+    case white = "Classic White"
+
+    var isGlass: Bool { self != .dark && self != .white }
+    var base: UIColor {
+        switch self {
+        case .graphite: return UIColor(rgb:0x191e27)
+        case .ocean: return UIColor(rgb:0x062437)
+        case .violet: return UIColor(rgb:0x241634)
+        case .dark: return UIColor(rgb:0x141416)
+        case .white: return UIColor(rgb:0xe5e8ee)
+        }
+    }
+    var accent: UIColor {
+        switch self {
+        case .graphite: return UIColor(rgb:0x708eae)
+        case .ocean: return UIColor(rgb:0x12b2cb)
+        case .violet: return UIColor(rgb:0xb175f8)
+        case .dark: return UIColor(rgb:0x5a5a60)
+        case .white: return UIColor(rgb:0xaecfff)
+        }
+    }
+    var ink: UIColor { self == .white ? UIColor(rgb:0x10151f) : .white }
+}
+
+private extension UIColor {
+    convenience init(rgb:Int) {
+        self.init(red:CGFloat(rgb >> 16)/255,green:CGFloat((rgb >> 8)&255)/255,blue:CGFloat(rgb&255)/255,alpha:1)
+    }
+}
+
+struct GlassSurfaceBackdrop: View {
+    var theme: KeyboardTheme
+    var strength: Double
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    public init(glassEnabled: Bool) {
-        self.glassEnabled = glassEnabled
-    }
-
-    public var body: some View {
-        let useGlass = glassEnabled && !reduceTransparency && contrast != .increased
-        let baseColor = contrast == .increased
-            ? Color(red: 0.08, green: 0.09, blue: 0.11)
-            : Color(red: 0.11, green: 0.12, blue: 0.15).opacity(useGlass ? 0.72 : 1)
-
+    var body: some View {
+        let amount = theme.isGlass && !reduceTransparency && contrast != .increased ? strength : 0
         ZStack {
-            baseColor
-            if useGlass {
+            Color(uiColor:theme.base).opacity(1 - 0.32 * amount)
+            if amount > 0 {
+                LinearGradient(colors:[Color(uiColor:theme.accent),.clear,Color(uiColor:theme.accent).opacity(0.6)],
+                               startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.55 * amount)
                 if #available(iOS 26.0, *) {
-                    // Single grouped Liquid Glass surface behind the keyboard rather than per-key blur passes
-                    GlassEffectContainer(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 0)
-                            .fill(.clear)
-                            .glassEffect(.regular.tint(Color(red: 0.14, green: 0.16, blue: 0.21).opacity(0.35)), in: .rect(cornerRadius: 0))
-                    }
+                    Rectangle().fill(.clear)
+                        .glassEffect(.regular.tint(Color(uiColor:theme.accent).opacity(0.22)),in:.rect)
+                        .opacity(amount)
                 } else {
-                    Rectangle().fill(.ultraThinMaterial)
+                    Rectangle().fill(.ultraThinMaterial).opacity(amount)
                 }
+                Color(uiColor:theme.base).opacity(0.30 * amount)
             }
         }
+        .environment(\.colorScheme,theme == .white ? .light : .dark)
         .ignoresSafeArea()
     }
 }
 
-public struct KeycapPalette {
-    public let regularFill: UIColor
-    public let modifierFill: UIColor
-    public let actionFill: UIColor
-    public let pressedFill: UIColor
-    public let rimHighlight: UIColor
-    public let labelColor: UIColor
+struct KeycapPalette {
+    let regularFill, modifierFill, actionFill, pressedFill, rimHighlight, labelColor: UIColor
 
-    public static func resolved(glassEnabled: Bool) -> KeycapPalette {
-        let reduceTrans = UIAccessibility.isReduceTransparencyEnabled
-        let highContrast = UIAccessibility.isDarkerSystemColorsEnabled
-        let alphaBoost: CGFloat = (reduceTrans || !glassEnabled || highContrast) ? 0.96 : 0.84
-
-        return KeycapPalette(
-            regularFill: UIColor(red: 0.23, green: 0.25, blue: 0.30, alpha: alphaBoost),
-            modifierFill: UIColor(red: 0.17, green: 0.19, blue: 0.23, alpha: alphaBoost),
-            actionFill: UIColor(red: 0.30, green: 0.37, blue: 0.50, alpha: min(alphaBoost + 0.08, 1.0)),
-            pressedFill: UIColor(red: 0.37, green: 0.42, blue: 0.52, alpha: 0.96),
-            rimHighlight: UIColor(white: 1.0, alpha: highContrast ? 0.42 : 0.22),
-            labelColor: UIColor(red: 0.96, green: 0.97, blue: 1.0, alpha: 1.0)
-        )
+    static func resolved(theme:KeyboardTheme,strength:Double,
+                         reduced:Bool = UIAccessibility.isReduceTransparencyEnabled,
+                         high:Bool = UIAccessibility.isDarkerSystemColorsEnabled) -> KeycapPalette {
+        let rim = theme.ink.withAlphaComponent(high ? 0.55 : 0.14)
+        if theme == .white {
+            return KeycapPalette(regularFill:.white,modifierFill:UIColor(rgb:0xcbd1db),actionFill:theme.accent,
+                pressedFill:UIColor(rgb:0xbac6d6),rimHighlight:rim,labelColor:theme.ink)
+        }
+        if theme == .dark {
+            return KeycapPalette(regularFill:UIColor(rgb:0x363638),modifierFill:UIColor(rgb:0x262628),
+                actionFill:theme.accent,pressedFill:UIColor(rgb:0x5d5d63),rimHighlight:rim,labelColor:.white)
+        }
+        let amount = reduced || high ? 0 : CGFloat(strength)
+        let key:UIColor = theme == .ocean ? UIColor(rgb:0x185169) :
+            (theme == .violet ? UIColor(rgb:0x50346e) : UIColor(rgb:0x414956))
+        let action:UIColor = theme == .ocean ? UIColor(rgb:0x00647b) :
+            (theme == .violet ? UIColor(rgb:0x7043ac) : UIColor(rgb:0x475e80))
+        return KeycapPalette(regularFill:key.withAlphaComponent(1-0.56*amount),
+            modifierFill:theme.base.withAlphaComponent(1-0.35*amount),
+            actionFill:action.withAlphaComponent(1-0.15*amount),pressedFill:action,
+            rimHighlight:high ? rim : UIColor.white.withAlphaComponent(0.09+0.32*amount),labelColor:.white)
     }
 }
