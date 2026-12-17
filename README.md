@@ -67,3 +67,7 @@ Key-down feedback uses a view-bound UIKit impact generator. Zero disables it, 10
 ### Offline swipes in 1.0.5
 
 A compact statistical model learned from about 704k English tokens scores up to two preceding words. Local geometry alignment, seed frequency, conversational forms, chosen alternatives, pins and learned pairs also contribute. Full Access is unnecessary. One immediately following Backspace removes a swipe and its inserted leading space when the cursor and suffix still match. The noisy glide benchmark supplies the previous reference words for each trial. It measures isolated recognition with context and cannot measure cumulative sentence accuracy or real touches.
+
+### Spacebar cursor in 1.0.6
+
+Hold Space for 0.32 seconds until the keys dim. Slide left or right to move in the host text. Hold near a side edge for continuous movement. Slide up or down across explicit line breaks when the host exposes both sides. The proxy has no visual line geometry for soft wraps. Lifting ends cursor mode without inserting a space. Quick taps still insert spaces.

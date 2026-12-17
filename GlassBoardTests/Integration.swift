@@ -21,7 +21,12 @@ private final class Document: NSObject, UITextDocumentProxy {
         text += value
     }
     func deleteBackward() { if !text.isEmpty { text.removeLast() } }
-    func adjustTextPosition(byCharacterOffset offset:Int) {}
+    func adjustTextPosition(byCharacterOffset offset:Int) {
+        let value = text + right
+        let position = min(value.count,max(0,text.count+offset))
+        text = String(value.prefix(position))
+        right = String(value.dropFirst(position))
+    }
     func setMarkedText(_ markedText:String, selectedRange:NSRange) {}
     func unmarkText() {}
 }
@@ -436,5 +441,40 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(KeyboardCanvasView.impactStyle(0.2),.light)
         XCTAssertEqual(KeyboardCanvasView.impactStyle(0.6),.medium)
         XCTAssertEqual(KeyboardCanvasView.impactStyle(1),.heavy)
+    }
+}
+
+final class CursorTests:XCTestCase {
+    @MainActor func testSpaceHoldMovesAndReleases() async throws {
+        let board = KeyboardViewController()
+        let doc = Document()
+        board.testProxy = doc
+        board.loadViewIfNeeded()
+        let canvas = board.testCanvas
+        canvas.frame = CGRect(x:0,y:0,width:428,height:248)
+        let id = ObjectIdentifier(doc)
+        let space = try XCTUnwrap(LayoutSpec.loadBundled().keys(for:.letters).first { $0.id == "space" })
+        let start = CGPoint(x:210,y:220)
+        canvas.simulateSpaceDown(id,at:start,key:space)
+        XCTAssertFalse(canvas.endSpace(id))
+        board.canvasDidTapKey(space)
+        XCTAssertEqual(doc.text," ")
+        doc.text = "abcde\nfgh"
+        doc.right = "ij"
+        let unchanged = doc.text + doc.right
+        canvas.simulateSpaceDown(id,at:start,key:space)
+        try await Task.sleep(nanoseconds:510_000_000)
+        canvas.dragCursor(to:CGPoint(x:198,y:220))
+        XCTAssertEqual(doc.text,"abcde\nf")
+        canvas.dragCursor(to:CGPoint(x:198,y:186))
+        XCTAssertEqual(doc.text,"a")
+        canvas.dragCursor(to:CGPoint(x:210,y:186))
+        XCTAssertEqual(doc.text,"abc")
+        canvas.dragCursor(to:CGPoint(x:210,y:220))
+        XCTAssertEqual(doc.text,"abcde\nfgh")
+        XCTAssertTrue(canvas.endSpace(id))
+        canvas.dragCursor(to:.zero)
+        XCTAssertEqual(doc.text,"abcde\nfgh")
+        XCTAssertEqual(doc.text+doc.right,unchanged)
     }
 }

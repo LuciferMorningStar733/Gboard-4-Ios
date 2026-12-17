@@ -336,6 +336,29 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     // MARK: - KeyboardCanvasDelegate
+    public func canvasCursorBegan() {
+        resetEditing()
+    }
+
+    public func canvasCursorMoved(columns:Int,lines:Int) {
+        var offset = columns
+        // The proxy exposes text, not the host's visual line fragments.
+        // Only cross explicit newlines, using the available local column.
+        if lines != 0, let before = inputProxy.documentContextBeforeInput,
+           let after = inputProxy.documentContextAfterInput {
+            let left = String(before.suffix(1024))
+            let rows = (left + String(after.prefix(1024))).components(separatedBy:"\n")
+            let prefix = left.components(separatedBy:"\n")
+            let row = prefix.count-1
+            let target = max(0,min(rows.count-1,row+lines))
+            if row != target {
+                let start = rows.prefix(target).reduce(0) { $0+$1.count+1 }
+                offset += start + min(prefix.last?.count ?? 0,rows[target].count) - left.count
+            }
+        }
+        if offset != 0 { inputProxy.adjustTextPosition(byCharacterOffset:offset) }
+    }
+
     public func canvasDidTapKey(_ key: KeySpec) {
         if stamp != nil && stamp != cursor() { resetEditing() }
         if key.id != "backspace" { lastAutoUndo = nil; undoStamp = nil }

@@ -5,6 +5,8 @@ public protocol KeyboardCanvasDelegate: AnyObject {
     func canvasDidCommitSwipe(points: [CGPoint], durationMs: Double)
     func canvasDidLongPressKey(_ key: KeySpec, accent: String)
     func canvasDidRequestRepeatBackspace()
+    func canvasCursorBegan()
+    func canvasCursorMoved(columns:Int,lines:Int)
 }
 
 /// Raw multi-touch rollover UIView canvas for low-latency two-thumb bursts,
@@ -25,6 +27,18 @@ public final class KeyboardCanvasView: UIView {
     }
     public override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil {
+            spaceHold?.invalidate()
+            if let id = cursorTouch { endSpace(id) }
+            stopBackspaceRepeat()
+            activeTouches.removeAll()
+            overlapping.removeAll()
+            pending.removeAll()
+            order.removeAll()
+            popupKey = nil
+            swipeTrail.removeAll()
+            refreshFeedback()
+        }
         prepareImpact()
     }
     private func prepareImpact() {
@@ -147,9 +161,84 @@ public final class KeyboardCanvasView: UIView {
         return best?.0
     }
 
+    // Keep the space touch in rollover order until the hold wins or the tap ends.
+    private var spaceHold: Timer?
+    private var cursorTouch: ObjectIdentifier?
+    private var cursorAnchor = CGPoint.zero
+    private var edgeTimer: Timer?
+    private var edgeDirection = 0
+
+    #if DEBUG
+    func simulateSpaceDown(_ id:ObjectIdentifier,at point:CGPoint,key:KeySpec) {
+        activeTouches[id] = (key,point,0,[])
+        armSpace(id,at:point)
+    }
+    #endif
+
+    private func armSpace(_ id:ObjectIdentifier,at point:CGPoint) {
+        spaceHold?.invalidate()
+        cursorAnchor = point
+        let timer = Timer(timeInterval:0.32,repeats:false) { [weak self] _ in
+            guard let self, self.activeTouches.count == 1,
+                  self.activeTouches[id]?.key.id == "space", !self.overlapping.contains(id) else { return }
+            self.beginCursor(id)
+        }
+        spaceHold = timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+
+    private func beginCursor(_ id:ObjectIdentifier) {
+        cursorTouch = id
+        delegate?.canvasCursorBegan()
+        pulse()
+        popupKey = nil
+        swipeTrail.removeAll()
+        for cap in caps { cap.alpha = 0.18 }
+        feedback.setNeedsDisplay()
+    }
+
+    func dragCursor(to p:CGPoint) {
+        guard cursorTouch != nil else { return }
+        let dx = Int((p.x-cursorAnchor.x)/6)
+        let dy = Int((p.y-cursorAnchor.y)/32)
+        if dx != 0 || dy != 0 {
+            cursorAnchor.x += CGFloat(dx)*6
+            cursorAnchor.y += CGFloat(dy)*32
+            delegate?.canvasCursorMoved(columns:dx,lines:dy)
+        }
+        let edge = p.x <= 12 ? -1 : (p.x >= bounds.width-12 ? 1 : 0)
+        if edge != edgeDirection {
+            edgeTimer?.invalidate()
+            edgeDirection = edge
+            if edge != 0 {
+                let timer = Timer(timeInterval:0.09,repeats:true) { [weak self] _ in
+                    guard let self, self.cursorTouch != nil else { return }
+                    self.delegate?.canvasCursorMoved(columns:self.edgeDirection,lines:0)
+                }
+                timer.fireDate = Date().addingTimeInterval(0.25)
+                edgeTimer = timer
+                RunLoop.main.add(timer,forMode:.common)
+            }
+        }
+    }
+
+    @discardableResult func endSpace(_ id:ObjectIdentifier) -> Bool {
+        spaceHold?.invalidate()
+        spaceHold = nil
+        guard cursorTouch == id else { return false }
+        cursorTouch = nil
+        edgeTimer?.invalidate()
+        edgeTimer = nil
+        edgeDirection = 0
+        for cap in caps { cap.alpha = 1 }
+        feedback.setNeedsDisplay()
+        return true
+    }
+
     // MARK: - Multi-Touch Rollover Handling
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            guard cursorTouch == nil else { continue }
             let pt = touch.location(in: self)
             guard let key = keyAt(point: pt) else { continue }
             let id = ObjectIdentifier(touch)
@@ -157,7 +246,10 @@ public final class KeyboardCanvasView: UIView {
             activeTouches[id] = (key, pt, touch.timestamp, [norm])
             pulse()
             order.append(id)
-            if activeTouches.count > 1 { overlapping.formUnion(activeTouches.keys) }
+            if activeTouches.count > 1 {
+                overlapping.formUnion(activeTouches.keys)
+                spaceHold?.invalidate()
+            } else if key.id == "space" { armSpace(id,at:pt) }
             popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
 
             if key.id == "backspace" {
@@ -173,6 +265,12 @@ public final class KeyboardCanvasView: UIView {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard var entry = activeTouches[id] else { continue }
+            if entry.key.id == "space" {
+                let p = touch.location(in:self)
+                if cursorTouch == id { dragCursor(to:p) }
+                else { cursorAnchor = p }
+                continue
+            }
             let samples = event?.coalescedTouches(for:touch) ?? [touch]
             for sample in samples {
                 let pt = sample.location(in:self)
@@ -196,6 +294,14 @@ public final class KeyboardCanvasView: UIView {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
             let multi = overlapping.remove(id) != nil
+            if entry.key.id == "space" {
+                if cursorTouch == id { dragCursor(to:touch.location(in:self)) }
+                if endSpace(id) {
+                    order.removeAll { $0 == id }
+                    flush()
+                    continue
+                }
+            }
             if entry.key.id == "backspace" {
                 stopBackspaceRepeat()
                 continue
@@ -224,6 +330,7 @@ public final class KeyboardCanvasView: UIView {
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) { let id = ObjectIdentifier(touch)
+            if activeTouches[id]?.key.id == "space" { endSpace(id) }
             activeTouches.removeValue(forKey:id)
             overlapping.remove(id)
             order.removeAll { $0 == id }
@@ -286,6 +393,13 @@ public final class KeyboardCanvasView: UIView {
     fileprivate func drawFeedback() {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let palette = KeycapPalette.resolved(theme:theme,strength:glassStrength)
+        if cursorTouch != nil {
+            let hint = "↔  Move cursor" as NSString
+            let attrs:[NSAttributedString.Key:Any] = [.font:UIFont.systemFont(ofSize:17,weight:.semibold),.foregroundColor:palette.labelColor]
+            let size = hint.size(withAttributes:attrs)
+            hint.draw(at:CGPoint(x:bounds.midX-size.width/2,y:bounds.height*0.48),withAttributes:attrs)
+            return
+        }
         // Keypress popup clamped strictly inside extension bounds
         if let pk = popupKey, !UIAccessibility.isReduceMotionEnabled {
             let r = pk.rect(in: bounds)
