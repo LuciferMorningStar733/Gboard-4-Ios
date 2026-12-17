@@ -4,6 +4,8 @@ import SwiftUI
 public final class KeyboardViewController: UIInputViewController, KeyboardCanvasDelegate {
     #if DEBUG
     var testProxy: UITextDocumentProxy?
+    func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
+    func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
     #endif
@@ -17,8 +19,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private let engine = OfflineEngineWrapper()
     private let clipboard = LocalClipboardStore()
     private let gemini = GeminiFixService()
-    private let profile = LocalProfile()
+    private var profile = LocalProfile()
     private var stamp: CursorStamp?
+    private var pendingEcho: CursorStamp?
+    private var sendingLiteral = false
+    private var automatic: SuggestionItem?
+    private func observeContext() {
+        guard !sendingLiteral, let expected = stamp ?? undoStamp else { return }
+        let actual = cursor()
+        if actual == expected {
+            pendingEcho = nil
+        } else if pendingEcho == nil || actual != pendingEcho { resetEditing() }
+    }
     private var generation = 0
     private var surface: UIHostingController<GlassSurfaceBackdrop>?
     private var undoStamp: CursorStamp?
@@ -27,11 +39,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func cursor() -> CursorStamp? {
         let proxy = inputProxy
         guard proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else { return nil }
-        return CursorStamp(id:proxy.documentIdentifier,before:String(before.suffix(96)),after:proxy.documentContextAfterInput.map { String($0.prefix(32)) })
+        return CursorStamp(id:proxy.documentIdentifier,before:String(before.suffix(96)),after:String((proxy.documentContextAfterInput ?? "").prefix(32)))
     }
     private func resetEditing() {
         generation += 1
         stamp = nil
+        automatic = nil
+        pendingEcho = nil
         lastAutoUndo = nil
         undoStamp = nil
         currentToken = ""
@@ -163,14 +177,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         super.textDidChange(textInput)
         guard canvasView != nil else { return }
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
-        if let expected = stamp, expected != cursor() { resetEditing() }
-        if let expected = undoStamp, expected != cursor() { resetEditing() }
+        observeContext()
         gemini.cancelInFlight()
     }
 
     public override func selectionDidChange(_ textInput:UITextInput?) {
         super.selectionDidChange(textInput)
-        if canvasView != nil, (stamp ?? undoStamp) != nil, (stamp ?? undoStamp) != cursor() { resetEditing() }
+        if canvasView != nil { observeContext() }
     }
 
     public override func viewWillDisappear(_ animated:Bool) {
@@ -369,13 +382,32 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
         let ch = (key.kind == "char" && canvasView.shiftState > 0) ? key.label.uppercased() : key.label
         if [",","!","?",";"].contains(ch) { commitBoundary(separator:ch); return }
+        var prior = cursor()
+        if prior == nil, currentToken.isEmpty, inputProxy.selectedText?.isEmpty != false,
+           inputProxy.documentContextBeforeInput == nil {
+            // Empty fields can return nil until their first edit is reflected.
+            prior = CursorStamp(id:inputProxy.documentIdentifier,before:"",after:String((inputProxy.documentContextAfterInput ?? "").prefix(32)))
+        }
+        sendingLiteral = true
         inputProxy.insertText(ch)
+        sendingLiteral = false
         lastAutoUndo = nil
         undoStamp = nil
         if key.kind == "char" && ch.first?.isLetter == true {
             currentToken.append(ch)
             if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
-            refreshSuggestionsAsync()
+            // UIKit can still return pre-insertion text on this turn. Track the
+            // intended suffix, then require an exact live match before deleting.
+            let observed = cursor()
+            let expected = prior?.appending(ch) ?? observed
+            pendingEcho = (observed == nil || observed == prior) ? prior : nil
+            if let prior, observed != nil, observed != prior, observed != expected {
+                // A bounded host may slide its left context window on insertion.
+                // Drop this token rather than guessing when context is truncated.
+                resetEditing()
+                return
+            }
+            refreshSuggestionsAsync(expected:expected)
         } else { resetEditing() }
     }
 
@@ -422,27 +454,50 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         inputProxy.deleteBackward()
         if continuing {
             currentToken.removeLast()
-            refreshSuggestionsAsync()
+            refreshSuggestionsAsync(expected:cursor())
         } else { resetEditing() }
+    }
+
+    private static let immediateCorrections = [
+        "teh":"the", "recieve":"receive", "freind":"friend", "becuase":"because",
+        "thsi":"this", "adn":"and", "wiht":"with", "taht":"that", "thnaks":"thanks", "tomorow":"tomorrow", "keybaord":"keyboard",
+        "dont":"don't", "cant":"can't", "im":"I'm", "youre":"you're",
+        "didnt":"didn't", "inthe":"in the", "alot":"a lot", "thankyou":"thank you"
+    ]
+
+    private func correction(for token:String,previous:String) -> String? {
+        let p = profile.value
+        guard p.correct, !isSwipeResult, !token.isEmpty, token.count <= 28,
+              p.rejected[token] == nil, !p.pins.contains(token),
+              (p.words[token] ?? 0) < 3 else { return nil }
+        if let immediate = Self.immediateCorrections[token] { return immediate }
+        let top = automatic ?? engine.boundaryCandidate(token:token,previous:previous)
+        guard let top, top.autoApply, top.word != token else { return nil }
+        return top.word
     }
 
     private func commitBoundary(separator:String) {
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
-        let safe = stamp != nil && stamp == cursor() && stamp?.permits(token) == true
-        if safe, profile.value.correct, !isSwipeResult, separator != "\n",
-           let top = suggestions.first, top.autoApply, top.word != token {
-            for _ in token { inputProxy.deleteBackward() }
-            inputProxy.insertText(top.word + separator)
+        let expected = stamp
+        let safe = expected != nil && expected == cursor() && expected?.permits(token) == true
+        if safe, separator != "\n", let expected,
+           let replacement = correction(for:token,previous:prev), cursor() == expected {
+            let prefix = String(expected.before.dropLast(token.count))
+            let result = CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement + separator)
             resetEditing()
-            undoStamp = cursor()
-            lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:top.word,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
+            for _ in token { inputProxy.deleteBackward() }
+            inputProxy.insertText(replacement + separator)
+            undoStamp = result
+            lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
             return
         }
         inputProxy.insertText(separator)
+        let evaluated = automatic != nil || !suggestions.isEmpty
         resetEditing()
         if safe {
-            learn(token,prev:prev)
+            // Do not promote an unevaluated typo just because the worker was late.
+            if evaluated || !profile.value.correct { learn(token,prev:prev) }
             let next = profile.value.next(token)
             if !next.isEmpty {
                 suggestions = next.map { SuggestionItem(word:$0,score:1,autoApply:false) }
@@ -452,17 +507,27 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
 
-    private func refreshSuggestionsAsync() {
+    private func refreshSuggestionsAsync(expected:CursorStamp?) {
+        automatic = nil
         generation += 1
         let ticket = generation
         let token = currentToken
         if !suggestions.isEmpty { suggestions = []; rebuildToolbar() }
-        guard token.count <= 28, let expected = cursor(), expected.permits(token) else { resetEditing(); return }
+        guard token.count <= 28, let expected, expected.permits(token) else { resetEditing(); return }
         stamp = expected
-        let prev = previousWordBeforeCurrentToken()
+        let prev = expected.before.dropLast(token.count).split(whereSeparator:{ $0.isWhitespace }).last.map(String.init) ?? ""
         engine.suggestAsync(token:token,prevWord:prev) { [weak self] items in
-            guard let self, self.generation == ticket, self.cursor() == expected else { return }
-            var list = items
+            guard let self, self.generation == ticket, self.stamp == expected else { return }
+            var ranked = items
+            if let known = Self.immediateCorrections[token],
+               self.profile.value.rejected[token] == nil, !self.profile.value.pins.contains(token),
+               (self.profile.value.words[token] ?? 0) < 3 {
+                ranked.removeAll { $0.word == known }
+                ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct),at:0)
+            }
+            self.automatic = ranked.first
+            guard self.cursor() == expected || self.pendingEcho != nil else { return }
+            var list = ranked
             let literal = SuggestionItem(word:token,score:0,autoApply:false)
             if !list.contains(where:{ $0.word == token }) { list.insert(literal,at:min(1,list.count)) }
             if let next = self.profile.value.next(prev).first(where:{ $0.hasPrefix(token) && $0 != token }) {

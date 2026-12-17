@@ -8,12 +8,18 @@ private final class Document: NSObject, UITextDocumentProxy {
     var right = ""
     var selectedText: String?
     var documentIdentifier = UUID()
-    var documentContextBeforeInput:String? { text }
+    var reportsLater = false
+    var buffered:String?
+    var documentContextBeforeInput:String? { buffered ?? text }
+    func acknowledge() { buffered = nil }
     var documentContextAfterInput:String? { right }
     var documentInputMode:UITextInputMode? { nil }
     var hasText:Bool { !text.isEmpty }
     var returnKeyType:UIReturnKeyType = .search
-    func insertText(_ value:String) { text += value }
+    func insertText(_ value:String) {
+        if reportsLater { buffered = text }
+        text += value
+    }
     func deleteBackward() { if !text.isEmpty { text.removeLast() } }
     func adjustTextPosition(byCharacterOffset offset:Int) {}
     func setMarkedText(_ markedText:String, selectedRange:NSRange) {}
@@ -65,6 +71,10 @@ final class Integration: XCTestCase {
         let doc = Document()
         let board = KeyboardViewController()
         board.testProxy = doc
+        let testSuite = UUID().uuidString
+        let isolated = UserDefaults(suiteName:testSuite)!
+        defer { isolated.removePersistentDomain(forName:testSuite) }
+        board.useTestDefaults(isolated)
         board.loadViewIfNeeded()
         let spec = LayoutSpec.loadBundled()
         let canvas = board.testCanvas
@@ -249,6 +259,79 @@ final class ResizeTests:XCTestCase {
             shot.name = "Resized canvas — " + page.rawValue
             shot.lifetime = .keepAlways
             add(shot)
+        }
+    }
+}
+
+final class WordBoundaryTests:XCTestCase {
+    @MainActor func testImmediateBoundariesAndDelayedHost() throws {
+        for delayed in [false,true] {
+            let suite = UUID().uuidString
+            let defaults = UserDefaults(suiteName:suite)!
+            defer { defaults.removePersistentDomain(forName:suite) }
+            let board = KeyboardViewController()
+            let doc = Document()
+            doc.reportsLater = delayed
+            board.testProxy = doc
+            board.useTestDefaults(defaults)
+            board.loadViewIfNeeded()
+            let keys = LayoutSpec.loadBundled().keys(for:.letters)
+            func tap(_ id:String) {
+                guard let key = keys.first(where:{ $0.id == id }) else { XCTFail(id); return }
+                board.canvasDidTapKey(key)
+                doc.acknowledge()
+                board.textDidChange(nil)
+            }
+            func type(_ word:String) {
+                for c in word { tap("char_"+String(c)) }
+            }
+            // No sleeps, no yield to an async candidate callback, even on cold start.
+            type("teh")
+            XCTAssertEqual(doc.text,"teh")
+            tap("space")
+            XCTAssertEqual(doc.text,"the ")
+            tap("backspace")
+            XCTAssertEqual(doc.text,"teh ")
+            type("teh"); tap("space")
+            XCTAssertEqual(doc.text,"teh teh ")
+            type("recieve"); tap("punct_comma")
+            XCTAssertEqual(doc.text,"teh teh receive,")
+            tap("space")
+            type("dont"); tap("space")
+            XCTAssertTrue(doc.text.hasSuffix("don't "))
+            board.waitForTestEngine()
+            type("mesage"); tap("space")
+            XCTAssertTrue(doc.text.hasSuffix("message "))
+            type("recieve")
+            doc.text = "another place recieve"
+            tap("space")
+            XCTAssertEqual(doc.text,"another place recieve ")
+            doc.text = "user@"
+            type("recieve"); tap("space")
+            XCTAssertEqual(doc.text,"user@recieve ")
+            doc.text = ""
+            type("haan"); tap("space"); type("yaar"); tap("space")
+            XCTAssertEqual(doc.text,"haan yaar ")
+        }
+    }
+    @MainActor func testOffAndPinned() throws {
+        for disabled in [false,true] {
+            let suite = UUID().uuidString
+            let defaults = UserDefaults(suiteName:suite)!
+            defer { defaults.removePersistentDomain(forName:suite) }
+            let local = LocalProfile(defaults)
+            if disabled { local.value.correct = false }
+            else { local.value.words["teh"] = 3; local.value.pins.insert("teh") }
+            let board = KeyboardViewController()
+            let doc = Document()
+            board.testProxy = doc
+            board.useTestDefaults(defaults)
+            board.loadViewIfNeeded()
+            let keys = LayoutSpec.loadBundled().keys(for:.letters)
+            for id in ["char_t","char_e","char_h","space"] {
+                board.canvasDidTapKey(try XCTUnwrap(keys.first { $0.id == id }))
+            }
+            XCTAssertEqual(doc.text,"teh ")
         }
     }
 }

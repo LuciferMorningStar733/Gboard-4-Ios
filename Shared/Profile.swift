@@ -86,6 +86,9 @@ struct CursorStamp: Equatable {
     let id: UUID
     let before: String
     let after: String?
+    func appending(_ text:String) -> CursorStamp {
+        CursorStamp(id:id,before:String((before+text).suffix(96)),after:after)
+    }
     func permits(_ token:String) -> Bool {
         guard !token.isEmpty, before.hasSuffix(token), after?.first?.isLetter != true,
               after?.first?.isNumber != true else { return false }

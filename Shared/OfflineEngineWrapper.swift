@@ -21,9 +21,16 @@ public final class OfflineEngineWrapper {
     private var handle: OpaquePointer?
     private let queue = DispatchQueue(label: "com.local.glassboard.engine", qos: .userInteractive)
 
+    private let preparation = DispatchGroup()
+    // Never queue the main thread behind cold dictionary load or template rebuilds.
+    func boundaryCandidate(token:String,previous:String) -> SuggestionItem? {
+        guard preparation.wait(timeout:.now()) == .success else { return nil }
+        return suggestSync(token:token,prevWord:previous,maxOut:1).first
+    }
+
     public init(lexiconPath: String? = nil) {
         let resolvedPath = lexiconPath ?? Self.defaultBundledLexiconPath()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self else { return }
             if let path = resolvedPath {
                 self.handle = gb_engine_create(path)
@@ -47,7 +54,7 @@ public final class OfflineEngineWrapper {
     }
 
     func configure(_ profile:Profile) {
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_clear_personal_words(h)
             gb_engine_set_flags(h,true,true,true)
@@ -156,7 +163,7 @@ extension OfflineEngineWrapper {
             .sorted { $0.id < $1.id }
             .map { GBPoint(x:Float($0.cx),y:Float($0.cy)) }
         guard points.count == 26 else { return }
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
             points.withUnsafeBufferPointer { gb_engine_set_centers(h,$0.baseAddress,$0.count) }
         }
