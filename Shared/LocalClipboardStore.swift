@@ -130,7 +130,11 @@ public final class LocalClipboardStore {
         }
     }
 
-    /// Explicitly captures current system pasteboard (image or text) ONLY on user tap.
+    static func saveable(_ raw:String)->Bool {
+        let trimmed=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.range(of:#"(?i)GBRelay:|GB3-|password|passcode|secret|api[ _-]?key|bearer|\b(?:otp|pin)\b|(?:\d[ .-]?){4}|[a-z0-9_+/-]{20,}"#,options:.regularExpression)==nil
+    }
+    /// Manual capture or explicitly enabled foreground history.
     /// Returns captured item or nil if Full Access is OFF or pasteboard is empty.
     @discardableResult
     public func captureSystemPasteboardOnTap(hasFullAccess: Bool) -> ClipboardSnippet? {
@@ -150,7 +154,7 @@ public final class LocalClipboardStore {
             return saveImage(img)
         }
         if let txt = UIPasteboard.general.string, !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            guard !txt.hasPrefix("GBRelay:"), !txt.hasPrefix("GB3-") else { return nil }
+            guard Self.saveable(txt) else { return nil }
             saveText(txt)
             return loadSnippets().first
         }

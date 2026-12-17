@@ -589,16 +589,16 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             float margin = (scored.size() > 1) ? (scored[0].score - scored[1].score) : 2.0f;
             // Short inputs and competing single edits need stronger evidence.
             const bool ambiguous = scored.size()>1 && scored[1].dist<=0.86f;
-            const float threshold = ambiguous ? (lower.size()<=5 ? 1.65f : 1.15f) : 0.65f;
+            const float threshold = ambiguous ? (lower.size()<=5 ? 1.35f : 0.94f) : 0.54f;
             const auto& leader=scored[0];
             // More than one edit needs corroboration from both ends of a long
             // word and a clear margin. Never force a completion or a proper name.
             if(lower.size()>=6 && leader.lower.size()>=7 && leader.dist>0.88f &&
                leader.dist<=1.48f && leader.lower.front()==lower.front() &&
-               leader.lower.back()==lower.back() && margin>=1.15f && leader.score>0.32f &&
+               leader.lower.back()==lower.back() && margin>=0.98f && leader.score>0.22f &&
                (everyday_.count(leader.lower) || (lower_to_idx_.count(leader.lower) &&
                  lexicon_[lower_to_idx_.at(leader.lower)].log_freq>=3.5f)))auto_ok=true;
-            if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= 1.45f && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
+            if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= (lower.size()>=6 ? 0.96f : 1.45f) && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
                 auto_ok = true;
             }
         }

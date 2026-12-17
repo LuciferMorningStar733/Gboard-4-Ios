@@ -39,11 +39,14 @@ struct KeyboardDrawerView: View {
     let onToast: (String) -> Void
     let onClose: () -> Void
 
-    init(mode:KeyboardDrawerMode,settings:@escaping()->Void,selectTool:@escaping(BoardTool)->Void,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
+    @AppStorage("captureVisible") private var autoSave=false
+    let live:(TranslateTargetLanguage)->Void
+    init(live:@escaping(TranslateTargetLanguage)->Void,mode:KeyboardDrawerMode,settings:@escaping()->Void,selectTool:@escaping(BoardTool)->Void,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
          opening:CursorStamp?,applyFix:@escaping (GeminiFixPreview,Bool)->Bool,
          testHaptic:@escaping () -> Void, applySettings:@escaping () -> Void, readyToInsert:@escaping () -> Bool,
          translateService:TranslateService,onInsertText:@escaping (String) -> Void,
          onToast:@escaping (String) -> Void,onClose:@escaping () -> Void) {
+        self.live=live
         self.settings=settings
         self.selectTool=selectTool
         self.mode = mode
@@ -144,6 +147,14 @@ struct KeyboardDrawerView: View {
             case .settings:
                 ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true },testHaptic:testHaptic).padding() }
             case .clipboard:
+                if hasFullAccess {
+                    Toggle(isOn:$autoSave) {
+                        Text("Save new copies").font(.subheadline.bold())
+                        Text("While visible and on return • text and images • 24h. May include private items.").font(.caption2)
+                    }.padding(.horizontal,12).onChange(of:autoSave){_,on in
+                        if on {UserDefaults.standard.set(UIPasteboard.general.changeCount,forKey:"lastSeenCopy")}
+                    }
+                }
                 clipboardBody
             case .emojiAndGif:
                 if showGifTab { gifBody } else { emojiBody }
@@ -155,7 +166,9 @@ struct KeyboardDrawerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor:style.base))
+        .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+        .padding(.horizontal,4)
+        .onReceive(NotificationCenter.default.publisher(for:.init("gbHistoryUpdated"))) { _ in snippets=clipboard.loadSnippets() }
         .environment(\.colorScheme,style.isLight ? .light : .dark)
         .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 1 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
         .onDisappear { generation = UUID(); translationTask?.cancel(); translateService.gemini.cancelInFlight() }
@@ -309,6 +322,21 @@ struct KeyboardDrawerView: View {
             VStack(alignment:.leading,spacing:8) {
                 if !hasFullAccess { Text("Inline translation requires Full Access. Manual translation is also available in GlassBoard.") }
                 else {
+                    HStack {
+                        Label("Auto",systemImage:"globe").font(.subheadline)
+                        Image(systemName:"arrow.right").foregroundStyle(.secondary)
+                        Picker("To",selection:$translateTarget){
+                            ForEach(TranslateTargetLanguage.allCases){Text($0.rawValue).tag($0)}
+                        }.labelsHidden().disabled(working).onChange(of:translateTarget){_,_ in translateOutput=""}
+                        Spacer()
+                    }
+                    Text("Live sends only your Translate draft after each pause. Google may train on free-tier requests and human reviewers may read them. Avoid private text.").font(.caption)
+                    if translateService.gemini.loadAPIKeyFromKeychain() != nil {
+                        Button {live(translateTarget)} label:{
+                            Label("Start live · Gemini",systemImage:"waveform").frame(maxWidth:.infinity)
+                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(working)
+                    } else {Button("Connect Gemini"){selectTool(.ai)}}
+                    DisclosureGroup("Paste, DeepL or private relay") {
                     Toggle("Use DeepL instead of Gemini",isOn:$useDeepL).disabled(working).onChange(of:useDeepL){ _,_ in translateOutput="";consent=false }
                     if useDeepL {
                         Text("Paste a DeepL key into the keyboard Keychain. Clear your clipboard afterwards. Sends the displayed text to DeepL. Availability varies by language. Use Gemini for Hinglish.").font(.caption)
@@ -317,7 +345,7 @@ struct KeyboardDrawerView: View {
                         }
                         Button("Remove DeepL key"){deepL.deleteAPIKeyFromKeychain()}
                     }
-                    Text("Copy a short, non-sensitive line in your app, then tap Load. Do not send passwords or private information. Google may use free-tier inputs and outputs to improve products. Human reviewers may read them.").font(.caption)
+
                     Button("Load text from clipboard") {
                         consent = false
                         translateOutput = ""
@@ -325,9 +353,7 @@ struct KeyboardDrawerView: View {
                         if !GeminiFixService.permitted(translateStatus) { translateStatus = ""; onToast("Use 1–280 characters without numbers or secrets") }
                     }.disabled(working)
                     Text(translateStatus).foregroundStyle(Color.primary)
-                    Picker("Language",selection:$translateTarget) {
-                        ForEach(TranslateTargetLanguage.allCases) { lang in Text(lang.rawValue).tag(lang) }
-                    }.disabled(working).onChange(of:translateTarget) { _,_ in translateOutput = "" }
+
                     Toggle("I agree to send the displayed text",isOn:$consent)
                     if !useDeepL {
                     Button("Load private relay from local transfer") {
@@ -367,6 +393,7 @@ struct KeyboardDrawerView: View {
                             onInsertText(translateOutput)
                             onClose()
                         }
+                    }
                     }
                 }
             }.padding(.horizontal)

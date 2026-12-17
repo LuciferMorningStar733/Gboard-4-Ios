@@ -13,8 +13,8 @@ enum KeyboardTheme: String, Codable, CaseIterable {
     var isGlass: Bool { self != .dark && self != .white }
     var base: UIColor {
         switch self {
-        case .frost: return UIColor(rgb:0xdce2ed)
-        case .graphite: return UIColor(rgb:0x191e27)
+        case .frost: return UIColor(rgb:0xe0e5ee)
+        case .graphite: return UIColor(rgb:0x151922)
         case .ocean: return UIColor(rgb:0x062437)
         case .violet: return UIColor(rgb:0x241634)
         case .dark: return UIColor(rgb:0x141416)
@@ -52,7 +52,7 @@ struct GlassSurfaceBackdrop: View {
         ZStack {
             Color(uiColor:theme.base).opacity(1 - 0.91 * amount)
             if amount > 0 {
-                RadialGradient(colors:[Color(uiColor:theme.accent).opacity(0.28*amount),.clear],
+                RadialGradient(colors:[Color(uiColor:theme.accent).opacity(0.20*amount),.clear],
                                center:.bottomTrailing,startRadius:0,endRadius:235)
                 RadialGradient(colors:[Color.indigo.opacity(0.12*amount),.clear],
                                center:.topLeading,startRadius:0,endRadius:190)
@@ -90,7 +90,7 @@ struct KeycapPalette {
         }
         let amount = reduced || high ? 0 : CGFloat(strength)
         if theme == .frost {
-            return KeycapPalette(regularFill:UIColor.white.withAlphaComponent(1-0.33*amount),
+            return KeycapPalette(regularFill:UIColor.white.withAlphaComponent(1-0.43*amount),
                 modifierFill:UIColor(rgb:0xd3dcec).withAlphaComponent(1-0.34*amount),
                 actionFill:UIColor(rgb:0xc5d9ff).withAlphaComponent(1-0.40*amount),
                 pressedFill:UIColor(rgb:0xbac9df),rimHighlight:theme.ink.withAlphaComponent(high ? 0.60 : 0.14),labelColor:theme.ink)
@@ -102,6 +102,6 @@ struct KeycapPalette {
         return KeycapPalette(regularFill:key.withAlphaComponent(1-0.56*amount),
             modifierFill:theme.base.withAlphaComponent(1-0.35*amount),
             actionFill:action.withAlphaComponent(1-0.15*amount),pressedFill:action,
-            rimHighlight:high ? rim : UIColor.white.withAlphaComponent(0.09+0.32*amount),labelColor:.white)
+            rimHighlight:high ? rim : UIColor.white.withAlphaComponent(0.08+0.20*amount),labelColor:.white)
     }
 }

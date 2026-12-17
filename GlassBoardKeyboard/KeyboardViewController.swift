@@ -70,9 +70,130 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }
         }
     }
+    private var floating:UIViewController?
+    private var draft:TranslationDraft?
+    private var showingSelection=false
+    private var visible=false
+    private var watching=false
+
+    public override func viewWillAppear(_ animated:Bool){
+        super.viewWillAppear(animated)
+        profile.reload()
+        applyProfile()
+    }
+
+    @objc private func captureNewCopy(){
+        guard visible,hasFullAccess,UserDefaults.standard.bool(forKey:"captureVisible"),
+              activeDrawer == .none || activeDrawer == .clipboard,
+              floating == nil else {return}
+        let board=UIPasteboard.general
+        let id=board.changeCount
+        guard id != UserDefaults.standard.integer(forKey:"lastSeenCopy") else {return}
+        UserDefaults.standard.set(id,forKey:"lastSeenCopy")
+        if clipboard.captureSystemPasteboardOnTap(hasFullAccess:true) != nil {
+            NotificationCenter.default.post(name:.init("gbHistoryUpdated"),object:nil)
+        }
+    }
+
+    private func selectionState(){
+        guard canvasView != nil, floating==nil, activeDrawer == .none else {return}
+        if showingSelection != (inputProxy.selectedText?.isEmpty == false) {rebuildToolbar()}
+    }
+
+    private func mount<V:View>(_ content:V,inside container:UIView){
+        let host=UIHostingController(rootView:content)
+        floating=host
+        addChild(host)
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints=false
+        container.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo:container.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo:container.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo:container.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo:container.bottomAnchor)
+        ])
+        host.didMove(toParent:self)
+    }
+    private func dismissFloating(){
+        guard let host=floating else {return}
+        draft?.cancel()
+        draft=nil
+        floating=nil
+        host.willMove(toParent:nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+        canvasView.swipeEnabled=profile.value.swipe
+        canvasView.options=profile.value.options
+        resetEditing()
+    }
+    @objc private func rewrite(_ sender:UIButton){
+        guard let snap=SelectionSnapshot(inputProxy,revision:contextRevision) else {
+            showToast("Select up to 6,000 characters");return
+        }
+        let valid:()->Bool = { [weak self] in
+            guard let self,self.hasFullAccess,self.floating != nil else {return false}
+            return snap == SelectionSnapshot(self.inputProxy,revision:self.contextRevision)
+        }
+        let panel=RewritePreview(sample:snap.text,tone:["Enhance","Professional","Geeky"][sender.tag],
+            access:hasFullAccess,valid:valid,apply:{ [weak self] value in
+                guard let self,valid() else {return}
+                self.inputProxy.insertText(value)
+                self.dismissFloating()
+            },setup:{[weak self] in self?.dismissFloating();self?.openDrawer(.fix)},
+            close:{[weak self] in self?.dismissFloating()})
+        mount(panel,inside:view)
+    }
+    private func startLive(_ language:TranslateTargetLanguage){
+        guard hasFullAccess,inputProxy.selectedText?.isEmpty != false else {showToast("Deselect text first");return}
+        closeDrawer()
+        let id=inputProxy.documentIdentifier
+        let rev=contextRevision
+        let start=cursor()
+        let after=inputProxy.documentContextAfterInput
+        let valid:()->Bool = { [weak self] in
+            guard let self,self.draft != nil,self.hasFullAccess,self.contextRevision==rev,
+                  self.inputProxy.documentIdentifier==id,self.inputProxy.selectedText?.isEmpty != false else {return false}
+            return self.cursor()==start && self.inputProxy.documentContextAfterInput==after
+        }
+        let session=TranslationDraft(target:language,valid:valid)
+        draft=session
+        canvasView.swipeEnabled=false
+        canvasView.options.trackpad=false
+        toolbarContainer.subviews.forEach{$0.removeFromSuperview()}
+        mount(TranslationStrip(draft:session,insert:{[weak self] in
+            guard let self,valid(),!session.output.isEmpty else {self?.showToast("Cursor changed");return}
+            let text=session.output
+            self.dismissFloating()
+            self.inputProxy.insertText(text)
+        },close:{[weak self] in self?.dismissFloating()}),inside:toolbarContainer)
+    }
+    private func liveKey(_ key:KeySpec,_ session:TranslationDraft){
+        switch key.id {
+        case "shift":canvasView.shiftState = canvasView.shiftState == 0 ? 1 : 0
+        case "mode_letters":canvasView.page = .letters
+        case "mode_symbols":canvasView.page = .symbols
+        case "mode_symbols2":canvasView.page = .symbols2
+        case "mode_numpad":canvasView.page = .numpad
+        case "mode_emoji":showToast("Close Translate for emoji")
+        case "backspace":session.edit(String(session.input.dropLast()))
+        case "space":session.edit(session.input+" ")
+        case "return_action":session.edit(session.input+"\n")
+        default:
+            session.edit(session.input+(canvasView.shiftState>0 ? key.label.uppercased() : key.label))
+            if canvasView.shiftState==1 {canvasView.shiftState=0}
+        }
+    }
     public override func viewDidAppear(_ animated:Bool) {
         super.viewDidAppear(animated)
         if profile.value.options.diagnostics { metrics.value.launches+=1; metrics.schedule() }
+        visible=true
+        if !watching {
+            NotificationCenter.default.addObserver(self,selector:#selector(captureNewCopy),name:UIPasteboard.changedNotification,object:nil)
+            watching=true
+        }
+        captureNewCopy()
+        selectionState()
         canvasView.canClick=hasFullAccess
         startMonitor()
     }
@@ -245,6 +366,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         contextRevision &+= 1
+        if draft != nil {dismissFloating()}
+        selectionState()
         guard canvasView != nil else { return }
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
         observeContext()
@@ -254,12 +377,16 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func selectionDidChange(_ textInput:UITextInput?) {
         super.selectionDidChange(textInput)
         contextRevision &+= 1
+        if draft != nil {dismissFloating()}
+        selectionState()
         if let p=pendingPeriod,p.stamp != cursor(){pendingPeriod=nil}
         if canvasView != nil { observeContext() }
     }
 
     public override func viewWillDisappear(_ animated:Bool) {
         super.viewWillDisappear(animated)
+        visible=false
+        dismissFloating()
         monitor?.invalidate(); metrics.save()
         closeDrawer()
         resetEditing()
@@ -303,6 +430,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func openDrawer(_ mode: KeyboardDrawerMode) {
+        dismissFloating()
         if activeDrawer == mode {
             closeDrawer()
             return
@@ -310,9 +438,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         closeDrawer()
         resetEditing()
         activeDrawer = mode
+        rebuildToolbar()
         let opening = cursor()
         let revision = contextRevision
+        if mode == .clipboard {captureNewCopy()}
         let drawerView = KeyboardDrawerView(
+            live:{[weak self] language in self?.startLive(language)},
             mode: mode, settings:{[weak self] in self?.openDrawer(.settings)}, selectTool:{ [weak self] in self?.runTool($0) },
             hasFullAccess: hasFullAccess,
             clipboard: clipboard,
@@ -417,9 +548,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func rebuildToolbar() {
+        guard floating==nil else {return}
+        showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
         let o=profile.value.options
         let resting=suggestions.isEmpty && !o.showBar && currentToken.isEmpty
-        let typing=o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
+        let typing = !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
         if typing && !resting && candidateButtons.count==3 {
             updateCandidates()
             return
@@ -436,7 +569,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let amount = glass ? CGFloat(canvasView.glassStrength) : 0
         stack.layer.cornerCurve = .continuous
         stack.layer.cornerRadius = min(20,max(11,(activePreset.baseHeightPt+fineHeightOffset)*0.066))
-        stack.backgroundColor = UIColor.white.withAlphaComponent(amount * (style.isLight ? 0.79 : 0.105))
+        stack.backgroundColor = UIColor.white.withAlphaComponent(amount * (style.isLight ? 0.52 : 0.13))
         stack.layer.borderColor = UIColor.white.withAlphaComponent(amount*(style.isLight ? 0.92 : 0.28)).cgColor
         stack.layer.borderWidth = amount > 0 ? 0.65 : 0
         toolbarContainer.addSubview(stack)
@@ -451,7 +584,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let button = UIButton(type:.system)
             button.setImage(UIImage(systemName:symbol) ?? UIImage(systemName:"character.book.closed"),for:.normal)
             button.tintColor = symbol=="sparkles" && glass ? (style.isLight ? UIColor.systemIndigo : UIColor.systemTeal) : effectiveTheme.ink
-            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:16,weight:.medium),forImageIn:.normal)
+            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:17,weight:.regular),forImageIn:.normal)
             button.accessibilityLabel = name
             button.addTarget(self,action:#selector(feelControl),for:.touchDown)
             button.addTarget(self,action:action,for:.touchUpInside)
@@ -459,6 +592,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:width).isActive = true
         }
         func menu() { icon("square.grid.2x2.fill",#selector(openMenu),"Tools",typing ? 0.092 : 0.16) }
+        if showingSelection {
+            for (index,title) in ["Enhance","Professional","Geeky 🤓"].enumerated(){
+                let button=UIButton(type:.system)
+                button.tag=index
+                button.setTitle(title,for:.normal)
+                button.titleLabel?.font = .systemFont(ofSize:15,weight:.semibold)
+                button.titleLabel?.adjustsFontSizeToFitWidth=true
+                button.setTitleColor(index==0 ? .white : style.ink,for:.normal)
+                if index==0 {button.backgroundColor = .systemIndigo}
+                button.layer.cornerRadius=stack.layer.cornerRadius
+                button.addTarget(self,action:#selector(rewrite(_:)),for:.touchUpInside)
+                stack.addArrangedSubview(button)
+                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:index==1 ? 0.34 : 0.255).isActive=true
+            }
+            icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",0.075)
+        } else {
         if o.leftMenu { menu() }
         if typing {
             icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",0.092)
@@ -488,6 +637,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             icon("gearshape.fill",#selector(toggleGlassEffect),"Keyboard settings",0.18)
         }
         if !o.leftMenu { menu() }
+        }
         let globe = UIButton(type:.system)
         globe.setImage(UIImage(systemName:"globe"),for:.normal)
         globe.tintColor = effectiveTheme.ink
@@ -522,6 +672,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public func canvasDidTapKey(_ key: KeySpec) {
+        if let draft {liveKey(key,draft);return}
         if stamp != nil && stamp != cursor() { resetEditing() }
         if let period=pendingPeriod {
             pendingPeriod=nil
@@ -641,15 +792,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
+        if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
         inputProxy.insertText(canvasView.shiftState > 0 ? accent.uppercased() : accent)
         if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
         resetEditing()
     }
-    public func canvasDidRequestRepeatBackspace() { handleBackspace() }
+    public func canvasDidRequestRepeatBackspace() {
+        if let draft {draft.edit(String(draft.input.dropLast()));return}
+        handleBackspace()
+    }
 
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
-        guard profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
+        guard floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
         let start = cursor()
         // The previous swipe is already in the proxy, even without trailing space.
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
@@ -840,6 +995,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let prev = previousWordBeforeCurrentToken()
         if !isSwipeResult, chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
             if automatic?.autoApply==true {reject(autoInitial ? chosen.lowercased() : chosen,alternate.word)}
+        }
+        // Promote a repeated, explicit correction of an unknown token only.
+        if profile.value.learn, !isSwipeResult, let first=automatic, first.word==chosen,
+           first.score>0, currentToken.count>=4, !chosen.hasPrefix(currentToken),
+           !engine.isProtectedToken(currentToken), profile.value.rejected[currentToken]==nil,
+           !profile.value.pins.contains(currentToken), Profile.validFix(currentToken,chosen) {
+            profile.value.confirmChoice(currentToken,chosen)
         }
         if chosen != currentToken {
             for _ in currentToken { inputProxy.deleteBackward() }

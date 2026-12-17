@@ -14,6 +14,17 @@ struct Profile: Codable, Equatable {
     var activeTheme: KeyboardTheme { theme ?? (glass ? .frost : .dark) }
     var amount: Double { glassStrength ?? 0.86 }
     var glass = true, correct = true, swipe = true, learn = true
+    var pendingChoices:[String:String]?
+    mutating func confirmChoice(_ literal:String,_ chosen:String){
+        guard learn,Self.validFix(literal,chosen),rejected[literal]==nil else {return}
+        if pendingChoices?[literal]==chosen {
+            rememberFix(literal,chosen)
+            pendingChoices?[literal]=nil
+        } else {
+            if pendingChoices==nil || (pendingChoices?.count ?? 0)>=128 {pendingChoices=[:]}
+            pendingChoices?[literal]=chosen
+        }
+    }
     var approvedFixes:[String:String]?
     static func validFix(_ typed:String,_ chosen:String) -> Bool {
         let from = typed.trimmingCharacters(in:.whitespaces)
@@ -61,6 +72,7 @@ struct Profile: Codable, Equatable {
         pairs = pairs.filter { !$0.key.hasSuffix(" " + word) && !$0.key.hasPrefix(word.lowercased()+" ") }
     }
     mutating func clear() {
+        pendingChoices=nil
         approvedFixes = nil
         words.removeAll()
         pins.removeAll()
@@ -78,14 +90,45 @@ struct Profile: Codable, Equatable {
 final class LocalProfile: ObservableObject {
     private let store: UserDefaults
     private static let key = "gb.profile.v3"
+    // Preserve layout separately from rapidly changing language data.
+    // A suspended controller can be reused after another instance edited it.
+    private let file: URL?
+    private static func appearance(_ p:Profile) -> Profile {
+        var copy=p
+        copy.clear()
+        copy.shortcuts=nil
+        return copy
+    }
+    func reload() {
+        var next = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? value
+        if let file, let data=try? Data(contentsOf:file),
+           var saved=try? JSONDecoder().decode(Profile.self,from:data) {
+            saved.words=next.words
+            saved.pins=next.pins
+            saved.pairs=next.pairs
+            saved.rejected=next.rejected
+            saved.pendingChoices=next.pendingChoices
+            saved.approvedFixes=next.approvedFixes
+            saved.shortcuts=next.shortcuts
+            next=saved
+        }
+        if next != value { value=next }
+    }
     @Published var value: Profile {
         didSet {
+            if let file, Self.appearance(oldValue) != Self.appearance(value),
+               let data=try? JSONEncoder().encode(Self.appearance(value)) {
+                try? data.write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            }
             if let data = try? JSONEncoder().encode(value) { store.set(data,forKey:Self.key) }
         }
     }
-    init(_ store:UserDefaults = .standard) {
+    init(_ store:UserDefaults = .standard, snapshot:URL? = nil) {
+        let folder = try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        file = snapshot ?? (store === UserDefaults.standard ? folder?.appendingPathComponent("Appearance-v1.json") : nil)
         self.store = store
         value = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? Profile()
+        reload()
     }
     func encoded() -> String {
         guard let data = try? JSONEncoder().encode(value) else { return "" }

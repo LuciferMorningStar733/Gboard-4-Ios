@@ -524,13 +524,17 @@ final class KeycapView: UIView {
         lightCap = light
         sheen.isHidden = amount == 0
         sheen.frame = bounds
-        sheen.colors = [UIColor.white.withAlphaComponent(amount * (light ? 0.94 : 0.30)).cgColor,
-                        UIColor.white.withAlphaComponent(amount * (light ? 0.28 : 0.05)).cgColor,
+        sheen.startPoint=CGPoint(x:0.32,y:0)
+        sheen.endPoint=CGPoint(x:0.68,y:1)
+        sheen.cornerCurve = .continuous
+        layer.cornerCurve = .continuous
+        sheen.colors = [UIColor.white.withAlphaComponent(amount * (light ? 0.82 : 0.21)).cgColor,
+                        UIColor.white.withAlphaComponent(amount * (light ? 0.21 : 0.035)).cgColor,
                         UIColor.white.withAlphaComponent(0).cgColor,
-                        UIColor.white.withAlphaComponent(amount * (light ? 0.63 : 0.12)).cgColor]
+                        UIColor.white.withAlphaComponent(amount * (light ? 0.46 : 0.085)).cgColor]
         sheen.locations = [0,0.12,0.78,1]
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowRadius = 1.3
+        layer.shadowRadius = 1.9
         layer.shadowOffset = CGSize(width:0,height:0.75)
         layer.shadowOpacity = options.finish == .clear ? 0 : Float(amount) * (light ? 0.12 : 0.24)
     }

@@ -32,6 +32,47 @@ private final class Document: NSObject, UITextDocumentProxy {
 }
 
 final class Integration: XCTestCase {
+    @MainActor func testComposeAndRecovery() throws {
+        let suite=UUID().uuidString
+        let store=UserDefaults(suiteName:suite)!
+        let file=FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {store.removePersistentDomain(forName:suite);try? FileManager.default.removeItem(at:file)}
+        let first=LocalProfile(store,snapshot:file)
+        let second=LocalProfile(store,snapshot:file)
+        first.value.preset = .tall
+        first.value.theme = .violet
+        first.value.fine = -11
+        first.value.options.radius=13
+        first.value.confirmChoice("keybaord","keyboard")
+        XCTAssertNil(first.value.approvedFixes)
+        first.value.confirmChoice("keybaord","keyboard")
+        second.reload()
+        XCTAssertEqual(second.value.approvedFixes?["keybaord"],"keyboard")
+        store.removePersistentDomain(forName:suite)
+        let restored=LocalProfile(store,snapshot:file)
+        XCTAssertEqual(restored.value.theme,.violet)
+        XCTAssertEqual(restored.value.preset,.tall)
+        XCTAssertEqual(restored.value.fine,-11)
+        XCTAssertEqual(restored.value.options.radius,13)
+        XCTAssertNil(restored.value.approvedFixes)
+        let doc=Document()
+        doc.selectedText=String(repeating:"hello yaar ",count:300)
+        let snap=try XCTUnwrap(SelectionSnapshot(doc,revision:0))
+        XCTAssertTrue(GeminiFixService.safeSelection(snap.text))
+        XCTAssertNotEqual(snap,SelectionSnapshot(doc,revision:1))
+        doc.selectedText="other text"
+        XCTAssertNotEqual(snap,SelectionSnapshot(doc,revision:0))
+        for unsafe in ["OTP 123456","password hello",String(repeating:"a",count:40)] {
+            XCTAssertFalse(GeminiFixService.safeSelection(unsafe))
+            XCTAssertFalse(LocalClipboardStore.saveable(unsafe))
+        }
+        XCTAssertTrue(LocalClipboardStore.saveable("copy this phrase"))
+        let draft=TranslationDraft(target:.english,valid:{false})
+        draft.edit("hello")
+        draft.edit("OTP 123456")
+        XCTAssertTrue(draft.output.isEmpty)
+        XCTAssertTrue(draft.hint.contains("Omit"))
+    }
     func testLearningRestoresAndRejects() {
         let name = UUID().uuidString
         let store = UserDefaults(suiteName:name)!
