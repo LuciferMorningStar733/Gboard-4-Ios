@@ -25,14 +25,7 @@ struct LexiconEntry {
     std::string lower;
     float log_freq = 0.0f;
     bool is_proper = false;
-    bool has_swipe_template = false;
-    int32_t swipe_idx = -1;
-};
 
-struct SwipeTemplate {
-    uint32_t word_idx = 0;
-    std::array<Point2D, 24> loc{};
-    std::array<Point2D, 24> shape{};
 };
 
 class Engine {
@@ -63,7 +56,8 @@ private:
 
     std::unordered_map<char, Point2D> key_centers_;
     std::vector<LexiconEntry> lexicon_;
-    std::vector<SwipeTemplate> swipe_templates_;
+    // Only the start/end buckets near the gesture need full path scoring.
+    std::array<std::vector<uint32_t>,26*26> swipe_buckets_;
     std::unordered_map<std::string, uint32_t> lower_to_idx_;
     // SymSpell-style 1-delete hash index for O(1) candidate lookup over 75k+ words
     std::vector<std::pair<uint32_t,uint32_t>> delete_index_;

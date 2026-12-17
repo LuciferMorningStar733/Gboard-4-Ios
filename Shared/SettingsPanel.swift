@@ -37,6 +37,14 @@ struct SettingsPanel: View {
                 Stepper("Height",value:height,in:224...344,step:1).labelsHidden()
             }
             Toggle("Liquid Glass",isOn:$profile.value.glass)
+            HStack {
+                let strength = Binding<Double>(get:{ profile.value.hapticStrength ?? 0.6 },
+                                               set:{ profile.value.hapticStrength = $0 })
+                Text("Haptics")
+                Slider(value:strength,in:0...1,step:0.1).accessibilityLabel("Key haptics")
+                Text(strength.wrappedValue == 0 ? "Off" : "\(Int((100*strength.wrappedValue).rounded()))%")
+                    .font(.caption).monospacedDigit()
+            }
             Toggle("Autocorrect",isOn:$profile.value.correct)
             Toggle("Swipe",isOn:$profile.value.swipe)
             Toggle("Learn words and word pairs locally",isOn:$profile.value.learn)

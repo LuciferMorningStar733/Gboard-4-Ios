@@ -335,3 +335,43 @@ final class WordBoundaryTests:XCTestCase {
         }
     }
 }
+
+final class GlideTests: XCTestCase {
+    @MainActor func testLoopsAndHapticPreferences() async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let local = LocalProfile(defaults)
+        local.value.hapticStrength = 0
+        XCTAssertEqual(LocalProfile(defaults).value.hapticStrength,0)
+        let board = KeyboardViewController()
+        let doc = Document()
+        board.testProxy = doc
+        board.useTestDefaults(defaults)
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let canvas = board.testCanvas
+        XCTAssertEqual(canvas.hapticStrength,0)
+        let keys = LayoutSpec.loadBundled().keys(for:.letters)
+        for word in ["lol","test","wow","mom"] {
+            let route = try word.map { c in try XCTUnwrap(keys.first { $0.id == "char_"+String(c) }) }
+            let points = route.map { CGPoint(x:$0.cx,y:$0.cy) }
+            let start = route[0]
+            let p = points[0]
+            XCTAssertFalse(canvas.isSwipe([p,CGPoint(x:p.x+0.02,y:p.y),p],durationMs:190,multi:false,key:start))
+            XCTAssertFalse(canvas.isSwipe(points,durationMs:150,multi:true,key:start))
+            XCTAssertFalse(canvas.isSwipe(points,durationMs:30,multi:false,key:start))
+            canvas.swipeEnabled = false
+            XCTAssertFalse(canvas.isSwipe(points,durationMs:190,multi:false,key:start))
+            canvas.swipeEnabled = true
+            XCTAssertTrue(canvas.isSwipe(points,durationMs:190,multi:false,key:start))
+            let original = doc.text
+            canvas.delegate?.canvasDidCommitSwipe(points:points,durationMs:190)
+            for _ in 0..<200 {
+                if doc.text != original { break }
+                try await Task.sleep(nanoseconds:10_000_000)
+            }
+            XCTAssertEqual(doc.text,original + (original.isEmpty ? "" : " ") + word)
+        }
+    }
+}

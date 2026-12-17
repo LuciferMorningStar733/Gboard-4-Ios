@@ -69,6 +69,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             engine.configure(p)
         }
         applied = p
+        canvasView.hapticStrength = CGFloat(p.hapticStrength ?? 0.6)
         canvasView.swipeEnabled = p.swipe
         canvasView.glassEnabled = p.glass
         surface?.rootView = GlassSurfaceBackdrop(glassEnabled:p.glass)
@@ -419,20 +420,26 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidRequestRepeatBackspace() { handleBackspace() }
 
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
-        guard profile.value.swipe else { return }
+        guard profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
         let prev = previousWordBeforeCurrentToken()
         let start = cursor()
+        let document = inputProxy.documentIdentifier
+        let shift = canvasView.shiftState
         generation += 1
         let ticket = generation
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
             let results = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev)
             DispatchQueue.main.async { [weak self] in
-                guard let self, ticket == self.generation, start == self.cursor(), let top = results.first else { return }
+                guard let self, ticket == self.generation, start == self.cursor(),
+                      self.inputProxy.documentIdentifier == document, self.inputProxy.selectedText?.isEmpty != false,
+                      let top = results.first else { return }
                 let prefix = start?.before.last?.isWhitespace == false ? " " : ""
-                self.inputProxy.insertText(prefix + top.word)
+                let word = shift == 2 ? top.word.uppercased() : (shift == 1 ? top.word.capitalized : top.word)
+                self.inputProxy.insertText(prefix + word)
+                if shift == 1 { self.canvasView.shiftState = 0 }
                 self.resetEditing()
-                self.currentToken = top.word
+                self.currentToken = word
                 self.stamp = self.cursor()
                 self.isSwipeResult = true
                 self.suggestions = results

@@ -14,6 +14,36 @@ public final class KeyboardCanvasView: UIView {
 
     public var page: KeyboardPage = .letters { didSet { setNeedsLayout() } }
     public var swipeEnabled = true
+    var hapticStrength: CGFloat = 0.6
+    private lazy var impact = UIImpactFeedbackGenerator(style:.light)
+    private func pulse() {
+        guard hapticStrength > 0 else { return }
+        impact.impactOccurred(intensity:hapticStrength)
+        impact.prepare()
+    }
+
+    // Compare the whole stroke in key pitches. A loop can end exactly where it started.
+    func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec) -> Bool {
+        guard swipeEnabled, page == .letters, key.kind == "char", !multi,
+              durationMs >= 75, points.count >= 3, let origin = points.first else { return false }
+        func distance(_ a:CGPoint,_ b:CGPoint) -> CGFloat {
+            hypot((a.x-b.x)*10,(a.y-b.y)*6.1)
+        }
+        var length:CGFloat = 0
+        var reach:CGFloat = 0
+        var last = origin
+        for p in points.dropFirst() {
+            length += distance(p,last)
+            reach = max(reach,distance(p,origin))
+            last = p
+        }
+        guard reach >= 0.72, length >= 0.95 else { return false }
+        let letters = spec.keys(for:.letters).filter { $0.kind == "char" && $0.id != key.id }
+        return points.contains { p in
+            letters.contains { distance(p,CGPoint(x:$0.cx,y:$0.cy)) < 0.56 }
+        }
+    }
+
     private var overlapping = Set<ObjectIdentifier>()
     private var order: [ObjectIdentifier] = []
     private var pending: [ObjectIdentifier: () -> Void] = [:]
@@ -98,13 +128,13 @@ public final class KeyboardCanvasView: UIView {
 
     // MARK: - Multi-Touch Rollover Handling
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let now = CACurrentMediaTime()
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let pt = touch.location(in: self)
             guard let key = keyAt(point: pt) else { continue }
             let id = ObjectIdentifier(touch)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
-            activeTouches[id] = (key, pt, now, [norm])
+            activeTouches[id] = (key, pt, touch.timestamp, [norm])
+            pulse()
             order.append(id)
             if activeTouches.count > 1 { overlapping.formUnion(activeTouches.keys) }
             popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
@@ -122,23 +152,25 @@ public final class KeyboardCanvasView: UIView {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard var entry = activeTouches[id] else { continue }
-            let pt = touch.location(in: self)
-            let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
-            entry.path.append(norm)
-            activeTouches[id] = entry
-            if swipeEnabled && page == .letters && activeTouches.count == 1 && entry.key.kind == "char" {
-                let dist = hypot(pt.x - entry.start.x, pt.y - entry.start.y)
-                if dist > 22.0 {
-                    popupKey = nil
-                    swipeTrail.append(pt)
+            let samples = event?.coalescedTouches(for:touch) ?? [touch]
+            for sample in samples {
+                let pt = sample.location(in:self)
+                let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
+                if norm != entry.path.last { entry.path.append(norm) }
+                if swipeEnabled && page == .letters && !overlapping.contains(id) && entry.key.kind == "char" {
+                    if !swipeTrail.isEmpty || hypot(pt.x-entry.start.x,pt.y-entry.start.y) > 15 {
+                        if swipeTrail.isEmpty { swipeTrail.append(entry.start) }
+                        popupKey = nil
+                        swipeTrail.append(pt)
+                    }
                 }
             }
+            activeTouches[id] = entry
         }
         if !swipeTrail.isEmpty { feedback.setNeedsDisplay() }
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let now = CACurrentMediaTime()
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
@@ -147,15 +179,16 @@ public final class KeyboardCanvasView: UIView {
                 stopBackspaceRepeat()
                 continue
             }
-            let durationMs = (now - entry.startTime) * 1000.0
+            let durationMs = (touch.timestamp - entry.startTime) * 1000.0
             let endPt = touch.location(in: self)
             let moved = hypot(endPt.x - entry.start.x, endPt.y - entry.start.y)
 
+            let end = CGPoint(x:endPt.x/max(bounds.width,1),y:endPt.y/max(bounds.height,1))
+            let path = entry.path + [end]
             pending[id] = { [weak self] in
                 guard let self else { return }
-                if self.swipeEnabled && !multi && self.page == .letters && entry.key.id.hasPrefix("char_") &&
-                    moved > 36 && durationMs >= 110 && entry.path.count >= 5 {
-                    self.delegate?.canvasDidCommitSwipe(points:entry.path,durationMs:durationMs)
+                if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key) {
+                    self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs)
                 } else if durationMs >= 420, moved < 18, let options = Self.accentMap[entry.key.label] {
                     let index = min(options.count-1,Int((durationMs-420)/280))
                     self.delegate?.canvasDidLongPressKey(entry.key,accent:options[index])

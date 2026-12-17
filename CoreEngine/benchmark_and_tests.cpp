@@ -88,7 +88,7 @@ int main() {
         }
     }
 
-    const std::vector<std::string> swipe_targets = {"hello", "keyboard", "sideload", "lmao", "bruh", "yaar", "bhai", "morning"};
+    const std::vector<std::string> swipe_targets = {"hello", "keyboard", "sideload", "lmao", "bruh", "yaar", "bhai", "morning", "lol", "mom", "dad", "wow", "test", "level", "did", "pop"};
     auto key_pt = [](char c) -> Point2D {
         const std::string r1 = "qwertyuiop", r2 = "asdfghjkl", r3 = "zxcvbnm";
         if (auto p = r1.find(c); p != std::string::npos) return {0.058f + static_cast<float>(p) * 0.0982f, 0.409f};
@@ -134,6 +134,9 @@ int main() {
     std::cout << "Mean swipe decode latency:  " << swipe_us << " us/gesture\n";
 
     assert(swipe_top1 == int(swipe_targets.size()));
+    auto loop = eng.decode_swipe({key_pt('l'),key_pt('o'),key_pt('l')},125);
+    assert(!loop.empty() && loop.front().word=="lol");
+    std::cout << "Three-point L-O-L decoded as lol" << std::endl;
     std::array<Point2D,26> changed{};
     for(char c='a';c<='z';++c)changed[c-'a']=key_pt(c);
     std::swap(changed['h'-'a'],changed['q'-'a']);

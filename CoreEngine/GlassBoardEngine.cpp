@@ -178,15 +178,8 @@ void Engine::add_word_internal(const std::string& word, float freq, bool is_prop
     e.lower = lower;
     e.log_freq = std::log10(freq + 1.0f);
     e.is_proper = is_proper;
-    // Build swipe templates for top high-frequency words (keeps RAM well under iOS Jetsam limit)
-    if (swipe_templates_.size() < 12000 && freq >= 2000.0f) {
-        SwipeTemplate st;
-        st.word_idx = idx;
-        if (build_swipe_template(lower, st.loc, st.shape)) {
-            e.has_swipe_template = true;
-            e.swipe_idx = static_cast<int32_t>(swipe_templates_.size());
-            swipe_templates_.push_back(st);
-        }
+    if(lower.size()>=2 && lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos) {
+        swipe_buckets_[(lower.front()-'a')*26+(lower.back()-'a')].push_back(idx);
     }
     lower_to_idx_[lower] = idx;
     lexicon_.push_back(std::move(e));
@@ -436,7 +429,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
 
 std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out) const {
     std::vector<Candidate> results;
-    if (!swipe_enabled_ || raw_points.size() < 4 || duration_ms < 60.0 || max_out == 0) return results;
+    if (!swipe_enabled_ || raw_points.size() < 3 || duration_ms < 60.0 || max_out == 0) return results;
 
     float path_len = 0.0f;
     for (size_t i = 1; i < raw_points.size(); ++i) {
@@ -454,15 +447,24 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     std::vector<SwipeHit> hits;
     hits.reserve(32);
 
-    for (const auto& st : swipe_templates_) {
-        float ds = std::hypot(start_pt.x - st.loc[0].x, start_pt.y - st.loc[0].y);
-        float de = std::hypot(end_pt.x - st.loc[23].x, end_pt.y - st.loc[23].y);
-        if (ds > 0.22f || de > 0.22f) continue;
-
+    // Use the current edited keyboard geometry. Keeping 676 lists of word
+    // IDs lets rare words participate without storing 76k expanded paths.
+    for(char first='a';first<='z';++first) {
+      const auto from=key_centers_.at(first);
+      const float ds=std::hypot(start_pt.x-from.x,start_pt.y-from.y);
+      if(ds>0.135f) continue;
+      for(char last='a';last<='z';++last) {
+       const auto to=key_centers_.at(last);
+       const float de=std::hypot(end_pt.x-to.x,end_pt.y-to.y);
+       if(de>0.135f) continue;
+       for(uint32_t idx:swipe_buckets_[(first-'a')*26+(last-'a')]) {
+        const auto& e=lexicon_[idx];
+        std::array<Point2D,24> ideal, idealShape;
+        if(!build_swipe_template(e.lower,ideal,idealShape)) continue;
         float loc_dist = 0.0f, shape_dist = 0.0f;
         for (size_t k = 0; k < 24; ++k) {
-            loc_dist += std::hypot(loc[k].x - st.loc[k].x, loc[k].y - st.loc[k].y);
-            shape_dist += std::hypot(shape[k].x - st.shape[k].x, shape[k].y - st.shape[k].y);
+            loc_dist += std::hypot(loc[k].x - ideal[k].x, loc[k].y - ideal[k].y);
+            shape_dist += std::hypot(shape[k].x - idealShape[k].x, shape[k].y - idealShape[k].y);
         }
         loc_dist /= 24.0f;
         shape_dist /= 24.0f;
@@ -470,22 +472,25 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         float combined = 0.62f * loc_dist + 0.38f * shape_dist + 0.25f * (ds + de);
         if (combined > 0.38f) continue;
 
-        const auto& e = lexicon_[st.word_idx];
+
         float bigram_boost = 0.0f;
         auto bi = bigrams_.find(prev_lower);
         if (bi != bigrams_.end()) {
             auto bi2 = bi->second.find(e.lower);
             if (bi2 != bi->second.end()) bigram_boost = bi2->second * 0.25f;
         }
-        float score = -combined * 10.0f + e.log_freq * 0.35f + bigram_boost;
+        float score = -combined * 14.0f + e.log_freq * 0.20f + bigram_boost;
+        if (e.log_freq > 4.0f && std::adjacent_find(e.lower.begin(),e.lower.end()) != e.lower.end()) score += 0.01f;
         hits.push_back({e.word, score});
+       }
+      }
     }
 
     // Duplicate letters collapse onto a single gesture point. When frequency
-    // and shape tie (e.g. yar/yaar), prefer the expanded spelling, then stable lexical order.
+    // and shape tie (e.g. yar/yaar), prefer expanded boosted forms and shorter unranked forms.
     std::sort(hits.begin(), hits.end(), [](const SwipeHit& a, const SwipeHit& b) {
         if (a.score != b.score) return a.score > b.score;
-        if (a.word.size() != b.word.size()) return a.word.size() > b.word.size();
+        if (a.word.size() != b.word.size()) return a.word.size() < b.word.size();
         return a.word < b.word;
     });
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
@@ -562,9 +567,7 @@ void glassboard::Engine::set_centers(const std::array<glassboard::Point2D,26>& c
         if (!(p.x>0 && p.x<1 && p.y>0 && p.y<1)) return;
     }
     for(size_t i=0;i<26;++i) key_centers_[char('a'+i)]=centers[i];
-    for(auto& entry:swipe_templates_) {
-        build_swipe_template(lexicon_[entry.word_idx].lower,entry.loc,entry.shape);
-    }
+
 }
 
 extern "C" void gb_engine_set_centers(GBEngineHandle* engine,const GBPoint* points,size_t count) {
