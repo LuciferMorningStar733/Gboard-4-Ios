@@ -68,11 +68,11 @@ final class GlassBoardTests: XCTestCase {
         let store1 = AdaptiveLearningStore(defaults: defaults)
         let engine1 = OfflineEngineWrapper(learningStore: store1)
 
-        // Auto-learn after consistent use (>= 2 times)
-        engine1.observeBoundaryWord("GachibowliX", prevWord: "in")
+        // Auto-learn after consistent use (>= 2 times) for a non-protected custom word
+        engine1.observeBoundaryWord("balanagarx", prevWord: "in")
         XCTAssertTrue(store1.loadPersonalWords().isEmpty)
-        engine1.observeBoundaryWord("GachibowliX", prevWord: "in")
-        XCTAssertTrue(store1.loadPersonalWords().contains(where: { $0.word == "GachibowliX" }))
+        engine1.observeBoundaryWord("balanagarx", prevWord: "in")
+        XCTAssertTrue(store1.loadPersonalWords().contains(where: { $0.word == "balanagarx" }))
 
         // Record rejection & verify suppression persists across engine re-creation
         engine1.recordRejection(typed: "teh", rejectedCorrection: "the")
