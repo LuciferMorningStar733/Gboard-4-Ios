@@ -19,3 +19,9 @@ for folder in [app,ext]:
   assert info['NSExtensionPrincipalClass']=='GlassBoardKeyboard.KeyboardViewController'
   assert info['NSExtensionAttributes']['RequestsOpenAccess']
  print(binary,d['CFBundleIdentifier'],'arm64 iPhoneOS verified')
+
+primary=plistlib.loads((app/'Info.plist').read_bytes())['CFBundleIcons']['CFBundlePrimaryIcon']
+assert primary['CFBundleIconName']=='AppIcon',primary
+assert (app/'Assets.car').is_file()
+assert any(list(app.glob(name+'*.png')) for name in primary['CFBundleIconFiles']),primary
+print('Primary app icon verified',primary)

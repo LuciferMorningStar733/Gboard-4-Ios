@@ -478,3 +478,42 @@ final class CursorTests:XCTestCase {
         XCTAssertEqual(doc.text+doc.right,unchanged)
     }
 }
+
+final class InlineReviewTests:XCTestCase {
+    @MainActor func testReviewedWordAndMovedCursor() throws {
+        let suite = UUID().uuidString
+        let store = UserDefaults(suiteName:suite)!
+        defer { store.removePersistentDomain(forName:suite) }
+        let doc = Document()
+        let board = KeyboardViewController()
+        board.testProxy = doc
+        board.useTestDefaults(store)
+        board.loadViewIfNeeded()
+        doc.text = "my defaukt "
+        let opening = CursorStamp(id:doc.documentIdentifier,before:doc.text,after:"")
+        XCTAssertEqual(FixExcerpt.make(opening,phrase:false),"defaukt ")
+        XCTAssertEqual(FixExcerpt.make(opening,phrase:true),"my defaukt ")
+        let preview = GeminiFixPreview(original:"defaukt ",suggested:"default",modelUsed:"stub",contextFingerprint:"stub")
+        doc.text = "moved"
+        XCTAssertFalse(board.applyReviewedFix(preview,opening:opening,remember:true))
+        XCTAssertEqual(doc.text,"moved")
+        doc.text = opening.before
+        XCTAssertTrue(board.applyReviewedFix(preview,opening:opening,remember:true))
+        XCTAssertEqual(doc.text,"my default ")
+        XCTAssertEqual(LocalProfile(store).value.approvedFixes?["defaukt"],"default")
+        XCTAssertFalse(board.applyReviewedFix(preview,opening:opening,remember:true))
+    }
+    func testBlockedSnippetsAndOfflineFix() {
+        for text in ["password hello","OTP hello","test@host.com","secret word","number123","https://example.com","a_b","API key here"] {
+            let stamp = CursorStamp(id:UUID(),before:text,after:"")
+            XCTAssertNil(FixExcerpt.make(stamp,phrase:false))
+            XCTAssertNil(FixExcerpt.make(stamp,phrase:true))
+        }
+        let engine = OfflineEngineWrapper()
+        let guess = engine.suggestSync(token:"defaukt",prevWord:"the")
+        XCTAssertEqual(guess.first?.word,"default")
+        XCTAssertTrue(guess.first?.autoApply == true)
+        XCTAssertFalse(Profile.validFix("Ameerpet","ameerpet"))
+        XCTAssertFalse(Profile.validFix("hiiii","hi"))
+    }
+}

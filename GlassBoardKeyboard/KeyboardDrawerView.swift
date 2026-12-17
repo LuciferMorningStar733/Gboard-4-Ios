@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 enum KeyboardDrawerMode: Equatable {
+    case fix
     case settings
     case none
     case clipboard
@@ -25,6 +26,8 @@ struct KeyboardDrawerView: View {
     let hasFullAccess: Bool
     let clipboard: LocalClipboardStore
     @ObservedObject var profile: LocalProfile
+    let opening:CursorStamp?
+    let applyFix:(GeminiFixPreview,Bool)->Bool
     let testHaptic: () -> Void
     let applySettings: () -> Void
     let readyToInsert: () -> Bool
@@ -34,6 +37,7 @@ struct KeyboardDrawerView: View {
     let onClose: () -> Void
 
     init(mode:KeyboardDrawerMode,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
+         opening:CursorStamp?,applyFix:@escaping (GeminiFixPreview,Bool)->Bool,
          testHaptic:@escaping () -> Void, applySettings:@escaping () -> Void, readyToInsert:@escaping () -> Bool,
          translateService:TranslateService,onInsertText:@escaping (String) -> Void,
          onToast:@escaping (String) -> Void,onClose:@escaping () -> Void) {
@@ -41,6 +45,8 @@ struct KeyboardDrawerView: View {
         self.hasFullAccess = hasFullAccess
         self.clipboard = clipboard
         self.profile = profile
+        self.opening = opening
+        self.applyFix = applyFix
         self.testHaptic = testHaptic
         self.applySettings = applySettings
         self.readyToInsert = readyToInsert
@@ -112,6 +118,8 @@ struct KeyboardDrawerView: View {
             .padding(.top, 6)
 
             switch mode {
+            case .fix:
+                InlineFix(access:hasFullAccess,stamp:opening,current:readyToInsert,apply:applyFix,close:onClose)
             case .settings:
                 ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true },testHaptic:testHaptic).padding() }
             case .clipboard:
@@ -127,13 +135,14 @@ struct KeyboardDrawerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor:profile.value.activeTheme.base))
-        .environment(\.colorScheme,profile.value.activeTheme == .white ? .light : .dark)
+        .environment(\.colorScheme,profile.value.activeTheme.isLight ? .light : .dark)
         .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 1 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
         .onDisappear { generation = UUID(); translateService.gemini.cancelInFlight() }
     }
 
     private var drawerTitle: String {
         switch mode {
+        case .fix: return "AI Fix"
         case .settings: return "Keyboard settings"
         case .clipboard: return "Clipboard"
         case .emojiAndGif: return showGifTab ? "GIFs" : "iOS Emojis"

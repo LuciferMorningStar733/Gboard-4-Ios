@@ -236,6 +236,9 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         add_word_internal(w, freq, proper, true);
         loaded++;
     }
+    // Supplement the flat seed with common mobile and everyday terms.
+    std::istringstream mobile("default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
+    for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
     swipe_extras_.clear();
     for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
     finalize_index();
@@ -332,6 +335,14 @@ float Engine::weighted_edit_distance(const std::string& a, const std::string& b)
     return dp[n][m];
 }
 
+// Read-only, bounded statistical language model. No phrase text or network.
+template<size_t N>
+static float prior(const uint64_t (&data)[N],const std::string& phrase) {
+    uint64_t key=uint64_t(fingerprint(phrase))<<8;
+    const auto* p=std::lower_bound(data,data+N,key);
+    return p!=data+N && (*p>>8)==(key>>8) ? float(*p&255)/255 : 0;
+}
+
 std::vector<Candidate> Engine::suggest(const std::string& token, const std::string& prev_word, size_t max_out) const {
     std::vector<Candidate> results;
     if (token.empty() || max_out == 0) return results;
@@ -342,7 +353,14 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     }
 
     std::string lower = to_lower_ascii(token);
-    std::string prev_lower = to_lower_ascii(prev_word);
+    const auto history=to_lower_ascii(prev_word);
+    const auto prev_lower=history.substr(history.find_last_of(' ')+1);
+    auto contextual=[&](const std::string& word){
+        float bonus=0.38f*prior(prior0,word);
+        if(!prev_lower.empty()) bonus+=prior(prior1,prev_lower+" "+word);
+        if(history!=prev_lower) bonus+=prior(prior2,history+" "+word);
+        return bonus;
+    };
 
     if (personal_words_.count(lower) || rejected_pairs_.count(lower)) return {{token,10,false}};
     // Explicit high-frequency transposition. Otherwise the adjacent Y key wins over THE.
@@ -424,7 +442,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             }
             float personal_boost = (pinned_words_.count(e.lower) ? 1.2f : 0.0f) +
                                    (accepted_counts_.count(e.lower) ? std::min(1.0f,accepted_counts_.at(e.lower)*0.15f) : 0.0f);
-            float sc = e.log_freq + bigram_boost + personal_boost - d * 3.1f;
+            float sc = e.log_freq + contextual(e.lower) + bigram_boost + personal_boost - d * 3.1f;
             scored.push_back({e.word, e.lower, e.is_proper ? 2.f : d, sc});
         }
     }
@@ -440,9 +458,9 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         const auto &e=lexicon_[*start];
         if(e.lower.compare(0,lower.size(),lower)!=0) break;
         if(e.lower==lower || cand_ids.count(*start)) continue;
-        scored.push_back({e.word,e.lower,2,e.log_freq-2.6f-0.05f*(e.lower.size()-lower.size())});
+        scored.push_back({e.word,e.lower,2,e.log_freq+contextual(e.lower)-2.6f-0.05f*(e.lower.size()-lower.size())});
     }
-    std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
+    std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score == b.score ? a.word < b.word : a.score > b.score; });
 
     for (size_t i = 0; i < scored.size() && results.size() < max_out; ++i) {
         bool auto_ok = false;
@@ -459,14 +477,6 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         results.push_back({scored[i].word, scored[i].score, auto_ok});
     }
     return results;
-}
-
-// Read-only, bounded statistical language model. No phrase text or network.
-template<size_t N>
-static float prior(const uint64_t (&data)[N],const std::string& phrase) {
-    uint64_t key=uint64_t(fingerprint(phrase))<<8;
-    const auto* p=std::lower_bound(data,data+N,key);
-    return p!=data+N && (*p>>8)==(key>>8) ? float(*p&255)/255 : 0;
 }
 
 std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out) const {

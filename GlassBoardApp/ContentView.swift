@@ -12,9 +12,22 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Start here") {
+                Section {
+                    HStack(spacing:14) {
+                        Image("Mark").resizable().scaledToFit().frame(width:60,height:60)
+                            .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("Redline").font(.title2.bold())
+                            Label("Offline typing",systemImage:"checkmark.seal.fill").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    Label("Choose Frost Glass from the keyboard gear for a translucent light finish.",systemImage:"circle.lefthalf.filled")
+                    Label("Tap sparkles on the keyboard to review a word or phrase with Gemini. Inline AI requires Full Access and separate setup.",systemImage:"sparkles")
+                        .font(.subheadline)
+                    DisclosureGroup("Add GlassBoard") {
                     Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → GlassBoard. Hold the globe to switch. Try typing offline first.")
                     Text("Use the keyboard gear for live controls. This app edits a separate profile. Full Access is optional for clipboard transfer and inline translation.").font(.footnote)
+                }
                 }
                 Section("Playground") {
                     TextField("Type here", text:$sample,axis:.vertical).lineLimit(2...5)
@@ -56,7 +69,7 @@ struct ContentView: View {
                     }
                     Button("Clear snippets",role:.destructive) { store.clearAll(); clips = [] }
                 }
-                Section("Manual AI Fix and translation") { ManualAI() }
+                Section { NavigationLink("Gemini and translation") { Form { ManualAI() }.navigationTitle("AI Fix") } }
             }.navigationTitle("GlassBoard").onAppear { clips = store.loadSnippets() }
         }
     }

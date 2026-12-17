@@ -71,3 +71,11 @@ A compact statistical model learned from about 704k English tokens scores up to 
 ### Spacebar cursor in 1.0.6
 
 Hold Space for 0.32 seconds until the keys dim. Slide left or right to move in the host text. Hold near a side edge for continuous movement. Slide up or down across explicit line breaks when the host exposes both sides. The proxy has no visual line geometry for soft wraps. Lifting ends cursor mode without inserting a space. Quick taps still insert spaces.
+
+### Redline 1.0.7
+
+The app uses the Redline icon. Choose Frost Glass from the keyboard gear and use the Glass slider. Existing explicit theme choices are retained. With Reduce Transparency or increased contrast the caps stay opaque. The amount of background detail visible depends on the system keyboard window.
+
+Tap sparkles for optional inline AI Fix. This direct personal-key mode needs Full Access and its own Keychain entry. Paste your Gemini key from AI Studio using the system Paste button inside AI Fix. Never type a key in a chat. Overwrite the clipboard after setup. The keyboard does not read clipboard history for AI Fix. For server-held credentials use the private relay mode in the app. Keys in the two sandboxes are separate. Remove each in its own panel and revoke credentials in Google AI Studio as needed.
+
+The last word or a short phrase of up to ten words is shown locally. Review before approving and sending. Only send non-sensitive text. Heuristic filtering cannot detect every secret. Google may use unpaid inputs and outputs to improve products and human reviewers may see them. Review the result before applying. An optional explicit word mapping persists locally and can be forgotten from the gear. Profile exports include these mappings. No Gemini calls occur during regular typing.

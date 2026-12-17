@@ -31,6 +31,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             pendingEcho = nil
         } else if pendingEcho == nil || actual != pendingEcho { resetEditing() }
     }
+    private var contextRevision = 0
     private var generation = 0
     private var surface: UIHostingController<GlassSurfaceBackdrop>?
     private var undoStamp: CursorStamp?
@@ -60,7 +61,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p = profile.value
         activePreset = p.preset
         fineHeightOffset = p.fine
-        overrideUserInterfaceStyle = p.activeTheme == .white ? .light : .dark
+        overrideUserInterfaceStyle = p.activeTheme.isLight ? .light : .dark
         if applied?.customKeys != p.customKeys || applied == nil {
             let resolved = layoutSpec.arranged(p.customKeys)
             canvasView.updateLayout(resolved)
@@ -113,6 +114,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func viewDidLoad() {
         super.viewDidLoad()
 
+        view.isOpaque = false
+        view.backgroundColor = .clear
         // 1. Grouped Liquid Glass backdrop (single surface, not per-key blur)
         let bgHost = UIHostingController(rootView: GlassSurfaceBackdrop(theme:profile.value.activeTheme,strength:profile.value.amount))
         surface = bgHost
@@ -179,6 +182,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        contextRevision &+= 1
         guard canvasView != nil else { return }
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
         observeContext()
@@ -187,6 +191,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public override func selectionDidChange(_ textInput:UITextInput?) {
         super.selectionDidChange(textInput)
+        contextRevision &+= 1
         if canvasView != nil { observeContext() }
     }
 
@@ -226,14 +231,20 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing()
         activeDrawer = mode
         let opening = cursor()
+        let revision = contextRevision
         let drawerView = KeyboardDrawerView(
             mode: mode,
             hasFullAccess: hasFullAccess,
             clipboard: clipboard,
             profile:profile,
+            opening:opening,
+            applyFix:{ [weak self] preview, remember in
+                guard let self, self.contextRevision == revision, let opening, self.hasFullAccess else { return false }
+                return self.applyReviewedFix(preview,opening:opening,remember:remember)
+            },
             testHaptic: { [weak self] in self?.canvasView.pulse() },
             applySettings: { [weak self] in self?.applyProfile() },
-            readyToInsert: { [weak self] in opening != nil && opening == self?.cursor() },
+            readyToInsert: { [weak self] in opening != nil && revision == self?.contextRevision && opening == self?.cursor() },
             translateService: translateService,
             onInsertText: { [weak self] text in
                 self?.inputProxy.insertText(text)
@@ -260,6 +271,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         drawerHost = host
     }
 
+    func applyReviewedFix(_ preview:GeminiFixPreview,opening:CursorStamp,remember:Bool) -> Bool {
+        guard let text = FixExcerpt.replacement(preview,stamp:opening,live:cursor()),
+              text != preview.original else { return false }
+        resetEditing()
+        guard cursor() == opening else { return false }
+        for _ in preview.original { inputProxy.deleteBackward() }
+        inputProxy.insertText(text)
+        if remember { profile.value.rememberFix(preview.original,preview.suggested) }
+        canvasView.pulse()
+        return true
+    }
+
     private func closeDrawer() {
         gemini.cancelInFlight()
         activeDrawer = .none
@@ -268,6 +291,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             host.view.removeFromSuperview()
             host.removeFromParent()
             drawerHost = nil
+            rebuildToolbar()
         }
     }
 
@@ -291,41 +315,59 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         stack.distribution = .fill
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
+        let style = profile.value.activeTheme
+        let glass = style.isGlass && !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
+        let amount = glass ? CGFloat(profile.value.amount) : 0
+        stack.layer.cornerCurve = .continuous
+        stack.layer.cornerRadius = min(20,max(11,(activePreset.baseHeightPt+fineHeightOffset)*0.066))
+        stack.backgroundColor = UIColor.white.withAlphaComponent(amount * (style.isLight ? 0.83 : 0.15))
+        stack.layer.borderColor = UIColor.white.withAlphaComponent(amount*0.88).cgColor
+        stack.layer.borderWidth = amount > 0 ? 0.65 : 0
         toolbarContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: toolbarContainer.topAnchor, constant: 4),
             stack.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -4),
-            stack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 0),
-            stack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: 0),
+            stack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: -4),
         ])
 
         func icon(_ symbol:String,_ action:Selector,_ name:String,_ width:CGFloat) {
             let button = UIButton(type:.system)
             button.setImage(UIImage(systemName:symbol) ?? UIImage(systemName:"character.book.closed"),for:.normal)
             button.tintColor = profile.value.activeTheme.ink
+            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize:17,weight:.medium),forImageIn:.normal)
             button.accessibilityLabel = name
+            button.addTarget(self,action:#selector(feelControl),for:.touchDown)
             button.addTarget(self,action:action,for:.touchUpInside)
             stack.addArrangedSubview(button)
             button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:width).isActive = true
         }
         let typing = !suggestions.isEmpty && activeDrawer == .none
-        icon("square.grid.2x2.fill",#selector(toggleHeightPreset),"Cycle height",typing ? 0.09 : 0.14)
-        icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",typing ? 0.09 : 0.24)
+        icon("square.grid.2x2.fill",#selector(toggleHeightPreset),"Cycle height",typing ? 0.085 : 0.14)
+        icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",typing ? 0.085 : 0.18)
+        icon("sparkles",#selector(openFix),"AI Fix",typing ? 0.085 : 0.18)
         if typing {
             for i in 0..<3 {
                 let button = UIButton(type:.system)
                 button.tag = i
+                button.addTarget(self,action:#selector(feelControl),for:.touchDown)
+                button.titleLabel?.font = .systemFont(ofSize:17,weight:i == 0 ? .semibold : .regular)
+                if i == 0 {
+                    button.backgroundColor = style.ink.withAlphaComponent(style.isLight ? 0.065 : 0.11)
+                    button.layer.cornerRadius = stack.layer.cornerRadius
+                    button.layer.cornerCurve = .continuous
+                }
                 button.setTitle(i < suggestions.count ? suggestions[i].word : "",for:.normal)
                 button.titleLabel?.adjustsFontSizeToFitWidth = true
                 button.titleLabel?.minimumScaleFactor = 0.7
                 button.setTitleColor(profile.value.activeTheme.ink,for:.normal)
                 button.addTarget(self,action:#selector(didTapSuggestion(_:)),for:.touchUpInside)
                 stack.addArrangedSubview(button)
-                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:0.24).isActive = true
+                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:0.22).isActive = true
             }
         } else {
-            icon("translate",#selector(openTranslateDrawer),"Translate",0.24)
-            icon("gearshape.fill",#selector(toggleGlassEffect),"Keyboard settings",0.24)
+            icon("translate",#selector(openTranslateDrawer),"Translate",0.18)
+            icon("gearshape.fill",#selector(toggleGlassEffect),"Keyboard settings",0.18)
         }
         let globe = UIButton(type:.system)
         globe.setImage(UIImage(systemName:"globe"),for:.normal)
@@ -520,6 +562,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard p.correct, !isSwipeResult, !token.isEmpty, token.count <= 28,
               p.rejected[token] == nil, !p.pins.contains(token),
               (p.words[token] ?? 0) < 3 else { return nil }
+        if let saved = p.approvedFixes?[token] { return saved }
         if let immediate = Self.immediateCorrections[token] { return immediate }
         let top = automatic ?? engine.boundaryCandidate(token:token,previous:previous)
         guard let top, top.autoApply, top.word != token else { return nil }
@@ -565,11 +608,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if !suggestions.isEmpty { suggestions = []; rebuildToolbar() }
         guard token.count <= 28, let expected, expected.permits(token) else { resetEditing(); return }
         stamp = expected
-        let prev = expected.before.dropLast(token.count).split(whereSeparator:{ $0.isWhitespace }).last.map(String.init) ?? ""
-        engine.suggestAsync(token:token,prevWord:prev) { [weak self] items in
+        let history = expected.before.dropLast(token.count).split(whereSeparator:{ !$0.isLetter }).suffix(2)
+        let prev = history.last.map(String.init) ?? ""
+        engine.suggestAsync(token:token,prevWord:history.joined(separator:" ")) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items
-            if let known = Self.immediateCorrections[token],
+            if let known = self.profile.value.approvedFixes?[token] ?? Self.immediateCorrections[token],
                self.profile.value.rejected[token] == nil, !self.profile.value.pins.contains(token),
                (self.profile.value.words[token] ?? 0) < 3 {
                 ranked.removeAll { $0.word == known }
@@ -619,6 +663,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
 
+    @objc private func feelControl() { canvasView.pulse() }
+    @objc private func openFix() { openDrawer(.fix) }
     @objc private func openClipboardDrawer() {
         openDrawer(.clipboard)
     }

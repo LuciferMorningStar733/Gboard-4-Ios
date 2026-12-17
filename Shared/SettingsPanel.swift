@@ -65,6 +65,17 @@ struct SettingsPanel: View {
                 }.buttonStyle(.bordered)
             } else { Text("Profile transfer requires Full Access.").font(.caption) }
             Text(notice).font(.caption)
+            if let fixes = profile.value.approvedFixes, !fixes.isEmpty {
+                DisclosureGroup("Approved word fixes") {
+                    ForEach(fixes.keys.sorted(),id:\.self) { word in
+                        HStack {
+                            Text(word + " → " + (fixes[word] ?? ""))
+                            Spacer()
+                            Button("Forget",role:.destructive) { profile.value.approvedFixes?[word] = nil }
+                        }.buttonStyle(.borderless)
+                    }
+                }
+            }
             Button("Clear personal words and history",role:.destructive) { profile.value.clear() }.buttonStyle(.bordered)
         }.onChange(of:profile.value) { _,_ in apply() }
     }

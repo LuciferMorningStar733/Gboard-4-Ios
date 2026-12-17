@@ -4,7 +4,7 @@ wold	would	wold	0	wold
 woukd	would	would	1	woukd
 theer	there	there	1	there
 here	there	here	0	here
-tgere	there	there	0	tgere
+tgere	there	there	1	tgere
 thier	their	their	1	their
 ther	their	the	0	ther
 rheir	their	their	1	rheir
@@ -19,9 +19,9 @@ cold	could	cold	0	cold
 coukd	could	could	1	coukd
 tihnk	think	think	1	think
 thnk	think	think	0	thnk
-thibk	think	think	0	thibk
+thibk	think	think	1	thibk
 thees	these	these	1	these
-hese	these	these	0	hese
+hese	these	these	1	hese
 tgese	these	these	1	tgese
 wrold	world	world	1	world
 wold	world	wold	0	wold
@@ -54,7 +54,7 @@ changeolg	changelog	changelog	1	changelog
 changelg	changelog	changelog	1	changelg
 xhangelog	changelog	changelog	1	xhangelog
 clnag	clang	clang	1	clang
-clag	clang	clang	0	clag
+clag	clang	clang	1	clag
 xlang	clang	clang	1	xlang
 calude	claude	claude	1	claude
 clude	claude	claude	0	clude
@@ -322,7 +322,7 @@ busisn	bussin	bussin	1	bussin
 bussn	bussin	bussin	0	bussn
 vussin	bussin	bussin	1	vussin
 chife	chief	chief	0	chief
-hief	chief	chief	0	hief
+hief	chief	chief	1	hief
 cgief	chief	chief	1	cgief
 cilckbait	clickbait	clickbait	1	clickbait
 clckbait	clickbait	clickbait	1	clckbait
@@ -373,7 +373,7 @@ legned	legend	legend	1	legend
 leged	legend	legend	0	leged
 kegend	legend	legend	1	kegend
 elgit	legit	legit	1	legit
-lgit	legit	git	0	lgit
+lgit	legit	lit	0	lgit
 lefit	legit	legit	0	lefit
 madling	malding	malding	1	malding
 maling	malding	malding	0	malign
@@ -494,7 +494,7 @@ banati	bantai	bantai	1	bantai
 banti	bantai	bantai	0	banti
 vantai	bantai	bantai	1	vantai
 batoa	batao	batao	0	batao
-atao	batao	batao	0	atao
+atao	batao	aao	0	atao
 bstao	batao	batao	1	bstao
 baatya	bataya	bataya	1	bataya
 batya	bataya	bata	0	batya
@@ -591,7 +591,7 @@ jgakaas	jhakaas	jhakaas	1	jgakaas
 jayda	jyada	jyada	1	jyada
 jyda	jyada	jyada	1	jyda
 jyasa	jyada	jyada	1	jyasa
-kahna	kahan	khana	0	khana
+kahna	kahan	kahan	0	khana
 ahan	kahan	haan	0	haan
 kshan	kahan	kahan	1	kshan
 akisa	kaisa	kaisa	1	kaisa
@@ -667,7 +667,7 @@ necehe	neeche	neeche	1	neeche
 neehe	neeche	neeche	1	neehe
 neecge	neeche	neeche	1	neecge
 niakl	nikal	nikal	1	nikal
-nikl	nikal	niklo	0	nikl
+nikl	nikal	nikal	0	nikl
 bikal	nikal	nikal	1	bikal
 nikol	niklo	niklo	1	niklo
 iklo	niklo	niklo	0	kilo
@@ -700,10 +700,10 @@ pyar	pyaar	pyaar	0	pyar
 oyaar	pyaar	pyaar	0	oyaar
 sath	saath	saath	0	sath
 saarh	saath	saath	1	sarah
-samjah	samajh	samjha	0	samajh
+samjah	samajh	samajh	0	samajh
 samah	samajh	samajh	0	samah
 aamajh	samajh	samajh	1	aamajh
-samjah	samjha	samjha	0	samajh
+samjah	samjha	samajh	0	samajh
 amjha	samjha	samjha	1	amjha
 ssmjha	samjha	samjha	1	ssmjha
 sajmhe	samjhe	samjhe	1	samjhe
@@ -728,7 +728,7 @@ sbuah	subah	subah	1	subah
 suah	subah	subah	1	suah
 subsh	subah	subah	1	subsh
 tehek	theek	theek	1	theek
-thek	theek	theek	0	thek
+thek	theek	them	0	thek
 thewk	theek	theek	1	thewk
 thoad	thoda	thoda	1	thoda
 hoda	thoda	thoda	0	hoad
@@ -980,7 +980,7 @@ evrsion	version	version	1	version
 vrsion	version	version	1	vrsion
 veesion	version	version	1	veesion
 chagring	charging	charging	1	charging
-charing	charging	charging	1	charing
+charing	charging	charging	0	charing
 chargung	charging	charging	1	chargung
 autocorretc	autocorrect	autocorrect	1	autocorrect
 utocorrect	autocorrect	autocorrect	1	utocorrect

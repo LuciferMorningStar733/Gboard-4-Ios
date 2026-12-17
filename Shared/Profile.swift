@@ -8,9 +8,24 @@ struct Profile: Codable, Equatable {
     var hapticStrength: Double?
     var theme: KeyboardTheme?
     var glassStrength: Double?
-    var activeTheme: KeyboardTheme { theme ?? (glass ? .graphite : .dark) }
-    var amount: Double { glassStrength ?? 0.7 }
+    var activeTheme: KeyboardTheme { theme ?? (glass ? .frost : .dark) }
+    var amount: Double { glassStrength ?? 0.86 }
     var glass = true, correct = true, swipe = true, learn = true
+    var approvedFixes:[String:String]?
+    static func validFix(_ typed:String,_ chosen:String) -> Bool {
+        let from = typed.trimmingCharacters(in:.whitespaces)
+        return allowed(from) && allowed(chosen) && from != chosen && from == from.lowercased()
+            && chosen == chosen.lowercased() && from.range(of:"(.)\\1\\1",options:.regularExpression) == nil
+    }
+    mutating func rememberFix(_ typed:String,_ chosen:String) {
+        guard Self.validFix(typed,chosen) else { return }
+        let literal = typed.trimmingCharacters(in:.whitespaces)
+        var saved = approvedFixes ?? [:]
+        guard saved.count < 128 || saved[literal] != nil else { return }
+        saved[literal] = chosen
+        approvedFixes = saved
+        rejected[literal] = nil
+    }
     var words: [String:Int] = [:]
     var pins = Set<String>()
     var rejected: [String:String] = [:]
@@ -43,6 +58,7 @@ struct Profile: Codable, Equatable {
         pairs = pairs.filter { !$0.key.hasSuffix(" " + word) && !$0.key.hasPrefix(word.lowercased()+" ") }
     }
     mutating func clear() {
+        approvedFixes = nil
         words.removeAll()
         pins.removeAll()
         pairs.removeAll()
@@ -76,6 +92,8 @@ final class LocalProfile: ObservableObject {
         guard code.hasPrefix("GB3-"), code.utf8.count < 200000,
               let data = Data(base64Encoded:String(code.dropFirst(4))),
               let p = try? JSONDecoder().decode(Profile.self, from:data),
+              (p.approvedFixes ?? [:]).count <= 128,
+              (p.approvedFixes ?? [:]).allSatisfy({ Profile.validFix($0.key,$0.value) }),
               (0...1).contains(p.amount),
               (0...1).contains(p.hapticStrength ?? 0.6),
               (-88...96).contains(p.fine), p.validLayouts(LayoutSpec.loadBundled()), p.words.count <= 512, p.pairs.count <= 768,

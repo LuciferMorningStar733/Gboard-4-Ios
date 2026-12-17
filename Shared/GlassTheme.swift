@@ -2,15 +2,18 @@ import SwiftUI
 import UIKit
 
 enum KeyboardTheme: String, Codable, CaseIterable {
+    case frost = "Frost Glass"
     case graphite = "Graphite Glass"
     case ocean = "Ocean Glass"
     case violet = "Violet Glass"
     case dark = "Classic Dark"
     case white = "Classic White"
 
+    var isLight:Bool { self == .frost || self == .white }
     var isGlass: Bool { self != .dark && self != .white }
     var base: UIColor {
         switch self {
+        case .frost: return UIColor(rgb:0xdde2eb)
         case .graphite: return UIColor(rgb:0x191e27)
         case .ocean: return UIColor(rgb:0x062437)
         case .violet: return UIColor(rgb:0x241634)
@@ -20,6 +23,7 @@ enum KeyboardTheme: String, Codable, CaseIterable {
     }
     var accent: UIColor {
         switch self {
+        case .frost: return UIColor(rgb:0xa5b7d1)
         case .graphite: return UIColor(rgb:0x708eae)
         case .ocean: return UIColor(rgb:0x12b2cb)
         case .violet: return UIColor(rgb:0xb175f8)
@@ -27,7 +31,7 @@ enum KeyboardTheme: String, Codable, CaseIterable {
         case .white: return UIColor(rgb:0xaecfff)
         }
     }
-    var ink: UIColor { self == .white ? UIColor(rgb:0x10151f) : .white }
+    var ink: UIColor { isLight ? UIColor(rgb:0x10151f) : .white }
 }
 
 private extension UIColor {
@@ -45,21 +49,21 @@ struct GlassSurfaceBackdrop: View {
     var body: some View {
         let amount = theme.isGlass && !reduceTransparency && contrast != .increased ? strength : 0
         ZStack {
-            Color(uiColor:theme.base).opacity(1 - 0.32 * amount)
+            Color(uiColor:theme.base).opacity(1 - 0.91 * amount)
             if amount > 0 {
                 LinearGradient(colors:[Color(uiColor:theme.accent),.clear,Color(uiColor:theme.accent).opacity(0.6)],
-                               startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.55 * amount)
+                               startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.24 * amount)
                 if #available(iOS 26.0, *) {
                     Rectangle().fill(.clear)
-                        .glassEffect(.regular.tint(Color(uiColor:theme.accent).opacity(0.22)),in:.rect)
+                        .glassEffect(.regular.tint(Color(uiColor:theme.accent).opacity(0.10)),in:.rect)
                         .opacity(amount)
                 } else {
                     Rectangle().fill(.ultraThinMaterial).opacity(amount)
                 }
-                Color(uiColor:theme.base).opacity(0.30 * amount)
+                Color(uiColor:theme.base).opacity((theme.isLight ? 0.10 : 0.28) * amount)
             }
         }
-        .environment(\.colorScheme,theme == .white ? .light : .dark)
+        .environment(\.colorScheme,theme.isLight ? .light : .dark)
         .ignoresSafeArea()
     }
 }
@@ -80,6 +84,12 @@ struct KeycapPalette {
                 actionFill:theme.accent,pressedFill:UIColor(rgb:0x5d5d63),rimHighlight:rim,labelColor:.white)
         }
         let amount = reduced || high ? 0 : CGFloat(strength)
+        if theme == .frost {
+            return KeycapPalette(regularFill:UIColor.white.withAlphaComponent(1-0.45*amount),
+                modifierFill:UIColor(rgb:0xf4f7ff).withAlphaComponent(1-0.49*amount),
+                actionFill:UIColor(rgb:0xe8f1ff).withAlphaComponent(1-0.40*amount),
+                pressedFill:UIColor(rgb:0xbac9df),rimHighlight:theme.ink.withAlphaComponent(high ? 0.60 : 0.21),labelColor:theme.ink)
+        }
         let key:UIColor = theme == .ocean ? UIColor(rgb:0x185169) :
             (theme == .violet ? UIColor(rgb:0x50346e) : UIColor(rgb:0x414956))
         let action:UIColor = theme == .ocean ? UIColor(rgb:0x00647b) :

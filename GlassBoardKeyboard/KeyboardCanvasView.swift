@@ -375,6 +375,8 @@ public final class KeyboardCanvasView: UIView {
                 guard index < keys.count else { continue }
                 let k = keys[index]
                 cap.frame = k.rect(in:bounds)
+                let shine = theme.isGlass && !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
+                cap.finish(amount:shine ? CGFloat(glassStrength) : 0,light:theme.isLight)
                 cap.configure(k,display:displayLabel(for:k),shift:shiftState,palette:palette)
             }
             feedback.frame = bounds
@@ -427,7 +429,7 @@ public final class KeyboardCanvasView: UIView {
         // Swipe trail
         if swipeTrail.count > 1 {
             ctx.saveGState()
-            ctx.setStrokeColor((theme == .white ? UIColor.systemBlue : UIColor(red:0.62,green:0.78,blue:1,alpha:0.9)).cgColor)
+            ctx.setStrokeColor((theme.isLight ? UIColor.systemBlue : UIColor(red:0.62,green:0.78,blue:1,alpha:0.9)).cgColor)
             ctx.setLineWidth(4.0)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -483,8 +485,35 @@ final class KeycapView: UIView {
     let icon = UIImageView()
     private var base = UIColor.clear
     private var highlight = UIColor.clear
+    private let sheen = CAGradientLayer()
+    private var lightCap = false
+    func finish(amount:CGFloat, light:Bool) {
+        lightCap = light
+        sheen.isHidden = amount == 0
+        sheen.frame = bounds
+        sheen.colors = [UIColor.white.withAlphaComponent(amount * (light ? 0.94 : 0.30)).cgColor,
+                        UIColor.white.withAlphaComponent(amount * (light ? 0.28 : 0.05)).cgColor,
+                        UIColor.white.withAlphaComponent(0).cgColor,
+                        UIColor.white.withAlphaComponent(amount * (light ? 0.63 : 0.12)).cgColor]
+        sheen.locations = [0,0.12,0.78,1]
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowRadius = 0.8
+        layer.shadowOffset = CGSize(width:0,height:0.75)
+        layer.shadowOpacity = Float(amount) * (light ? 0.12 : 0.24)
+    }
     var pressed = false {
-        didSet { if oldValue != pressed { backgroundColor = pressed ? highlight : base } }
+        didSet {
+            guard oldValue != pressed else { return }
+            backgroundColor = pressed ? highlight : base
+            guard !UIAccessibility.isReduceMotionEnabled else { return }
+            let animation = CABasicAnimation(keyPath:"transform.scale")
+            animation.fromValue = pressed ? 1.0 : 0.94
+            animation.toValue = pressed ? 0.94 : 1.0
+            animation.duration = pressed ? 0.055 : 0.115
+            animation.fillMode = .forwards
+            animation.isRemovedOnCompletion = !pressed
+            layer.add(animation,forKey:"keyDepth")
+        }
     }
 
     override init(frame:CGRect) {
@@ -492,7 +521,9 @@ final class KeycapView: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         layer.cornerCurve = .continuous
-        layer.borderWidth = 0.65
+        layer.borderWidth = 0.55
+        sheen.cornerCurve = .continuous
+        layer.addSublayer(sheen)
         title.textAlignment = .center
         title.contentMode = .redraw
         title.layer.needsDisplayOnBoundsChange = true
@@ -510,6 +541,8 @@ final class KeycapView: UIView {
         let w = bounds.width
         let pill = key.kind == "pill_modifier" || key.kind == "action"
         layer.cornerRadius = pill ? min(w,h)/2 : min(7.5,h*0.22)
+        sheen.cornerRadius = layer.cornerRadius
+        layer.shadowPath = UIBezierPath(roundedRect:bounds,cornerRadius:layer.cornerRadius).cgPath
         layer.borderColor = palette.rimHighlight.cgColor
         switch key.kind {
         case "action": base = palette.actionFill
@@ -542,7 +575,7 @@ final class KeycapView: UIView {
         else if display.count > 2 { size = min(14,h*0.52) }
         else if key.kind == "digit_wide" { size = min(27,h*0.69) }
         else { size = min(21,min(h*0.68,w*0.76)) }
-        title.font = .systemFont(ofSize:size,weight:display.count > 2 ? .medium : .regular)
+        title.font = .systemFont(ofSize:size,weight:display.count > 2 || lightCap ? .medium : .regular)
         title.frame = bounds.insetBy(dx:1,dy:0)
         title.setNeedsDisplay()
     }
