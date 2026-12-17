@@ -11,6 +11,11 @@ struct SettingsPanel: View {
     @State private var notice = ""
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
+            if openEditor != nil {
+                ForEach(ControlGroup.allCases) { group in
+                    DisclosureGroup(group.rawValue) { Controls(profile:profile,group:group) }
+                }
+            }
             AppearanceSettings(profile:profile)
             HStack {
                 let strength = Binding<Double>(get:{ profile.value.hapticStrength ?? 0.6 },
@@ -24,6 +29,7 @@ struct SettingsPanel: View {
                     .font(.caption).monospacedDigit()
             }
             Button {
+                if profile.value.options.setup != .mine { profile.value.choose(.mine) }
                 if let openEditor { openEditor() } else { editing.toggle() }
             } label: {
                 Label("Customize keys",systemImage:"rectangle.3.group")
@@ -52,7 +58,7 @@ struct SettingsPanel: View {
             Toggle("Autocorrect",isOn:$profile.value.correct)
             Toggle("Swipe",isOn:$profile.value.swipe)
             Toggle("Learn words and word pairs locally",isOn:$profile.value.learn)
-            Text("Profiles stay separate. To edit keyboard words in the app, copy here, import in the app, edit, then copy and import back. This replaces the receiving profile. Copies include learned words and pairs.").font(.caption)
+            Text("Profiles stay separate. To edit keyboard words in the app, copy here, import in the app, edit, then copy and import back. This replaces the receiving profile. Copies include learned words, pairs and shortcuts.").font(.caption)
             if transfer {
                 HStack {
                     Button("Copy profile") {

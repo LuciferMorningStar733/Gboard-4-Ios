@@ -115,6 +115,7 @@ final class Integration: XCTestCase {
         canvas.page = .letters
         shot("Compact",height:248)
         board.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UIStackView }.first?.arrangedSubviews.first.map { ($0 as? UIButton)?.sendActions(for:.touchUpInside) }
+        board.selectForTest(.height)
         shot("Letters",height:280)
         tap("mode_symbols")
         shot("Symbols",height:280)
@@ -515,5 +516,70 @@ final class InlineReviewTests:XCTestCase {
         XCTAssertTrue(guess.first?.autoApply == true)
         XCTAssertFalse(Profile.validFix("Ameerpet","ameerpet"))
         XCTAssertFalse(Profile.validFix("hiiii","hi"))
+    }
+}
+
+final class RedlineTests:XCTestCase {
+    func testPresetsAndHeat() {
+        var p=Profile()
+        p.options.radius=12
+        p.choose(.phone)
+        let spec=LayoutSpec.loadBundled()
+        let collapsed=p.layout(spec)
+        XCTAssertFalse(collapsed.keys(for:.letters).contains{$0.kind=="digit"})
+        XCTAssertEqual(collapsed.keys(for:.symbols),spec.keys(for:.symbols))
+        p.choose(.mine)
+        XCTAssertEqual(p.options.radius,12)
+        XCTAssertEqual(p.layout(spec).keys(for:.letters),spec.keys(for:.letters))
+        XCTAssertFalse(p.options.allowsGlass(.serious))
+        p.options.warm=true
+        XCTAssertTrue(p.options.allowsGlass(.serious))
+        XCTAssertFalse(p.options.allowsGlass(.critical))
+        p.options.hue=0.75
+        p.resetStyle()
+        XCTAssertEqual(p.options.hue,0.75)
+    }
+    func testMapThresholdAndIsolation() throws {
+        var map=LocalCounts()
+        let tap=TapPoint(id:"char_d",x:0.55,y:0.12)
+        map.accept(Array(repeating:tap,count:29))
+        XCTAssertEqual(map.offset(space:false),.zero)
+        map.accept([tap])
+        XCTAssertEqual(map.offset(space:false).x,CGFloat(1)/3,accuracy:0.001)
+        XCTAssertEqual(map.offset(space:true),.zero)
+        let data=try JSONEncoder().encode(map)
+        XCTAssertEqual(try JSONDecoder().decode(LocalCounts.self,from:data).keys["char_d"]?.count,30)
+    }
+    @MainActor func testTypingOptions() throws {
+        let suite=UUID().uuidString
+        let defaults=UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let profile=LocalProfile(defaults)
+        profile.value.options.period=true
+        profile.value.options.undo=false
+        profile.value.options.click=true
+        profile.value.shortcuts=["omw":"on my way"]
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.testCanvas.canClick=true
+        XCTAssertTrue(board.testCanvas.enableInputClicksWhenVisible)
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func type(_ s:String) throws {
+            for ch in s {
+                let id=ch==" " ? "space" : "char_"+String(ch)
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            }
+        }
+        try type("omw  ")
+        XCTAssertEqual(doc.text,"on my way. ")
+        try type("teh ")
+        board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="backspace"}))
+        XCTAssertEqual(doc.text,"on my way. the")
+        let backup=StyleFile(profile.value)
+        XCTAssertTrue(profile.restore(backup.code))
+        XCTAssertNil(profile.value.shortcuts)
+        XCTAssertTrue(profile.value.options.period)
     }
 }

@@ -1,0 +1,178 @@
+import SwiftUI
+
+enum ControlGroup:String,CaseIterable,Identifiable {
+    case typing="Typing", layout="Size, shape, rows and keys", hold="Long press and gestures", emoji="Emoji", bar="Suggestion bar and toolbar", style="Keys and Liquid Glass", effects="Effects, sound and haptics", data="Statistics and diagnostics"
+    var id:String { rawValue }
+    var icon:String {
+        switch self {
+        case .typing:return "textformat"
+        case .layout:return "keyboard"
+        case .hold:return "hand.tap"
+        case .emoji:return "face.smiling"
+        case .bar:return "rectangle.split.3x1"
+        case .style:return "drop"
+        case .effects:return "waveform"
+        case .data:return "chart.bar"
+        }
+    }
+    var keywords:String {
+        switch self {
+        case .typing:return "autocorrect undo quick period capitalize learning"
+        case .layout:return "number row height hints radius corners keyboard setup"
+        case .hold:return "swipe typing delay symbol cursor space trackpad"
+        case .emoji:return "quick recent columns"
+        case .bar:return "menu left default toolbar ai copilot clipboard gif font"
+        case .style:return "dark light auto custom colour font glass edge heat clear frosted drawn native"
+        case .effects:return "sound click animations feedback popups"
+        case .data:return "where you tap taps heat map offset adaptive statistics diagnostics stalls reset"
+        }
+    }
+}
+
+struct Controls:View {
+    @ObservedObject var profile:LocalProfile
+    let group:ControlGroup
+    private var opt:Binding<Options>{ $profile.value.options }
+    var body:some View {
+        VStack(alignment:.leading,spacing:13) {
+            switch group {
+            case .typing:
+                Toggle("Autocorrect",isOn:$profile.value.correct)
+                Toggle("Revert autocorrect on Backspace",isOn:opt.undo)
+                Toggle("Quick period • double space",isOn:opt.period)
+                Toggle("Auto capitalize sentences",isOn:opt.capitalize)
+                Toggle("Learn words and pairs",isOn:$profile.value.learn)
+            case .layout:
+                Picker("Setup",selection:Binding(get:{profile.value.options.setup},set:{ profile.value.choose($0) })) {
+                    ForEach(Setup.allCases,id:\.self){ Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                Text("Mine restores your saved key arrangement and options. The iPhone preset keeps digits under ?123.").font(.caption)
+                Toggle("Number row on letters",isOn:opt.numberRow)
+                Toggle("Show alternate symbols",isOn:opt.hints)
+                Text("Corner radius  \(Int(profile.value.options.radius)) pt")
+                Slider(value:opt.radius,in:2...18,step:1)
+                Text("Key font  \(Int(profile.value.options.size)) pt")
+                Slider(value:opt.size,in:14...26,step:1)
+            case .hold:
+                Toggle("Swipe typing",isOn:$profile.value.swipe)
+                Toggle("Draw swipe trail",isOn:opt.trail)
+                Toggle("Hold Space to move cursor",isOn:opt.trackpad)
+                Toggle("Hold letters for symbols",isOn:opt.alternate)
+                Text("Hold delay  \(Int((profile.value.options.hold*1000).rounded())) ms")
+                Slider(value:opt.hold,in:0.22...0.85,step:0.01)
+                Text("With symbols off, hold supported letters for accents. Hold longer to cycle.").font(.caption)
+            case .emoji:
+                Toggle("Quick emoji • insert most recent",isOn:opt.quickEmoji)
+                Text("Hold the smiley to open the full picker. The globe stays available.").font(.caption)
+                Stepper("Columns  \(profile.value.options.emojiColumns)",value:opt.emojiColumns,in:6...10)
+                Button("Clear recent emoji",role:.destructive){ UserDefaults.standard.removeObject(forKey:"recentEmoji") }
+            case .bar:
+                Toggle("Show suggestions",isOn:opt.suggestions)
+                Toggle("Default toolbar at rest",isOn:opt.showBar)
+                Toggle("Menu button on left",isOn:opt.leftMenu)
+                Toggle("Keep AI visible while typing",isOn:opt.alwaysAI)
+                Toggle("Highlight best candidate",isOn:opt.highlight)
+                Text("Suggestion size  \(Int(profile.value.options.barSize)) pt")
+                Slider(value:opt.barSize,in:12...21,step:1)
+                ForEach(0..<3,id:\.self) { index in
+                    Picker("Tool \(index+1)",selection:Binding(get:{profile.value.options.tools[index]},set:{ tool in
+                        var o=profile.value.options
+                        if let other=o.tools.firstIndex(of:tool){ o.tools.swapAt(index,other) }
+                        else { o.tools[index]=tool }
+                        profile.value.options=o
+                    })) { ForEach(BoardTool.allCases,id:\.self){Text($0.rawValue).tag($0)} }
+                }
+            case .style:
+                Picker("Light and dark",selection:opt.mode) {
+                    ForEach(Mode.allCases,id:\.self){Text($0.rawValue).tag($0)}
+                }
+                Toggle("Native colours and font",isOn:opt.native)
+                Toggle("Custom key tint",isOn:opt.custom)
+                if profile.value.options.custom {
+                    Slider(value:opt.hue,in:0...1).tint(Color(hue:profile.value.options.hue,saturation:0.83,brightness:0.9))
+                    .accessibilityLabel("Tint hue")
+                }
+                Toggle("Liquid Glass keys",isOn:Binding(get:{profile.value.activeTheme.isGlass},set:{ on in
+                    let light=profile.value.activeTheme.isLight
+                    profile.value.theme = on ? (light ? .frost : .graphite) : (light ? .white : .dark)
+                    profile.value.glass=on
+                }))
+                Picker("Glass rendering",selection:opt.finish) {
+                    ForEach(Finish.allCases,id:\.self){ Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                Toggle("Glass edge",isOn:opt.edge)
+                Toggle("Keep glass when warm",isOn:opt.warm)
+                Text("Critical thermal state and accessibility preferences always disable transparency.").font(.caption)
+                Button("Reset style and effects",role:.destructive){ profile.value.resetStyle() }
+            case .effects:
+                Toggle("Key pop-ups",isOn:opt.popup)
+                Toggle("Press animation",isOn:opt.animations)
+                Toggle("Key click sounds",isOn:opt.click)
+                Text("iOS can suppress sound or vibration.").font(.caption)
+                Toggle("Key haptic feedback",isOn:Binding(get:{ (profile.value.hapticStrength ?? 0.6)>0 },set:{ profile.value.hapticStrength=$0 ? 0.6 : 0 }))
+                Slider(value:Binding(get:{profile.value.hapticStrength ?? 0.6},set:{profile.value.hapticStrength=$0}),in:0...1,step:0.1).accessibilityLabel("Haptic strength")
+            case .data:
+                Toggle("Local typing statistics",isOn:opt.stats)
+                Toggle("Adaptive tap map",isOn:opt.adapt)
+                Toggle("Measure main thread stalls",isOn:opt.diagnostics)
+                TapReport(profile:profile)
+            }
+        }.buttonStyle(.borderless)
+    }
+}
+
+struct TapReport:View {
+    @ObservedObject var profile:LocalProfile
+    @ObservedObject private var metrics=Metrics.shared
+    @State private var dots=false
+    private let layout=LayoutSpec.loadBundled()
+    private func offsetText(_ space:Bool)->String {
+        let p=metrics.value.offset(space:space)
+        return "\(Int((100*p.x).rounded()))% right, \(Int((100*p.y).rounded()))% down"
+    }
+    var body:some View {
+        let data=metrics.value
+        let keys=profile.value.layout(layout).keys(for:.letters).filter{$0.kind == "char" || $0.id=="space"}
+        VStack(alignment:.leading,spacing:10){
+            Text("Where you tap").font(.headline)
+            Picker("Display",selection:$dots){Text("Keys").tag(false);Text("Taps").tag(true)}.pickerStyle(.segmented)
+            Canvas { ctx,size in
+                let minY=keys.map(\.y).min() ?? 0
+                let h=size.height/(1-minY)
+                for (i,k) in keys.enumerated() {
+                    let r=k.rect(in:CGRect(x:0,y:0,width:size.width,height:h)).offsetBy(dx:0,dy:-minY*h)
+                    let cloud=data.keys[k.id] ?? TapCloud()
+                    let colour:[Color]=[.teal,.pink,.orange,.blue]
+                    ctx.stroke(Path(roundedRect:r,cornerRadius:4),with:.color(.gray.opacity(0.5)))
+                    if dots {
+                        for (bin,n) in cloud.bins {
+                            let x=r.midX+(CGFloat(bin%13)/10-0.6)*r.width
+                            let y=r.midY+(CGFloat(bin/13)/10-0.6)*r.height
+                            let d=min(8,3+sqrt(CGFloat(n)))
+                            ctx.fill(Path(ellipseIn:CGRect(x:x-d/2,y:y-d/2,width:d,height:d)),with:.color(colour[i%4].opacity(0.75)))
+                        }
+                    }
+                    let observed=r.offsetBy(dx:cloud.x*r.width,dy:cloud.y*r.height)
+                    if !dots { ctx.fill(Path(roundedRect:observed.insetBy(dx:1,dy:1),cornerRadius:4),with:.color(.teal.opacity(cloud.count>0 ? 0.75 : 0.12))) }
+                    if !dots || cloud.count>=5 {
+                        ctx.draw(Text(dots ? "+" : (k.id=="space" ? "␣":k.label)).font(.caption.bold()),at:CGPoint(x:observed.midX,y:observed.midY))
+                    }
+                }
+            }.frame(height:150)
+            Text("Accepted taps  \(data.letters.count + (data.keys["space"]?.count ?? 0))")
+            Text("Letters  "+offsetText(false))
+            Text("Space  "+offsetText(true))
+            Text("Each dot groups nearby taps. The cross appears after five samples. Correction adapts after 30 taps and stops at one third of a key. No tap order or text is stored in this map.").font(.caption)
+            Button("Reset tap map",role:.destructive){metrics.resetMap()}
+            Text("Typing statistics").font(.headline)
+            Text("\(data.taps) taps • \(data.words) words • \(data.swipes) swipes")
+            Text("\(data.corrections) corrections • \(data.undos) undone")
+            Text("Diagnostics").font(.headline)
+            Text("\(data.launches) sessions • \(data.stalls) stalls over 150 ms • \(Int(data.worst*1000)) ms worst delay")
+            Button("Reset counters",role:.destructive){
+                let keys=data.keys, letters=data.letters
+                metrics.value=LocalCounts();metrics.value.keys=keys;metrics.value.letters=letters;metrics.save()
+            }
+        }.font(.subheadline)
+    }
+}

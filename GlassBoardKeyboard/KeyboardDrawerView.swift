@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 enum KeyboardDrawerMode: Equatable {
+    case tools,personal,gif
     case fix
     case settings
     case none
@@ -22,6 +23,7 @@ enum EmojiCatalog {
 
 /// Unified Liquid Glass drawer host for Clipboard (Text + Images), Emoji/GIF, and Translate.
 struct KeyboardDrawerView: View {
+    let selectTool:(BoardTool)->Void
     let mode: KeyboardDrawerMode
     let hasFullAccess: Bool
     let clipboard: LocalClipboardStore
@@ -36,11 +38,12 @@ struct KeyboardDrawerView: View {
     let onToast: (String) -> Void
     let onClose: () -> Void
 
-    init(mode:KeyboardDrawerMode,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
+    init(mode:KeyboardDrawerMode,selectTool:@escaping(BoardTool)->Void,hasFullAccess:Bool,clipboard:LocalClipboardStore,profile:LocalProfile,
          opening:CursorStamp?,applyFix:@escaping (GeminiFixPreview,Bool)->Bool,
          testHaptic:@escaping () -> Void, applySettings:@escaping () -> Void, readyToInsert:@escaping () -> Bool,
          translateService:TranslateService,onInsertText:@escaping (String) -> Void,
          onToast:@escaping (String) -> Void,onClose:@escaping () -> Void) {
+        self.selectTool=selectTool
         self.mode = mode
         self.hasFullAccess = hasFullAccess
         self.clipboard = clipboard
@@ -118,6 +121,19 @@ struct KeyboardDrawerView: View {
             .padding(.top, 6)
 
             switch mode {
+            case .tools:
+                ScrollView {
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3)) {
+                        ForEach(BoardTool.allCases,id:\.self) { tool in
+                            Button { selectTool(tool) } label: {
+                                VStack { Image(systemName:tool.symbol); Text(tool.rawValue).font(.caption) }.frame(maxWidth:.infinity)
+                            }.buttonStyle(.bordered)
+                        }
+                    }.padding(.horizontal)
+                }
+            case .personal:
+                ScrollView { PersonalTools(profile:profile,access:hasFullAccess,insert:onInsertText).padding() }
+            case .gif: gifBody
             case .fix:
                 InlineFix(access:hasFullAccess,stamp:opening,current:readyToInsert,apply:applyFix,close:onClose)
             case .settings:
@@ -142,6 +158,9 @@ struct KeyboardDrawerView: View {
 
     private var drawerTitle: String {
         switch mode {
+        case .tools: return "Tools"
+        case .personal: return "Shortcuts and my info"
+        case .gif: return "GIFs"
         case .fix: return "AI Fix"
         case .settings: return "Keyboard settings"
         case .clipboard: return "Clipboard"
@@ -236,7 +255,7 @@ struct KeyboardDrawerView: View {
                 }
             }
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 6) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: profile.value.options.emojiColumns), spacing: 6) {
                     ForEach(categories[selectedEmojiTab].emojis, id: \.self) { emoji in
                         Button {
                             onInsertText(emoji)
@@ -301,7 +320,7 @@ struct KeyboardDrawerView: View {
                         endpoint = config.url.absoluteString
                         onToast("Loaded for this session")
                     }.disabled(working)
-                    Text(endpoint.isEmpty ? "Set up a private relay in GlassBoard. Direct keys stay in the app." : endpoint).font(.caption)
+                    Text(endpoint.isEmpty ? "Use the keyboard Gemini key saved in AI edits, or import your relay." : endpoint).font(.caption)
                     Button(working ? "Translating…" : "Send for translation") {
                         let service = translateService
                         service.gemini.isEnabled = true
@@ -317,7 +336,7 @@ struct KeyboardDrawerView: View {
                                 translateOutput = result
                             } catch { onToast(serviceMessage(error)) }
                         }
-                    }.disabled(working || !consent || translateStatus.isEmpty || !readyToInsert() || endpoint.isEmpty)
+                    }.disabled(working || !consent || translateStatus.isEmpty || !readyToInsert() )
                     if !translateOutput.isEmpty {
                         Text(translateOutput)
                         Button("Insert") {

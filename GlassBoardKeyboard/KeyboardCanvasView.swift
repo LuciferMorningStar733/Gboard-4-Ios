@@ -11,7 +11,29 @@ public protocol KeyboardCanvasDelegate: AnyObject {
 
 /// Raw multi-touch rollover UIView canvas for low-latency two-thumb bursts,
 /// keypress popups clamped inside extension bounds, repeat backspace, and glide-swipe capture.
-public final class KeyboardCanvasView: UIView {
+public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
+    var options = Options() { didSet { setNeedsLayout() } }
+    var lastTap:TapPoint?
+    var canClick=false
+    public var enableInputClicksWhenVisible:Bool { canClick && options.click }
+
+    func calibrated(_ point:CGPoint) -> KeySpec? {
+        guard let key=keyAt(point:point), page == .letters, options.adapt,
+              key.kind=="char" || key.id=="space" else { return keyAt(point:point) }
+        let r=key.rect(in:bounds)
+        let d=Metrics.shared.value.offset(space:key.id=="space")
+        guard d != .zero, let candidate=keyAt(point:CGPoint(x:point.x-d.x*r.width,y:point.y-d.y*r.height)),
+              candidate.kind=="char" || candidate.id=="space" else { return key }
+        return candidate
+    }
+    func deliver(_ key:KeySpec,at point:CGPoint) {
+        let r=key.rect(in:bounds)
+        if options.adapt && page == .letters {
+            lastTap=TapPoint(id:key.id,x:(point.x-r.midX)/max(1,r.width),y:(point.y-r.midY)/max(1,r.height))
+        }
+        delegate?.canvasDidTapKey(key)
+        lastTap=nil
+    }
     public weak var delegate: KeyboardCanvasDelegate?
 
     public var page: KeyboardPage = .letters { didSet { setNeedsLayout() } }
@@ -176,9 +198,10 @@ public final class KeyboardCanvasView: UIView {
     #endif
 
     private func armSpace(_ id:ObjectIdentifier,at point:CGPoint) {
+        guard options.trackpad else { return }
         spaceHold?.invalidate()
         cursorAnchor = point
-        let timer = Timer(timeInterval:0.32,repeats:false) { [weak self] _ in
+        let timer = Timer(timeInterval:max(0.22,options.hold-0.1),repeats:false) { [weak self] _ in
             guard let self, self.activeTouches.count == 1,
                   self.activeTouches[id]?.key.id == "space", !self.overlapping.contains(id) else { return }
             self.beginCursor(id)
@@ -240,10 +263,11 @@ public final class KeyboardCanvasView: UIView {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             guard cursorTouch == nil else { continue }
             let pt = touch.location(in: self)
-            guard let key = keyAt(point: pt) else { continue }
+            guard let key = calibrated(pt) else { continue }
             let id = ObjectIdentifier(touch)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
             activeTouches[id] = (key, pt, touch.timestamp, [norm])
+            if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
             pulse()
             order.append(id)
             if activeTouches.count > 1 {
@@ -316,10 +340,16 @@ public final class KeyboardCanvasView: UIView {
                 guard let self else { return }
                 if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key) {
                     self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs)
-                } else if durationMs >= 420, moved < 18, let options = Self.accentMap[entry.key.label] {
-                    let index = min(options.count-1,Int((durationMs-420)/280))
-                    self.delegate?.canvasDidLongPressKey(entry.key,accent:options[index])
-                } else { self.delegate?.canvasDidTapKey(entry.key) }
+                 } else if durationMs >= self.options.hold*1000, moved < 18, !multi {
+                    if entry.key.id == "mode_emoji" {
+                        self.delegate?.canvasDidLongPressKey(entry.key,accent:"")
+                    } else if self.options.alternate, let symbol=Options.symbols[entry.key.label] {
+                        self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
+                    } else if let choices=Self.accentMap[entry.key.label] {
+                        let index=min(choices.count-1,Int((durationMs-self.options.hold*1000)/280))
+                        self.delegate?.canvasDidLongPressKey(entry.key,accent:choices[index])
+                    } else { self.deliver(entry.key,at:entry.start) }
+                } else { self.deliver(entry.key,at:entry.start) }
             }
             flush()
         }
@@ -376,6 +406,7 @@ public final class KeyboardCanvasView: UIView {
                 let k = keys[index]
                 cap.frame = k.rect(in:bounds)
                 let shine = theme.isGlass && !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
+                cap.options=options
                 cap.finish(amount:shine ? CGFloat(glassStrength) : 0,light:theme.isLight)
                 cap.configure(k,display:displayLabel(for:k),shift:shiftState,palette:palette)
             }
@@ -403,7 +434,7 @@ public final class KeyboardCanvasView: UIView {
             return
         }
         // Keypress popup clamped strictly inside extension bounds
-        if let pk = popupKey, !UIAccessibility.isReduceMotionEnabled {
+        if options.popup, let pk = popupKey, !UIAccessibility.isReduceMotionEnabled {
             let r = pk.rect(in: bounds)
             let popW = max(r.width * 1.25, 42)
             let popH = r.height * 1.22
@@ -427,7 +458,7 @@ public final class KeyboardCanvasView: UIView {
         }
 
         // Swipe trail
-        if swipeTrail.count > 1 {
+        if options.trail && swipeTrail.count > 1 {
             ctx.saveGState()
             ctx.setStrokeColor((theme.isLight ? UIColor.systemBlue : UIColor(red:0.62,green:0.78,blue:1,alpha:0.9)).cgColor)
             ctx.setLineWidth(4.0)
@@ -481,6 +512,8 @@ private final class FeedbackOverlay: UIView {
 
 final class KeycapView: UIView {
     private(set) var keyID = ""
+    var options=Options()
+    let hint=UILabel()
     let title = UILabel()
     let icon = UIImageView()
     private var base = UIColor.clear
@@ -499,13 +532,13 @@ final class KeycapView: UIView {
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowRadius = 0.8
         layer.shadowOffset = CGSize(width:0,height:0.75)
-        layer.shadowOpacity = Float(amount) * (light ? 0.12 : 0.24)
+        layer.shadowOpacity = options.finish == .clear ? 0 : Float(amount) * (light ? 0.12 : 0.24)
     }
     var pressed = false {
         didSet {
             guard oldValue != pressed else { return }
             backgroundColor = pressed ? highlight : base
-            guard !UIAccessibility.isReduceMotionEnabled else { return }
+            guard options.animations, !UIAccessibility.isReduceMotionEnabled else { return }
             let animation = CABasicAnimation(keyPath:"transform.scale")
             animation.fromValue = pressed ? 1.0 : 0.94
             animation.toValue = pressed ? 0.94 : 1.0
@@ -530,6 +563,7 @@ final class KeycapView: UIView {
         title.adjustsFontSizeToFitWidth = true
         title.minimumScaleFactor = 0.65
         icon.contentMode = .scaleAspectFit
+        addSubview(hint)
         addSubview(title)
         addSubview(icon)
     }
@@ -540,7 +574,7 @@ final class KeycapView: UIView {
         let h = bounds.height
         let w = bounds.width
         let pill = key.kind == "pill_modifier" || key.kind == "action"
-        layer.cornerRadius = pill ? min(w,h)/2 : min(7.5,h*0.22)
+        layer.cornerRadius = pill ? min(w,h)/2 : min(CGFloat(options.radius),min(w,h)/2)
         sheen.cornerRadius = layer.cornerRadius
         layer.shadowPath = UIBezierPath(roundedRect:bounds,cornerRadius:layer.cornerRadius).cgPath
         layer.borderColor = palette.rimHighlight.cgColor
@@ -548,6 +582,19 @@ final class KeycapView: UIView {
         case "action": base = palette.actionFill
         case "modifier","pill_modifier","rail_op": base = palette.modifierFill
         default: base = palette.regularFill
+        }
+        layer.borderWidth = options.edge || UIAccessibility.isDarkerSystemColorsEnabled ? 0.55 : 0
+        hint.text = options.hints ? Options.symbols[key.label] : nil
+        hint.font = .systemFont(ofSize:min(10,h*0.27))
+        hint.textColor = palette.labelColor.withAlphaComponent(0.68)
+        hint.frame = CGRect(x:w-12,y:1,width:11,height:h*0.31)
+        if options.native {
+            base = lightCap ? .white : UIColor(white:0.31,alpha:1)
+        } else if options.custom {
+            base = UIColor(hue:options.hue,saturation:lightCap ? 0.22 : 0.62,brightness:lightCap ? 1 : 0.36,alpha:1)
+        }
+        if !sheen.isHidden && options.finish == .clear {
+            base=base.withAlphaComponent(lightCap ? 0.32 : 0.4)
         }
         highlight = palette.pressedFill
         backgroundColor = pressed ? highlight : base
@@ -574,7 +621,7 @@ final class KeycapView: UIView {
         if twoLines { size = min(13,h*0.37) }
         else if display.count > 2 { size = min(14,h*0.52) }
         else if key.kind == "digit_wide" { size = min(27,h*0.69) }
-        else { size = min(21,min(h*0.68,w*0.76)) }
+        else { size = min(options.native ? 23 : CGFloat(options.size),min(h*0.72,w*0.8)) }
         title.font = .systemFont(ofSize:size,weight:display.count > 2 || lightCap ? .medium : .regular)
         title.frame = bounds.insetBy(dx:1,dy:0)
         title.setNeedsDisplay()

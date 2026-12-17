@@ -1,0 +1,161 @@
+import SwiftUI
+import UIKit
+
+enum BoardTool:String,Codable,CaseIterable {
+    case clipboard = "Clipboard", ai = "AI edits", translate = "Translate", info = "My info", shortcuts = "Shortcuts", gif = "GIF", emoji = "Emoji", height = "Height", hide = "Dismiss"
+    var symbol:String {
+        switch self {
+        case .clipboard:return "doc.on.clipboard"
+        case .ai:return "sparkles"
+        case .translate:return "translate"
+        case .info:return "person.crop.rectangle"
+        case .shortcuts:return "bolt"
+        case .gif:return "photo.on.rectangle"
+        case .emoji:return "face.smiling"
+        case .height:return "arrow.up.and.down"
+        case .hide:return "keyboard.chevron.compact.down"
+        }
+    }
+}
+enum Finish:String,Codable,CaseIterable { case drawn = "Drawn", frosted = "Frosted", clear = "Clear" }
+enum Mode:String,Codable,CaseIterable { case theme = "Theme", auto = "Auto", light = "Light", dark = "Dark" }
+enum Setup:String,Codable,CaseIterable { case phone = "Like iPhone", board = "GlassBoard", mine = "Mine" }
+struct Options: Codable,Equatable {
+    var numberRow=true, period=false, capitalize=false, undo=true, popup=true, click=false
+    var hints=false, alternate=false, trackpad=true, trail=true, quickEmoji=false
+    var leftMenu=true, showBar=true, suggestions=true, alwaysAI=true, highlight=true
+    var animations=true, edge=true, warm=false, native=false, custom=false
+    var hold=0.42, radius=7.5, size=21.0, barSize=17.0
+    var emojiColumns=8, hue=0.56
+    var finish=Finish.frosted, mode=Mode.theme, setup=Setup.mine
+    var tools:[BoardTool] = [.clipboard,.ai,.translate]
+    var stats=false, adapt=false, diagnostics=false
+    var valid:Bool {
+        (0.22...0.85).contains(hold) && (2...18).contains(radius) && (14...26).contains(size)
+        && (12...21).contains(barSize) && (6...10).contains(emojiColumns) && (0...1).contains(hue)
+        && tools.count==3 && Set(tools).count==3
+    }
+    func allowsGlass(_ state:ProcessInfo.ThermalState) -> Bool {
+        state != .critical && (warm || state != .serious)
+    }
+    func theme(_ chosen:KeyboardTheme,dark:Bool) -> KeyboardTheme {
+        if mode == .theme { return chosen }
+        let night = mode == .auto ? dark : mode == .dark
+        if !night { return chosen.isGlass ? .frost : .white }
+        return chosen.isGlass ? (chosen.isLight ? .graphite : chosen) : .dark
+    }
+    static let symbols=Dictionary(uniqueKeysWithValues:zip(Array("qwertyuiopasdfghjklzxcvbnm").map(String.init),
+       ["%","`","~","=","[","]","<",">","{","}","@","#","₹","_","&","-","+","(",")","*","\"","'",":",";","!","?"]))
+}
+extension Profile {
+    var options:Options {
+        get { preferences ?? Options() }
+        set { preferences = newValue }
+    }
+    mutating func choose(_ setup:Setup) {
+        if setup == .mine {
+            if let saved = mine { preferences = saved }
+            options.setup = .mine
+            return
+        }
+        if options.setup == .mine { mine = options }
+        var next=options
+        next.setup=setup
+        next.numberRow=setup != .phone
+        next.hints=setup == .board
+        next.alternate=setup == .board
+        next.period=setup == .phone
+        next.capitalize=setup == .phone
+        next.showBar=setup == .board
+        next.radius=setup == .phone ? 6 : 7.5
+        next.size=setup == .phone ? 23 : 21
+        options=next
+    }
+    func layout(_ spec:LayoutSpec) -> LayoutSpec {
+        let configured = spec.arranged(options.setup == .mine ? customKeys : nil)
+        guard !options.numberRow else { return configured }
+        var pages = configured.pages
+        // Only the letters page collapses. Keep all digits available via ?123.
+        guard let source = pages["letters"] else { return configured }
+        let keys = source.keys.filter { $0.kind != "digit" }
+        guard let top = keys.map(\.y).min(), top>0.30 else { return configured }
+        let scale = (1-0.18)/(1-top)
+        let moved = keys.map { k in
+            KeySpec(id:k.id,label:k.label,kind:k.kind,x:k.x,y:0.18+(k.y-top)*scale,w:k.w,h:k.h*scale,cx:k.cx,cy:0.18+(k.cy-top)*scale)
+        }
+        pages["letters"] = PageSpec(inferred:false,note:nil,keys:moved)
+        return LayoutSpec(version:spec.version,referenceDevice:spec.referenceDevice,toolbarHeightRatio:spec.toolbarHeightRatio,toolbar:spec.toolbar,pages:pages)
+    }
+    var expansionValid:Bool {
+        (shortcuts ?? [:]).count <= 100 && (shortcuts ?? [:]).allSatisfy { Self.allowed($0.key) && !$0.value.isEmpty && $0.value.count<=256 }
+    }
+    mutating func resetStyle() {
+        let hue=options.hue
+        theme = .frost
+        glass = true
+        glassStrength = nil
+        hapticStrength = nil
+        var o=options
+        o.custom=false; o.native=false; o.edge=true; o.finish = .frosted; o.mode = .theme
+        o.hue=hue; o.size=21; o.barSize=17; o.radius=7.5; o.animations=true; o.click=false
+        o.highlight=true; o.warm=false; o.popup=true
+        options=o
+    }
+}
+
+struct TapPoint {
+    let id:String
+    let x:Double
+    let y:Double
+}
+struct TapCloud:Codable {
+    var bins:[Int:Int]=[:]
+    var count=0
+    var x=0.0, y=0.0
+    mutating func add(_ point:TapPoint) {
+        let dx=min(0.6,max(-0.6,point.x)), dy=min(0.6,max(-0.6,point.y))
+        count+=1
+        x+=(dx-x)/Double(min(200,count))
+        y+=(dy-y)/Double(min(200,count))
+        let i=Int(((dx+0.6)*10).rounded()), j=Int(((dy+0.6)*10).rounded())
+        bins[j*13+i,default:0]+=1
+    }
+}
+struct LocalCounts:Codable {
+    var taps=0, swipes=0, words=0, corrections=0, undos=0, stalls=0, launches=0
+    var worst=0.0
+    var keys:[String:TapCloud]=[:]
+    var letters=TapCloud()
+    mutating func accept(_ points:[TapPoint]) {
+        for p in points {
+            keys[p.id,default:TapCloud()].add(p)
+            if p.id != "space" { letters.add(p) }
+        }
+    }
+    func offset(space:Bool)->CGPoint {
+        let data = space ? keys["space"] ?? TapCloud() : letters
+        guard data.count>=30 else { return .zero }
+        return CGPoint(x:min(1.0/3,max(-1.0/3,data.x)),y:min(1.0/3,max(-1.0/3,data.y)))
+    }
+}
+final class Metrics:ObservableObject {
+    static let shared=Metrics()
+    private let key="gb.private.counts"
+    @Published var value:LocalCounts
+    private var scheduled=false
+    init(){
+        value=UserDefaults.standard.data(forKey:key).flatMap { try? JSONDecoder().decode(LocalCounts.self,from:$0) } ?? LocalCounts()
+    }
+    func schedule(){
+        guard !scheduled else { return }
+        scheduled=true
+        DispatchQueue.main.asyncAfter(deadline:.now()+2) { [weak self] in self?.save() }
+    }
+    func save(){
+        scheduled=false
+        UserDefaults.standard.set(try? JSONEncoder().encode(value),forKey:key)
+    }
+    func resetMap(){
+        value.keys=[:]; value.letters=TapCloud(); save()
+    }
+}

@@ -9,9 +9,71 @@ struct ContentView: View {
     @State private var editing: String?
     @State private var clips: [ClipboardSnippet] = []
     private let store = LocalClipboardStore()
-    var body: some View {
+    @State private var query=""
+    @AppStorage("host.appearance") private var look=0
+    private func matches(_ text:String)->Bool { query.isEmpty || text.localizedCaseInsensitiveContains(query) }
+    var body:some View {
+        TabView {
+            page("Typing","textformat",[.typing,.data],0)
+            page("Keyboard","keyboard",[.layout,.hold,.emoji,.bar],1)
+            page("Style","slider.horizontal.3",[.style,.effects],2)
+            page("Tools","wrench.and.screwdriver",[.bar],3)
+            page("GlassBoard","gearshape",[.data],4)
+        }.preferredColorScheme(look==0 ? nil : (look==1 ? .light : .dark))
+    }
+    private func page(_ title:String,_ icon:String,_ groups:[ControlGroup],_ index:Int)->some View {
         NavigationStack {
             Form {
+                if query.isEmpty && (index==1 || index==2) {
+                    Section { BoardPreview(profile:profile) }
+                }
+                if query.isEmpty && index==0 { intro }
+                if !query.isEmpty {
+                    if matches("My info email phone address shortcuts abbreviation") {
+                        NavigationLink("Shortcuts and my info") { Form { PersonalTools(profile:profile,access:true) } }
+                    }
+                    if matches("AI edits translation dictation API key Gemini DeepL speech") {
+                        NavigationLink("AI and voice") { Form { ManualAI() } }
+                    }
+                    if matches("Clipboard history snippets") { snippets }
+                    if matches("dictionary words pins") { dictionary }
+                    if matches("backup sync import privacy help guide tips support licenses") { support }
+                }
+                ForEach(query.isEmpty ? groups : ControlGroup.allCases) { group in
+                    if matches(group.keywords+" "+group.rawValue) {
+                        Section {
+                            DisclosureGroup {
+                                Controls(profile:profile,group:group)
+                            } label: { Label(group.rawValue,systemImage:group.icon) }
+                        }
+                    }
+                }
+                if (query.isEmpty && [0,1,2,3].contains(index)) || (!query.isEmpty && matches("profile transfer height size keys theme glass colour custom drag")) {
+                    Section("Profile and transfer") { SettingsPanel(profile:profile,transfer:true,apply:{}) }
+                }
+                if query.isEmpty && index==0 { dictionary }
+                if query.isEmpty && index==3 {
+                    Section("Keyboard tools") {
+                        NavigationLink("Shortcuts and my info") { Form { PersonalTools(profile:profile,access:true) }.navigationTitle("Quick insert") }
+                        NavigationLink("AI edits, translation and dictation") { Form { ManualAI() }.navigationTitle("AI and voice") }
+                    }
+                    snippets
+                }
+                if query.isEmpty && index==4 { support }
+            }.navigationTitle(title).searchable(text:$query,prompt:"Search settings")
+            .onAppear { clips=store.loadSnippets() }
+        }.tabItem { Label(title,systemImage:icon) }
+    }
+    @ViewBuilder private var support:some View {
+        Section("App appearance") {
+            Picker("Appearance",selection:$look) {
+                Text("Auto").tag(0);Text("Light").tag(1);Text("Dark").tag(2)
+            }.pickerStyle(.segmented)
+        }
+        Section("Back up settings") { Backup(profile:profile) }
+        HelpLinks()
+    }
+    @ViewBuilder private var intro:some View {
                 Section {
                     HStack(spacing:14) {
                         Image("Mark").resizable().scaledToFit().frame(width:60,height:60)
@@ -33,7 +95,8 @@ struct ContentView: View {
                     TextField("Type here", text:$sample,axis:.vertical).lineLimit(2...5)
                     TextField("Search field",text:$search).submitLabel(.search)
                 }
-                Section("Profile") { SettingsPanel(profile:profile,transfer:true,apply:{}) }
+    }
+    @ViewBuilder private var dictionary:some View {
                 Section("Learned and personal words") {
                     HStack {
                         TextField("Word",text:$entry).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -57,11 +120,16 @@ struct ContentView: View {
                         }.buttonStyle(.borderless)
                     }
                 }
+    }
+    @ViewBuilder private var snippets:some View {
                 Section("App snippets • tap to copy, then paste in your app") {
                     Button("Save playground text") { store.saveText(sample); clips = store.loadSnippets() }
+                    Button("Capture text or image") { _=store.captureSystemPasteboardOnTap(hasFullAccess:true);clips=store.loadSnippets() }
                     ForEach(clips) { clip in
                         HStack {
-                            Button(clip.text ?? "") { UIPasteboard.general.string = clip.text }
+                            if let image=store.thumbnail(clip) {
+                                Button { _=store.copyImageToPasteboard(clip,hasFullAccess:true) } label: { Image(uiImage:image).resizable().scaledToFit().frame(height:48) }
+                            } else { Button(clip.text ?? "") { UIPasteboard.general.string = clip.text } }
                             Spacer()
                             Button(clip.pinned ? "Unpin" : "Pin") { store.togglePin(id:clip.id); clips = store.loadSnippets() }
                             Button("Delete") { store.deleteItem(id:clip.id); clips = store.loadSnippets() }
@@ -69,8 +137,5 @@ struct ContentView: View {
                     }
                     Button("Clear snippets",role:.destructive) { store.clearAll(); clips = [] }
                 }
-                Section { NavigationLink("Gemini and translation") { Form { ManualAI() }.navigationTitle("AI Fix") } }
-            }.navigationTitle("GlassBoard").onAppear { clips = store.loadSnippets() }
-        }
     }
 }

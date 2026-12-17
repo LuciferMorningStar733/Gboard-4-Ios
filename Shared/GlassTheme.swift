@@ -43,6 +43,7 @@ private extension UIColor {
 struct GlassSurfaceBackdrop: View {
     var theme: KeyboardTheme
     var strength: Double
+    var finish:Finish = .frosted
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -53,11 +54,11 @@ struct GlassSurfaceBackdrop: View {
             if amount > 0 {
                 LinearGradient(colors:[Color(uiColor:theme.accent),.clear,Color(uiColor:theme.accent).opacity(0.6)],
                                startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.24 * amount)
-                if #available(iOS 26.0, *) {
+                if #available(iOS 26.0, *), finish != .drawn {
                     Rectangle().fill(.clear)
-                        .glassEffect(.regular.tint(Color(uiColor:theme.accent).opacity(0.10)),in:.rect)
+                        .glassEffect(finish == .clear ? .clear : .regular.tint(Color(uiColor:theme.accent).opacity(0.10)),in:.rect)
                         .opacity(amount)
-                } else {
+                } else if finish != .drawn {
                     Rectangle().fill(.ultraThinMaterial).opacity(amount)
                 }
                 Color(uiColor:theme.base).opacity((theme.isLight ? 0.10 : 0.28) * amount)

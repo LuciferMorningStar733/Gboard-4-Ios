@@ -36,6 +36,7 @@ struct InlineFix: View {
     @State private var service = GeminiFixService()
     @State private var enabled = false
     @State private var configured = false
+    @State private var action="Grammar"
     @State private var phrase = false
     @State private var running = false
     @State private var ticket = UUID()
@@ -62,7 +63,7 @@ struct InlineFix: View {
             defer { if generation == ticket { running = false } }
             do {
                 let request = GeminiFixRequest(snippet:sample,contextFingerprint:generation.uuidString)
-                let preview = try await service.requestFix(request)
+                let preview = try await service.requestFix(request,action:action)
                 guard generation == ticket else { return }
                 if preview.suggested == sample.trimmingCharacters(in:.whitespaces) { message = "No changes suggested."; return }
                 guard current(), preview.original == sample, preview.contextFingerprint == generation.uuidString,
@@ -80,10 +81,13 @@ struct InlineFix: View {
             VStack(alignment:.leading,spacing:10) {
                 if access {
                     if configured {
+                        Picker("Edit",selection:$action) {
+                            ForEach(["Grammar","Formal","Casual","Rephrase","Shorten"],id:\.self) { Text($0) }
+                        }.onChange(of:action) { _,_ in cancel(); enabled=false }
                         Picker("Send",selection:$phrase) {
                             Text("Last word").tag(false)
                             Text("Last phrase").tag(true)
-                        }.pickerStyle(.segmented).onChange(of:phrase) { _,_ in cancel() }
+                        }.pickerStyle(.segmented).onChange(of:phrase) { _,_ in cancel(); enabled=false }
                         if let sample = FixExcerpt.make(stamp,phrase:phrase) {
                             Text("Text to send").font(.caption).foregroundStyle(.secondary)
                             Text(verbatim:sample).font(.body).padding(8).background(.thinMaterial,in:RoundedRectangle(cornerRadius:10))
