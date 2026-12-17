@@ -7,12 +7,12 @@ public protocol KeyboardCanvasDelegate: AnyObject {
     func canvasDidRequestRepeatBackspace()
 }
 
-/// Raw multi-touch rollover UIView canvas for zero-latency two-thumb bursts,
+/// Raw multi-touch rollover UIView canvas for low-latency two-thumb bursts,
 /// keypress popups clamped inside extension bounds, repeat backspace, and glide-swipe capture.
 public final class KeyboardCanvasView: UIView {
     public weak var delegate: KeyboardCanvasDelegate?
 
-    public var page: KeyboardPage = .letters { didSet { setNeedsLayout(); setNeedsDisplay() } }
+    public var page: KeyboardPage = .letters { didSet { setNeedsLayout() } }
     public var swipeEnabled = true
     private var overlapping = Set<ObjectIdentifier>()
     private var order: [ObjectIdentifier] = []
@@ -25,6 +25,8 @@ public final class KeyboardCanvasView: UIView {
     }
     public override func layoutSubviews() {
         super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        layoutCaps()
         accessibilityElements = spec.keys(for:page).map { key in
             let item = AccessibleKey(accessibilityContainer:self)
             item.accessibilityTraits = .keyboardKey
@@ -35,11 +37,11 @@ public final class KeyboardCanvasView: UIView {
             return item
         }
     }
-    public var shiftState: Int = 0 { didSet { setNeedsDisplay() } } // 0=lower, 1=shift, 2=caps
-    public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsLayout(); setNeedsDisplay() } }
-    public var glassEnabled: Bool = true { didSet { setNeedsDisplay() } }
+    public var shiftState: Int = 0 { didSet { setNeedsLayout() } } // 0=lower, 1=shift, 2=caps
+    public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsLayout() } }
+    public var glassEnabled: Bool = true { didSet { setNeedsLayout() } }
 
-    private var spec: LayoutSpec { didSet { setNeedsLayout(); setNeedsDisplay() } }
+    private var spec: LayoutSpec { didSet { setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
     private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint])] = [:]
     private var backspaceTimer: Timer?
@@ -61,6 +63,12 @@ public final class KeyboardCanvasView: UIView {
     public init(spec: LayoutSpec) {
         self.spec = spec
         super.init(frame: .zero)
+        addSubview(feedback)
+        feedback.owner = self
+        feedback.isOpaque = false
+        feedback.backgroundColor = .clear
+        feedback.isUserInteractionEnabled = false
+        feedback.contentMode = .redraw
         isMultipleTouchEnabled = true
         isOpaque = false
         backgroundColor = .clear
@@ -107,7 +115,7 @@ public final class KeyboardCanvasView: UIView {
                 startBackspaceRepeat()
             }
         }
-        setNeedsDisplay()
+        refreshFeedback()
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -126,7 +134,7 @@ public final class KeyboardCanvasView: UIView {
                 }
             }
         }
-        if !swipeTrail.isEmpty { setNeedsDisplay() }
+        if !swipeTrail.isEmpty { feedback.setNeedsDisplay() }
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -157,7 +165,7 @@ public final class KeyboardCanvasView: UIView {
         }
         swipeTrail.removeAll()
         popupKey = nil
-        setNeedsDisplay()
+        refreshFeedback()
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -171,7 +179,7 @@ public final class KeyboardCanvasView: UIView {
         stopBackspaceRepeat()
         swipeTrail.removeAll()
         popupKey = nil
-        setNeedsDisplay()
+        refreshFeedback()
     }
 
     private func startBackspaceRepeat() {
@@ -187,55 +195,43 @@ public final class KeyboardCanvasView: UIView {
         backspaceTimer = nil
     }
 
-    // MARK: - Drawing
-    public override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let palette = KeycapPalette.resolved(glassEnabled: glassEnabled)
-        let activeIDs = Set(activeTouches.values.map(\.key.id))
+    // The extension can receive a temporary screen-sized frame before iOS
+    // settles on keyboard height. Never stretch one cached image of the keys.
+    private var caps: [KeycapView] = []
+    private let feedback = FeedbackOverlay()
 
-        for k in spec.keys(for: page) {
-            let r = k.rect(in: bounds)
-            let isPressed = activeIDs.contains(k.id)
-            let corner: CGFloat = (k.kind == "pill_modifier" || k.kind == "action") ? r.height * 0.5 : 8.0
-            let path = UIBezierPath(roundedRect: r, cornerRadius: corner)
-
-            let fill: UIColor
-            if isPressed {
-                fill = palette.pressedFill
-            } else if k.kind == "action" {
-                fill = palette.actionFill
-            } else if k.kind == "modifier" || k.kind == "pill_modifier" || k.kind == "rail_op" {
-                fill = palette.modifierFill
-            } else {
-                fill = palette.regularFill
-            }
-            fill.setFill()
-            path.fill()
-
-            palette.rimHighlight.setStroke()
-            path.lineWidth = 0.75
-            path.stroke()
-
-            let display = displayLabel(for: k)
-            if !display.isEmpty {
-                if display == "⌕", let symbol = UIImage(systemName:"magnifyingglass") {
-                    let side = min(r.height*0.56,r.width*0.60)
-                    symbol.withTintColor(.white,renderingMode:.alwaysOriginal).draw(in:CGRect(x:r.midX-side/2,y:r.midY-side/2,width:side,height:side))
-                    continue
-                }
-                let fontSize: CGFloat = display.contains("\n") ? min(13,r.height*0.38) :
-                    (display.count > 2 ? min(14,r.width/CGFloat(display.count)*1.45) : min(r.height*0.68,k.kind == "digit_wide" ? 27 : 21))
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: fontSize, weight: .regular),
-                    .foregroundColor: palette.labelColor
-                ]
-                let ns = display as NSString
-                let sz = ns.size(withAttributes: attrs)
-                let drawRect = CGRect(x: r.midX - sz.width / 2, y: r.midY - sz.height / 2, width: sz.width, height: sz.height)
-                ns.draw(in: drawRect, withAttributes: attrs)
-            }
+    private func layoutCaps() {
+        let keys = spec.keys(for:page)
+        let palette = KeycapPalette.resolved(glassEnabled:glassEnabled)
+        while caps.count < keys.count {
+            let cap = KeycapView(frame:.zero)
+            caps.append(cap)
+            insertSubview(cap,belowSubview:feedback)
         }
+        UIView.performWithoutAnimation {
+            for (index,cap) in caps.enumerated() {
+                cap.isHidden = index >= keys.count
+                guard index < keys.count else { continue }
+                let k = keys[index]
+                cap.frame = k.rect(in:bounds)
+                cap.configure(k,display:displayLabel(for:k),shift:shiftState,palette:palette)
+            }
+            feedback.frame = bounds
+            refreshFeedback()
+        }
+    }
 
+    private func refreshFeedback() {
+        let active = Set(activeTouches.values.map { $0.key.id })
+        for cap in caps where !cap.isHidden {
+            cap.pressed = active.contains(cap.keyID)
+        }
+        feedback.setNeedsDisplay()
+    }
+
+    fileprivate func drawFeedback() {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let palette = KeycapPalette.resolved(glassEnabled:glassEnabled)
         // Keypress popup clamped strictly inside extension bounds
         if let pk = popupKey, !UIAccessibility.isReduceMotionEnabled {
             let r = pk.rect(in: bounds)
@@ -305,5 +301,81 @@ private final class AccessibleKey: UIAccessibilityElement {
     override func accessibilityActivate() -> Bool {
         activate?()
         return true
+    }
+}
+
+private final class FeedbackOverlay: UIView {
+    weak var owner: KeyboardCanvasView?
+    override func draw(_ rect:CGRect) { owner?.drawFeedback() }
+}
+
+final class KeycapView: UIView {
+    private(set) var keyID = ""
+    let title = UILabel()
+    let icon = UIImageView()
+    private var base = UIColor.clear
+    private var highlight = UIColor.clear
+    var pressed = false {
+        didSet { if oldValue != pressed { backgroundColor = pressed ? highlight : base } }
+    }
+
+    override init(frame:CGRect) {
+        super.init(frame:frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.65
+        title.textAlignment = .center
+        title.contentMode = .redraw
+        title.layer.needsDisplayOnBoundsChange = true
+        title.adjustsFontSizeToFitWidth = true
+        title.minimumScaleFactor = 0.65
+        icon.contentMode = .scaleAspectFit
+        addSubview(title)
+        addSubview(icon)
+    }
+    required init?(coder:NSCoder) { fatalError("Programmatic keycaps only") }
+
+    func configure(_ key:KeySpec,display:String,shift:Int,palette:KeycapPalette) {
+        keyID = key.id
+        let h = bounds.height
+        let w = bounds.width
+        let pill = key.kind == "pill_modifier" || key.kind == "action"
+        layer.cornerRadius = pill ? min(w,h)/2 : min(7.5,h*0.22)
+        layer.borderColor = palette.rimHighlight.cgColor
+        switch key.kind {
+        case "action": base = palette.actionFill
+        case "modifier","pill_modifier","rail_op": base = palette.modifierFill
+        default: base = palette.regularFill
+        }
+        highlight = palette.pressedFill
+        backgroundColor = pressed ? highlight : base
+        let symbol:String?
+        switch keyID {
+        case "backspace": symbol = "delete.left"
+        case "mode_emoji": symbol = "face.smiling"
+        case "shift": symbol = shift == 2 ? "capslock.fill" : (shift == 1 ? "shift.fill" : "shift")
+        case "return_action": symbol = display == "⌕" ? "magnifyingglass" : (display == "↵" ? "return" : nil)
+        default: symbol = nil
+        }
+        let side = min(23,min(w*0.69,h*0.64))
+        icon.frame = CGRect(x:(w-side)/2,y:(h-side)/2,width:side,height:side)
+        icon.tintColor = palette.labelColor
+        icon.image = symbol.flatMap { UIImage(systemName:$0,withConfiguration:UIImage.SymbolConfiguration(pointSize:side,weight:.medium)) }
+        icon.isHidden = icon.image == nil
+        title.isHidden = !icon.isHidden
+        title.text = display
+        title.textColor = palette.labelColor
+        let twoLines = display.contains("\n")
+        title.numberOfLines = twoLines ? 2 : 1
+        title.adjustsFontSizeToFitWidth = !twoLines
+        let size:CGFloat
+        if twoLines { size = min(13,h*0.37) }
+        else if display.count > 2 { size = min(14,h*0.52) }
+        else if key.kind == "digit_wide" { size = min(27,h*0.69) }
+        else { size = min(21,min(h*0.68,w*0.76)) }
+        title.font = .systemFont(ofSize:size,weight:display.count > 2 ? .medium : .regular)
+        title.frame = bounds.insetBy(dx:1,dy:0)
+        title.setNeedsDisplay()
     }
 }

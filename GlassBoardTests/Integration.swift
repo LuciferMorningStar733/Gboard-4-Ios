@@ -212,3 +212,43 @@ final class LayoutEditorTests:XCTestCase {
         XCTAssertEqual(engine.decodeSwipeSync(points:path,durationMs:330).first?.word,"hello")
     }
 }
+
+final class ResizeTests:XCTestCase {
+    @MainActor func testTransientFullScreenToCompactWithoutTyping() throws {
+        let spec = LayoutSpec.loadBundled()
+        let canvas = KeyboardCanvasView(spec:spec)
+        for page in KeyboardPage.allCases {
+            canvas.page = page
+            for (width,height) in [(428,926),(428,248),(820,192),(428,344),(428,224),(428,248)] {
+                canvas.frame = CGRect(x:0,y:0,width:CGFloat(width),height:CGFloat(height))
+                canvas.layoutIfNeeded()
+                let caps = canvas.subviews.compactMap { $0 as? KeycapView }.filter { !$0.isHidden }
+                XCTAssertEqual(caps.count,spec.keys(for:page).count)
+                for (key,cap) in zip(spec.keys(for:page),caps) {
+                    XCTAssertEqual(cap.keyID,key.id)
+                    let rect = key.rect(in:canvas.bounds)
+                    XCTAssertEqual(cap.frame.midY,rect.midY,accuracy:0.01)
+                    XCTAssertEqual(cap.frame.midX,rect.midX,accuracy:0.01)
+                    XCTAssertEqual(cap.title.contentMode,.redraw)
+                    XCTAssertEqual(cap.icon.contentMode,.scaleAspectFit)
+                    XCTAssertEqual(cap.title.transform,.identity)
+                    XCTAssertEqual(cap.icon.bounds.height,cap.icon.bounds.width,accuracy:0.01)
+                    if height == 248 && key.id.hasPrefix("char_") {
+                        XCTAssertGreaterThanOrEqual(cap.title.font.pointSize,20)
+                    }
+                }
+            }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            let image = UIGraphicsImageRenderer(bounds:canvas.bounds,format:format).image { ctx in
+                UIColor(red:0.11,green:0.12,blue:0.15,alpha:1).setFill()
+                ctx.fill(canvas.bounds)
+                canvas.layer.render(in:ctx.cgContext)
+            }
+            let shot = XCTAttachment(image:image)
+            shot.name = "Resized canvas — " + page.rawValue
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+}
