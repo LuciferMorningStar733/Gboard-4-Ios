@@ -111,6 +111,7 @@ int main() {
         path.push_back(key_pt(w.back()));
         auto cands = eng.decode_swipe(path, 240.0, "", 3);
         if (!cands.empty() && cands[0].word == w) swipe_top1++;
+        else std::cerr << "Swipe miss " << w << " got " << (cands.empty() ? "(none)" : cands.front().word) << std::endl;
     }
     auto st1 = std::chrono::high_resolution_clock::now();
     double swipe_us = std::chrono::duration<double, std::micro>(st1 - st0).count() / swipe_targets.size();

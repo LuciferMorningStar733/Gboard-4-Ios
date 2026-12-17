@@ -481,7 +481,13 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         hits.push_back({e.word, score});
     }
 
-    std::sort(hits.begin(), hits.end(), [](const SwipeHit& a, const SwipeHit& b) { return a.score > b.score; });
+    // Duplicate letters collapse onto a single gesture point. When frequency
+    // and shape tie (e.g. yar/yaar), prefer the expanded spelling, then stable lexical order.
+    std::sort(hits.begin(), hits.end(), [](const SwipeHit& a, const SwipeHit& b) {
+        if (a.score != b.score) return a.score > b.score;
+        if (a.word.size() != b.word.size()) return a.word.size() > b.word.size();
+        return a.word < b.word;
+    });
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
         results.push_back({hits[i].word, hits[i].score, i == 0});
     }
