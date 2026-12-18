@@ -806,3 +806,92 @@ extension Integration {
         }
     }
 }
+
+final class LiquidGlassTests:XCTestCase {
+    @MainActor func testNativeLensesAndGeometry() throws {
+        guard #available(iOS 26.0,*) else {throw XCTSkip("Liquid Glass needs iOS 26")}
+        let spec=LayoutSpec.loadBundled()
+        let canvas=KeyboardCanvasView(spec:spec)
+        canvas.theme = .graphite
+        canvas.glassStrength=1
+        canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        canvas.layoutIfNeeded()
+        let plane=try XCTUnwrap(canvas.subviews.compactMap{$0 as? GlassKeyPlane}.first)
+        XCTAssertTrue(plane.effect is UIGlassContainerEffect)
+        XCTAssertFalse(plane.isUserInteractionEnabled)
+        for finish in [Finish.clear,.frosted] {
+            canvas.options.finish=finish
+            for page in KeyboardPage.allCases {
+                canvas.page=page
+                for size in [CGSize(width:428,height:248),CGSize(width:820,height:192),CGSize(width:428,height:344)] {
+                    canvas.frame=CGRect(origin:.zero,size:size)
+                    canvas.layoutIfNeeded()
+                    let keys=spec.keys(for:page)
+                    XCTAssertEqual(plane.lenses.count,keys.count+1)
+                    for (key,lens) in zip(keys,plane.lenses){
+                        XCTAssertTrue(lens.effect is UIGlassEffect)
+                        let frame=key.rect(in:canvas.bounds)
+                        XCTAssertEqual(lens.frame.midX,frame.midX,accuracy:0.01)
+                        XCTAssertEqual(lens.frame.midY,frame.midY,accuracy:0.01)
+                        XCTAssertEqual(canvas.keyAt(point:CGPoint(x:frame.midX,y:frame.midY))?.id,key.id)
+                    }
+                    let before=plane.lenses
+                    canvas.shiftState=1
+                    canvas.layoutIfNeeded()
+                    XCTAssertTrue(zip(before,plane.lenses).allSatisfy{$0.0 === $0.1})
+                }
+            }
+        }
+        canvas.glassStrength=0
+        canvas.layoutIfNeeded()
+        XCTAssertNil(plane.superview)
+        canvas.glassStrength=1
+        canvas.options.finish = .drawn
+        canvas.layoutIfNeeded()
+        XCTAssertFalse(canvas.usesSystemGlass)
+        canvas.options.finish = .clear
+        canvas.theme = .dark
+        canvas.layoutIfNeeded()
+        XCTAssertFalse(canvas.usesSystemGlass)
+    }
+
+    @MainActor func testWindowGlassPreview() async throws {
+        guard #available(iOS 26.0,*) else {throw XCTSkip("Needs iOS 26")}
+        let name=UUID().uuidString
+        let defaults=UserDefaults(suiteName:name)!
+        defer {defaults.removePersistentDomain(forName:name)}
+        let profile=LocalProfile(defaults)
+        let scene=try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.first)
+        let window=UIWindow(windowScene:scene)
+        let root=UIViewController()
+        window.rootViewController=root
+        window.windowLevel = .alert
+        window.isHidden=false
+        defer {window.isHidden=true}
+        for theme in [KeyboardTheme.graphite,.frost] {
+            profile.value.theme=theme
+            profile.value.options.finish = theme.isLight ? .frosted : .clear
+            profile.value.glassStrength=1
+            root.view.backgroundColor=theme.base
+            let board=KeyboardViewController()
+            board.testProxy=Document()
+            board.useTestDefaults(defaults)
+            root.addChild(board)
+            board.view.frame=CGRect(x:0,y:200,width:428,height:248)
+            root.view.addSubview(board.view)
+            board.didMove(toParent:root)
+            root.view.layoutIfNeeded()
+            try await Task.sleep(nanoseconds:650_000_000)
+            let image=UIGraphicsImageRenderer(bounds:board.view.bounds).image { _ in
+                root.view.drawHierarchy(in:root.view.bounds.offsetBy(dx:0,dy:-200),afterScreenUpdates:true)
+            }
+            let item=XCTAttachment(image:image)
+            item.name="Window preview "+theme.rawValue
+            item.lifetime = .keepAlways
+            add(item)
+            board.willMove(toParent:nil)
+            board.view.removeFromSuperview()
+            board.removeFromParent()
+        }
+    }
+}

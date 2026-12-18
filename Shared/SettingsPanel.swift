@@ -99,9 +99,10 @@ private struct AppearanceSettings: View {
     @ObservedObject var profile:LocalProfile
     @Environment(\.accessibilityReduceTransparency) var reduced
     @Environment(\.colorSchemeContrast) var contrast
+    @Environment(\.colorScheme) var scheme
 
     var body: some View {
-        let theme = profile.value.activeTheme
+        let theme = profile.value.options.theme(profile.value.activeTheme,dark:scheme == .dark)
         let amount = profile.value.amount
         let colors = KeycapPalette.resolved(theme:theme,strength:amount)
         VStack(alignment:.leading,spacing:6) {
@@ -115,6 +116,23 @@ private struct AppearanceSettings: View {
                     Text(option.rawValue).tag(option)
                 }
             }.pickerStyle(.menu)
+            Group {
+                if #available(iOS 26.0,*),theme.isGlass,amount>0,!reduced,contrast != .increased,
+                   profile.value.options.finish != .drawn,profile.value.options.allowsGlass(ProcessInfo.processInfo.thermalState) {
+                    GlassEffectContainer(spacing:0) {
+                        HStack(spacing:5) {
+                            ForEach(["Q","W","E","R","T","↵"],id:\.self) { label in
+                                Text(label).font(.system(size:18,weight:.medium))
+                                    .foregroundStyle(Color(uiColor:theme.ink))
+                                    .frame(maxWidth:.infinity,minHeight:33)
+                                    .background(Color(uiColor:label=="↵" ? colors.actionFill : colors.regularFill).opacity(1-amount))
+                                    .glassEffect(profile.value.options.finish == .clear ? .clear : .regular,
+                                                 in:.rect(cornerRadius:profile.value.options.radius))
+                            }
+                        }
+                    }
+                    .environment(\.colorScheme,theme.isLight ? .light : .dark)
+                } else {
             HStack(spacing:5) {
                 ForEach(["Q","W","E","R","T","↵"],id:\.self) { label in
                     Text(label).font(.system(size:18,weight:.medium))
@@ -124,8 +142,10 @@ private struct AppearanceSettings: View {
                         .overlay(RoundedRectangle(cornerRadius:7).stroke(Color(uiColor:colors.rimHighlight),lineWidth:0.75))
                 }
             }
+                }
+            }
             .padding(7)
-            .background(GlassSurfaceBackdrop(theme:theme,strength:amount))
+            .background(GlassSurfaceBackdrop(theme:theme,strength:amount,finish:profile.value.options.finish))
             .clipShape(RoundedRectangle(cornerRadius:12))
             .accessibilityHidden(true)
             if theme.isGlass {

@@ -353,6 +353,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
         applyProfile()
         NotificationCenter.default.addObserver(self,selector:#selector(refreshMaterial),name:ProcessInfo.thermalStateDidChangeNotification,object:nil)
+        for event in [UIAccessibility.reduceTransparencyStatusDidChangeNotification,UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self,selector:#selector(refreshMaterial),name:event,object:nil)
+        }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller:KeyboardViewController, _:UITraitCollection) in
             controller.refreshMaterial()
         }
@@ -572,6 +575,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         stack.backgroundColor = UIColor.white.withAlphaComponent(amount * (style.isLight ? 0.52 : 0.13))
         stack.layer.borderColor = UIColor.white.withAlphaComponent(amount*(style.isLight ? 0.92 : 0.28)).cgColor
         stack.layer.borderWidth = amount > 0 ? 0.65 : 0
+        if canvasView.usesSystemGlass {
+            stack.layer.borderWidth=0
+            stack.backgroundColor = .clear
+        }
         toolbarContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: toolbarContainer.topAnchor, constant: 4),

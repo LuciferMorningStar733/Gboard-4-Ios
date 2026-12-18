@@ -100,7 +100,8 @@ struct Controls:View {
                 Picker("Glass rendering",selection:opt.finish) {
                     ForEach(Finish.allCases,id:\.self){ Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
-                Toggle("Glass edge",isOn:opt.edge)
+                if profile.value.options.finish == .drawn { Toggle("Glass edge",isOn:opt.edge) }
+                else {Text("iOS draws the glass edges. Clear lets more colour through.").font(.caption)}
                 Toggle("Keep glass when warm",isOn:opt.warm)
                 Text("Critical thermal state and accessibility preferences always disable transparency.").font(.caption)
                 Button("Reset style and effects",role:.destructive){ profile.value.resetStyle() }

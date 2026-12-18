@@ -49,23 +49,28 @@ struct GlassSurfaceBackdrop: View {
 
     var body: some View {
         let amount = theme.isGlass && !reduceTransparency && contrast != .increased ? strength : 0
+        let light = theme.isLight
+        let clear = finish == .clear
+        let base = Color(uiColor:theme.base)
+        let accent = Color(uiColor:theme.accent)
         ZStack {
-            Color(uiColor:theme.base).opacity(1 - 0.91 * amount)
+            // Keep one unglazed field behind the grouped lenses. The system
+            // keyboard backdrop can be uniform, so supply local colour and light.
+            base.opacity(1 - (clear ? 0.72 : 0.55) * amount)
             if amount > 0 {
-                RadialGradient(colors:[Color(uiColor:theme.accent).opacity(0.20*amount),.clear],
-                               center:.bottomTrailing,startRadius:0,endRadius:235)
-                RadialGradient(colors:[Color.indigo.opacity(0.12*amount),.clear],
-                               center:.topLeading,startRadius:0,endRadius:190)
-                LinearGradient(colors:[Color(uiColor:theme.accent),.clear,Color(uiColor:theme.accent).opacity(0.6)],
-                               startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.24 * amount)
-                if #available(iOS 26.0, *), finish != .drawn {
-                    Rectangle().fill(.clear)
-                        .glassEffect(finish == .clear ? .clear : .regular.tint(Color(uiColor:theme.accent).opacity(0.10)),in:.rect)
-                        .opacity(amount)
+                if #available(iOS 26.0, *) {
+                    // The glass lives on the controls, never glass over glass.
+                    Color.clear
                 } else if finish != .drawn {
-                    Rectangle().fill(.ultraThinMaterial).opacity(amount)
+                    Rectangle().fill(.ultraThinMaterial)
                 }
-                Color(uiColor:theme.base).opacity((theme.isLight ? 0.10 : 0.28) * amount)
+                RadialGradient(colors:[accent.opacity((light ? 0.56 : 0.49)*amount),.clear],
+                               center:UnitPoint(x:0.95,y:0.92),startRadius:0,endRadius:234)
+                RadialGradient(colors:[Color.indigo.opacity((light ? 0.26 : 0.29)*amount),.clear],
+                               center:UnitPoint(x:0.08,y:0.02),startRadius:0,endRadius:193)
+                LinearGradient(colors:[.clear,Color.white.opacity((light ? 0.44 : 0.09)*amount),.clear],
+                               startPoint:.topLeading,endPoint:.bottomTrailing)
+                base.opacity((light ? 0.09 : 0.30)*amount)
             }
         }
         .environment(\.colorScheme,theme.isLight ? .light : .dark)
