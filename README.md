@@ -107,3 +107,12 @@ The regression trace in Tests/glide.cpp approximates visible bends, without touc
 The swipe trail and decoder now share a movement and timing gate. Nearby taps raise the threshold for a single stroke. Two overlapping touches cancel the trail immediately. A deliberate short swipe may need a longer hold. This does not add a timer to normal tap insertion.
 
 The approved release branch glassboard-audit-taps-132 publishes successful, version-increased device builds after hosted tests. Other branches do not publish. Add https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/glassboard-ota/source.json once in SideStore or use GlassBoard → GlassBoard → Add GlassBoard to SideStore. A manual install may need to be updated through the source once. Keep Extensions and continue signing refreshes. The host links to SideStore. No code is downloaded by the keyboard.
+
+### 1.4.0 • Typing and tools
+
+* In the host Keyboard tab, pick a full-width portrait QWERTY screenshot. Mark Q, P, A, Z and Space. The preview fits the horizontal pitch, row offsets and a bounded overall height for a 428-point portrait display. It preserves the number row, toolbar and standard bottom controls. Use Apply and copy, then the keyboard gear → Import profile with Full Access within two minutes. Only geometry transfers. Reset screenshot geometry in the gear if needed.
+* Drag Delete left to preview up to eight words, reverse before lifting to reduce or cancel, then release to commit. Ordinary Delete still undoes corrections. Enable downward symbol flicks in Long press and gestures. They are suppressed in rapid bursts. Adjust cursor step there too. A smaller step moves faster.
+* Enable Quiet toolbar to hide idle actions. Tools and Settings stay available. Enhance → My voice uses only the selected text for the approved Gemini request.
+* Mixed prediction supplements English with common Roman Telugu and Hinglish words and short transitions. This is a starter vocabulary, without script conversion. Disable under Typing.
+* Clipboard supports local search of text, folder and media type. Hold a clip to file it. Expiry applies at the next access to unpinned clips. Image contents are not indexed. Pasteboard access still requires Full Access.
+* Open the number pad, then the function icon. The scratch calculator applies multiplication and division before addition and subtraction. Percent divides an operand by 100. Insert commits only the result and checks the cursor.

@@ -92,7 +92,7 @@ struct Backup:View {
 struct HelpLinks:View {
     var body:some View {
         Section("GlassBoard • Redline") {
-            DisclosureGroup("What’s new") { Text("Rapid taps now have stronger swipe protection. Add the SideStore source under GlassBoard for future updates.") }
+            DisclosureGroup("What’s new") { Text("Match a screenshot under Keyboard. Try drag-to-delete, flick symbols, cursor speed and Quiet toolbar from the gear. Open the number pad and tap ƒ for calculations. Hold a clipboard item to move it.") }
             DisclosureGroup("Guide and tips") {
                 Text("Add GlassBoard in Settings → General → Keyboard → Keyboards. Hold the globe to switch. Hold Space to move the cursor. Open the grid for tools. Use the system mic for dictation. Secure fields and some apps require Apple’s keyboard.")
             }

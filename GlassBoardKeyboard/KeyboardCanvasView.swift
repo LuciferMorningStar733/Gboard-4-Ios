@@ -5,6 +5,7 @@ public protocol KeyboardCanvasDelegate: AnyObject {
     func canvasDidCommitSwipe(points: [CGPoint], durationMs: Double)
     func canvasDidLongPressKey(_ key: KeySpec, accent: String)
     func canvasDidRequestRepeatBackspace()
+    func canvasDeleteDrag(_ count:Int, commit:Bool)
     func canvasCursorBegan()
     func canvasCursorMoved(columns:Int,lines:Int)
 }
@@ -53,6 +54,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             spaceHold?.invalidate()
             if let id = cursorTouch { endSpace(id) }
             stopBackspaceRepeat()
+            draggedDelete=nil
             previousDown = nil
             activeTouches.removeAll()
             overlapping.removeAll()
@@ -79,6 +81,14 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         impact?.prepare()
     }
 
+    private var draggedDelete:ObjectIdentifier?
+    private var repeatingDelete=false
+    func flick(_ key:KeySpec,dx:CGFloat,dy:CGFloat,ms:Double,burst:Bool)->String? {
+        guard options.flickSymbols==true,!burst,page == .letters,key.kind=="char",
+              (60...175).contains(ms),dy>bounds.height*0.098,dy<bounds.height*0.23,
+              abs(dx)<bounds.width*0.033 else {return nil}
+        return Options.symbols[key.label]
+    }
     private var previousDown: TimeInterval?
     func beginsInBurst(at now:TimeInterval) -> Bool {
         defer { previousDown=now }
@@ -242,10 +252,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     func dragCursor(to p:CGPoint) {
         guard cursorTouch != nil else { return }
-        let dx = Int((p.x-cursorAnchor.x)/6)
+        let pitch=CGFloat(options.cursorStep ?? 6)
+        let dx = Int((p.x-cursorAnchor.x)/pitch)
         let dy = Int((p.y-cursorAnchor.y)/32)
         if dx != 0 || dy != 0 {
-            cursorAnchor.x += CGFloat(dx)*6
+            cursorAnchor.x += CGFloat(dx)*pitch
             cursorAnchor.y += CGFloat(dy)*32
             delegate?.canvasCursorMoved(columns:dx,lines:dy)
         }
@@ -298,8 +309,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
 
             if key.id == "backspace" {
-                pending[id] = { [weak self] in self?.delegate?.canvasDidTapKey(key) }
-                flush()
+                repeatingDelete=false
+                draggedDelete=nil
+                delegate?.canvasDeleteDrag(-1,commit:false)
                 startBackspaceRepeat()
             }
         }
@@ -314,6 +326,16 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 let p = touch.location(in:self)
                 if cursorTouch == id { dragCursor(to:p) }
                 else { cursorAnchor = p }
+                continue
+            }
+            if entry.key.id=="backspace" {
+                let dx=entry.start.x-touch.location(in:self).x
+                if options.deleteDrag != false,!repeatingDelete,!overlapping.contains(id),
+                   dx>=28 || draggedDelete==id {
+                    draggedDelete=id
+                    stopBackspaceRepeat()
+                    delegate?.canvasDeleteDrag(min(8,max(0,Int(dx/28))),commit:false)
+                }
                 continue
             }
             let samples = event?.coalescedTouches(for:touch) ?? [touch]
@@ -351,6 +373,15 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             if entry.key.id == "backspace" {
                 stopBackspaceRepeat()
+                let count=min(8,max(0,Int((entry.start.x-touch.location(in:self).x)/28)))
+                let drag=draggedDelete==id
+                let repeated=repeatingDelete
+                draggedDelete=nil
+                pending[id] = { [weak self] in
+                    if drag {self?.delegate?.canvasDeleteDrag(multi ? 0 : count,commit:true)}
+                    else if !repeated {self?.delegate?.canvasDidTapKey(entry.key)}
+                }
+                flush()
                 continue
             }
             let durationMs = (touch.timestamp - entry.startTime) * 1000.0
@@ -361,7 +392,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let path = entry.path + [end]
             pending[id] = { [weak self] in
                 guard let self else { return }
-                if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
+                if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
+                    self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
+                } else if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
                     self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs)
                  } else if durationMs >= self.options.hold*1000, moved < 18, !multi {
                     if entry.key.id == "mode_emoji" {
@@ -384,6 +417,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) { let id = ObjectIdentifier(touch)
             if activeTouches[id]?.key.id == "space" { endSpace(id) }
+            if activeTouches[id]?.key.id=="backspace" {
+                draggedDelete=nil
+                delegate?.canvasDeleteDrag(0,commit:true)
+            }
             activeTouches.removeValue(forKey:id)
             overlapping.remove(id)
             order.removeAll { $0 == id }
@@ -399,7 +436,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     private func startBackspaceRepeat() {
         stopBackspaceRepeat()
         backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
-            self?.delegate?.canvasDidRequestRepeatBackspace()
+            guard let self, self.activeTouches.count==1,let id=self.activeTouches.keys.first,
+                  self.activeTouches[id]?.key.id=="backspace",!self.overlapping.contains(id) else {return}
+            self.repeatingDelete=true
+            self.delegate?.canvasDidRequestRepeatBackspace()
         }
         backspaceTimer?.fireDate = Date().addingTimeInterval(0.42)
     }

@@ -1,0 +1,107 @@
+import SwiftUI
+
+enum MixedWords {
+    static let groups = [
+        "haan nahi yaar bhai chalo jaldi kaiku nakko kirrak mast kya haal hai theek ho tum kal milte hain abhi aaj ghar pe aa raha hoon kahan kab kaise acha accha karo karna karte mujhe bhi chai piyenge baad mein bolo batao chal fir phir se thoda tumhara",
+        "nenu nuvvu meeru manam naaku neeku ikkada ekkada ela unnaru unnava undi unnanu emaindi entha em chestunnav chestunna bagunnara bagunnanu baagundi vastunna vasthunna vastava veldam cheppu cheppandi raava sare kada avunu kaadu ledu andi anna akka thammudu bava repu ivala inka aina enduku chala ippudu kavali tinava tinnava podam raa vaddhu kaluddam chuddam",
+        "Ameerpet Sanathnagar Hyderabad Balanagar Kondapur Kukatpally Gachibowli Madhapur Secunderabad Begumpet Miyapur biryani dosa tiffin metro office meeting call lunch dinner tonight tomorrow"
+    ]
+    static let words=groups.joined(separator:" ").split(separator:" ").map(String.init)
+    static let keep=Set(words.map{$0.lowercased()})
+    static let pairs:[String:[String]]=[
+        "ela":["unnaru","unnava"],"em":["chestunnav","chestunna"],"nenu":["vastunna","ikkada"],
+        "nuvvu":["ekkada","ela"],"ekkada":["unnava","meet"],"repu":["meeting","kaluddam","office"],
+        "ivala":["office","lunch"],"office":["ki","mein","lo"],"meeting":["undi","hai","at"],
+        "kya":["haal","hai"],"kaise":["ho","hain"],"kal":["milte","office"],"milte":["hain","hai"],
+        "chalo":["yaar","bhai","Ameerpet"],"bhai":["kal","repu","call"],"metro":["station","lo"],
+        "ghar":["pe","ja"],"aa":["raha","ja"],"raha":["hoon","hai"],"haan":["bhai","yaar"]]
+    static func candidates(_ previous:String,_ prefix:String)->[String] {
+        let contextual=pairs[previous.lowercased()] ?? []
+        if prefix.isEmpty {return contextual}
+        let p=prefix.lowercased()
+        return (contextual + (p.count>=2 ? words : [])).filter{$0.lowercased().hasPrefix(p) && $0.lowercased() != p}
+    }
+}
+
+enum WordDrag {
+    static func suffix(_ before:String, count:Int)->String {
+        var rest=before[...]
+        for _ in 0..<min(8,max(0,count)) {
+            while rest.last==" " || rest.last=="\t" {rest=rest.dropLast()}
+            guard let last=rest.last,!last.isNewline else {break}
+            while let c=rest.last,!c.isWhitespace {rest=rest.dropLast()}
+        }
+        if rest.isEmpty && before.count>=96 {return ""}
+        return String(before[rest.endIndex...])
+    }
+}
+
+enum PocketMath {
+    static func solve(_ text:String)->String? {
+        let a=Array(text)
+        guard !a.isEmpty,a.count<=60 else {return nil}
+        var i=0
+        func number()->Decimal? {
+            let start=i
+            if i<a.count && a[i]=="-" {i+=1}
+            var dot=false,digits=0
+            while i<a.count {
+                if a[i].isNumber {digits+=1}
+                else if a[i]=="." && !dot {dot=true}
+                else {break}
+                i+=1
+            }
+            guard digits>0, digits<=18, var n=Decimal(string:String(a[start..<i]),locale:Locale(identifier:"en_US_POSIX")) else {return nil}
+            if i<a.count && a[i]=="%" {n/=100;i+=1}
+            return n
+        }
+        guard var term=number() else {return nil}
+        var sum=Decimal.zero
+        while i<a.count {
+            let op=a[i];i+=1
+            guard let n=number() else {return nil}
+            switch op {
+            case "+":sum+=term;term=n
+            case "-":sum+=term;term = -n
+            case "*":term*=n
+            case "/":guard n != 0 else {return nil};term/=n
+            default:return nil
+            }
+        }
+        var result=sum+term,rounded=Decimal.zero
+        guard !result.isNaN else {return nil}
+        NSDecimalRound(&rounded,&result,10,.plain)
+        return NSDecimalNumber(decimal:rounded).stringValue
+    }
+}
+
+struct PocketPad:View {
+    let insert:(String)->Void
+    let close:()->Void
+    @State private var expr=""
+    @State private var warn=false
+    var body:some View {
+        VStack(spacing:4){
+            HStack {
+                Button("Close",action:close)
+                Spacer()
+                Text(warn ? "Check expression" : expr.isEmpty ? "0" : expr).font(.headline.monospacedDigit()).lineLimit(1).truncationMode(.head)
+                Spacer()
+                Button("Insert"){if let result=PocketMath.solve(expr){insert(result)}else{warn=true}}.buttonStyle(.borderedProminent)
+            }
+            ForEach(["789/⌫","456*C","123-","0.%+="],id:\.self){ row in
+                HStack(spacing:4){
+                    ForEach(Array(row),id:\.self){ c in
+                        Button {
+                            warn=false
+                            if c=="C" {expr=""}
+                            else if c=="⌫" {expr=String(expr.dropLast())}
+                            else if c=="=" {if let result=PocketMath.solve(expr){expr=result}else{warn=true}}
+                            else if expr.count<60 {expr.append(c)}
+                        } label:{ Text(String(c)).font(.headline).frame(maxWidth:.infinity,maxHeight:.infinity).background(.thinMaterial,in:RoundedRectangle(cornerRadius:9)) }
+                    }
+                }
+            }
+        }.padding(6).background(.regularMaterial)
+    }
+}

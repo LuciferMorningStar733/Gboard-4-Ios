@@ -28,12 +28,16 @@ struct RewritePreview:View {
     @State private var output=""
     @State private var status=""
     @State private var job:Task<Void,Never>?
+    @State private var myVoice=true
     @State private var ready=false
     var body:some View {
         VStack(spacing:7) {
             HStack {
                 Image(systemName:"sparkles").foregroundStyle(.indigo)
                 Text(tone).font(.headline)
+                if tone=="Enhance" {
+                    Toggle("My voice",isOn:$myVoice).font(.caption).fixedSize().disabled(job != nil || !output.isEmpty)
+                }
                 Spacer()
                 Text("\(sample.count) / 6000").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Button(action:close){Image(systemName:"xmark.circle.fill").font(.title2)}.accessibilityLabel("Close")
@@ -57,7 +61,7 @@ struct RewritePreview:View {
                     job=Task { @MainActor in
                         defer {if !Task.isCancelled {job=nil}}
                         do {
-                            let result=try await service.requestFix(.init(snippet:sample,contextFingerprint:UUID().uuidString),action:tone)
+                            let result=try await service.requestFix(.init(snippet:sample,contextFingerprint:UUID().uuidString),action:tone=="Enhance" && myVoice ? "My voice" : tone)
                             guard !Task.isCancelled else {return}
                             guard valid(),result.original==sample else {status="Selection changed. Select again.";return}
                             output=result.suggested

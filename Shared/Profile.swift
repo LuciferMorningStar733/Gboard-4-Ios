@@ -2,6 +2,7 @@ import Foundation
 import Combine
 
 struct Profile: Codable, Equatable {
+    var geometry:ImportedGeometry?
     var preferences:Options?
     var mine:Options?
     var shortcuts:[String:String]?
@@ -135,10 +136,16 @@ final class LocalProfile: ObservableObject {
         return "GB3-" + data.base64EncodedString()
     }
     @discardableResult func restore(_ code:String) -> Bool {
+        if code.hasPrefix("GBFit-"),code.count<1024,
+           let bytes=Data(base64Encoded:String(code.dropFirst(6))),
+           let geometry=try? JSONDecoder().decode(ImportedGeometry.self,from:bytes),geometry.valid {
+            value.fit(geometry)
+            return true
+        }
         guard code.hasPrefix("GB3-"), code.utf8.count < 200000,
               let data = Data(base64Encoded:String(code.dropFirst(4))),
               let p = try? JSONDecoder().decode(Profile.self, from:data),
-              p.options.valid, p.mine?.valid != false, p.expansionValid,
+              p.geometry?.valid != false,p.options.valid, p.mine?.valid != false, p.expansionValid,
               (p.approvedFixes ?? [:]).count <= 128,
               (p.approvedFixes ?? [:]).allSatisfy({ Profile.validFix($0.key,$0.value) }),
               (0...1).contains(p.amount),

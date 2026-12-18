@@ -27,6 +27,9 @@ struct ContentView: View {
                 if query.isEmpty && (index==1 || index==2) {
                     Section { BoardPreview(profile:profile) }
                 }
+                if index==1 && matches("Match keyboard screenshot photo layout") {
+                    NavigationLink("Match a keyboard screenshot"){PhotoLayout(profile:profile)}
+                }
                 if query.isEmpty && index==0 { intro }
                 if !query.isEmpty {
                     if matches("My info email phone address shortcuts abbreviation") {

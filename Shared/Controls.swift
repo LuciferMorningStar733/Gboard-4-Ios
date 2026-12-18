@@ -33,6 +33,9 @@ struct Controls:View {
     @ObservedObject var profile:LocalProfile
     let group:ControlGroup
     private var opt:Binding<Options>{ $profile.value.options }
+    private func flag(_ path:WritableKeyPath<Options,Bool?>,_ fallback:Bool=false)->Binding<Bool>{
+        Binding(get:{profile.value.options[keyPath:path] ?? fallback},set:{profile.value.options[keyPath:path]=$0})
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:13) {
             switch group {
@@ -41,6 +44,7 @@ struct Controls:View {
                 Toggle("Revert autocorrect on Backspace",isOn:opt.undo)
                 Toggle("Quick period • double space",isOn:opt.period)
                 Toggle("Auto capitalize sentences",isOn:opt.capitalize)
+                Toggle("English + Hinglish + Roman Telugu",isOn:flag(\.mixed,true))
                 Toggle("Learn words and pairs",isOn:$profile.value.learn)
             case .layout:
                 Picker("Setup",selection:Binding(get:{profile.value.options.setup},set:{ profile.value.choose($0) })) {
@@ -57,6 +61,12 @@ struct Controls:View {
                 Toggle("Swipe typing",isOn:$profile.value.swipe)
                 Toggle("Draw swipe trail",isOn:opt.trail)
                 Toggle("Hold Space to move cursor",isOn:opt.trackpad)
+                Text("Space trackpad • \(Int(profile.value.options.cursorStep ?? 6)) pt per character")
+                Slider(value:Binding(get:{profile.value.options.cursorStep ?? 6},set:{profile.value.options.cursorStep=$0}),in:3...14,step:1)
+                Toggle("Drag Delete left for words",isOn:flag(\.deleteDrag,true))
+                Text("Slide back before lifting to keep the words.").font(.caption)
+                Toggle("Flick down for symbols",isOn:flag(\.flickSymbols))
+                Text("Flick straight down on a letter outside a typing burst.").font(.caption)
                 Toggle("Hold letters for symbols",isOn:opt.alternate)
                 Text("Hold delay  \(Int((profile.value.options.hold*1000).rounded())) ms")
                 Slider(value:opt.hold,in:0.22...0.85,step:0.01)
@@ -67,6 +77,8 @@ struct Controls:View {
                 Stepper("Columns  \(profile.value.options.emojiColumns)",value:opt.emojiColumns,in:6...10)
                 Button("Clear recent emoji",role:.destructive){ UserDefaults.standard.removeObject(forKey:"recentEmoji") }
             case .bar:
+                Toggle("Quiet toolbar",isOn:flag(\.quiet))
+                Text("Keep just tools, settings and globe at rest.").font(.caption)
                 Toggle("Show suggestions",isOn:opt.suggestions)
                 Toggle("Default toolbar at rest",isOn:opt.showBar)
                 Toggle("Menu button on left",isOn:opt.leftMenu)

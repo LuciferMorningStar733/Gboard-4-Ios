@@ -233,12 +233,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         activePreset = p.preset
         fineHeightOffset = p.fine
         overrideUserInterfaceStyle = p.options.mode == .auto ? .unspecified : (effectiveTheme.isLight ? .light : .dark)
-        if applied?.customKeys != p.customKeys || applied?.options != p.options {
+        if applied?.geometry != p.geometry || applied?.customKeys != p.customKeys || applied?.options != p.options {
             let resolved = p.layout(layoutSpec)
             canvasView.updateLayout(resolved)
             engine.setLetterCenters(resolved.keys(for:.letters))
         }
-        if applied?.correct != p.correct || applied?.swipe != p.swipe || applied?.learn != p.learn ||
+        if applied?.options.mixed != p.options.mixed || applied?.correct != p.correct || applied?.swipe != p.swipe || applied?.learn != p.learn ||
             applied?.words != p.words || applied?.pins != p.pins || applied?.rejected != p.rejected {
             engine.configure(p)
         }
@@ -555,8 +555,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard floating==nil else {return}
         showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
         let o=profile.value.options
-        let resting=suggestions.isEmpty && !o.showBar && currentToken.isEmpty
-        let typing = !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
+        let resting=o.quiet != true && suggestions.isEmpty && !o.showBar && currentToken.isEmpty
+        let pad=canvasView.page == .numpad && activeDrawer == .none
+        let typing = !pad && !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
         if typing && !resting && swipeStrip==isSwipeResult && candidateButtons.count==3 {
             updateCandidates()
             return
@@ -637,12 +638,21 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 button.setTitleColor(effectiveTheme.ink,for:.normal)
                 button.addTarget(self,action:#selector(didTapSuggestion(_:)),for:.touchUpInside)
                 stack.addArrangedSubview(button)
-                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:(o.alwaysAI ? 0.21 : 0.24)+(i==1 ? 0.032 : -0.016)).isActive = true
+                button.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:((o.alwaysAI || isSwipeResult) ? 0.21 : 0.24)+(i==1 ? 0.032 : -0.016)).isActive = true
             }
         } else {
+            if pad {
+                icon("function",#selector(openMath),"Calculator",0.17)
+                icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",0.17)
+            } else if o.quiet != true {
             for (i,tool) in o.tools.enumerated() {
                 icon(tool.symbol,#selector(chooseTool(_:)),tool.rawValue,0.17)
                 stack.arrangedSubviews.last?.tag=i
+            }
+            } else {
+                let spacer=UIView()
+                stack.addArrangedSubview(spacer)
+                spacer.widthAnchor.constraint(equalTo:stack.widthAnchor,multiplier:0.50).isActive=true
             }
             icon("gearshape.fill",#selector(toggleGlassEffect),"Keyboard settings",0.18)
         }
@@ -658,6 +668,39 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     // MARK: - KeyboardCanvasDelegate
+    @objc private func openMath(){
+        guard floating==nil,let snap=cursor() else {showToast("Place the cursor first");return}
+        let revision=contextRevision
+        mount(PocketPad(insert:{[weak self] text in
+            guard let self else {return}
+            self.dismissFloating()
+            guard self.contextRevision==revision,self.cursor()==snap else {self.showToast("Cursor moved");return}
+            self.inputProxy.insertText(text)
+        },close:{[weak self] in self?.dismissFloating()}),inside:view)
+    }
+
+    private var deletionStart:CursorStamp?
+    private var deletionRevision=0
+    public func canvasDeleteDrag(_ count:Int,commit:Bool) {
+        if count<0 && !commit {
+            deletionStart=cursor()
+            deletionRevision=contextRevision
+            return
+        }
+        defer {if commit {deletionStart=nil;toastLabel.alpha=0}}
+        guard let start=deletionStart, deletionRevision==contextRevision,
+              start==cursor(),draft==nil,floating==nil else {return}
+        let removed=WordDrag.suffix(start.before,count:count)
+        if !commit {
+            toastLabel.layer.removeAllAnimations()
+            toastLabel.text=removed.isEmpty ? "Keep text" : "Delete • " + String(removed.suffix(28))
+            toastLabel.alpha=1
+        } else if !removed.isEmpty {
+            resetEditing()
+            for _ in removed {inputProxy.deleteBackward()}
+        }
+    }
+
     public func canvasCursorBegan() {
         resetEditing()
     }
@@ -743,23 +786,32 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             lastShiftTapTime = now
             return
         case "backspace":
+            deletionStart=nil
             handleBackspace()
             return
         case "mode_symbols":
             closeDrawer()
             canvasView.page = .symbols
+            candidateButtons.removeAll()
+            rebuildToolbar()
             return
         case "mode_symbols2":
             closeDrawer()
             canvasView.page = .symbols2
+            candidateButtons.removeAll()
+            rebuildToolbar()
             return
         case "mode_letters":
             closeDrawer()
             canvasView.page = .letters
+            candidateButtons.removeAll()
+            rebuildToolbar()
             return
         case "mode_numpad":
             closeDrawer()
             canvasView.page = .numpad
+            candidateButtons.removeAll()
+            rebuildToolbar()
             return
         case "mode_emoji":
             if profile.value.options.quickEmoji,let recent=UserDefaults.standard.stringArray(forKey:"recentEmoji")?.first {
@@ -836,6 +888,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing()
     }
     public func canvasDidRequestRepeatBackspace() {
+        deletionStart=nil
         if let draft {draft.edit(String(draft.input.dropLast()));return}
         handleBackspace()
     }
@@ -950,7 +1003,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
               p.rejected[lookup]==nil,!p.pins.contains(lookup),!p.pins.contains(token),
               (p.words[lookup] ?? 0)<3,(p.words[token] ?? 0)<3 else {return nil}
-        if let saved=p.approvedFixes?[lookup] ?? Self.immediateCorrections[lookup] {return present(saved)}
+        if let saved=p.approvedFixes?[lookup] {return present(saved)}
+        if !autoInitial && token.contains(where:{$0.isUppercase}) {return nil}
+        if p.options.mixed != false && MixedWords.keep.contains(lookup.lowercased()) {return nil}
+        if let saved=Self.immediateCorrections[lookup] {return present(saved)}
         let context=stamp?.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ") ?? previous
         let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context)
         guard let top,top.autoApply,present(top.word) != token else {return nil}
@@ -960,7 +1016,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func predictNext(_ word:String) {
         guard profile.value.options.suggestions,proseField,let expected=cursor(),expected.before.hasSuffix(" ") else {return}
         let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
-        let local=profile.value.next(word)
+        let local=profile.value.next(word) + (profile.value.options.mixed != false ? MixedWords.candidates(word,"") : [])
         let ticket=generation
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
             guard let self,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
@@ -1031,6 +1087,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 ranked.removeAll { $0.word == known }
                 ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct),at:0)
             }
+            if self.profile.value.options.mixed != false && self.profile.value.approvedFixes?[lookup]==nil {
+                if MixedWords.keep.contains(lookup.lowercased()) {
+                    ranked.removeAll{$0.autoApply}
+                }
+                if let extra=MixedWords.candidates(prev,lookup).first {
+                    ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
+                    let slot=ranked.first?.autoApply==true ? 1 : 0
+                    ranked.insert(SuggestionItem(word:self.present(extra),score:2,autoApply:false),at:slot)
+                }
+            }
+            if self.profile.value.rejected[lookup] != nil || (!self.autoInitial && token.contains(where:{$0.isUppercase})) {ranked.removeAll{$0.autoApply}}
             self.automatic = ranked.first
             guard self.cursor() == expected || self.pendingEcho != nil else { return }
             var list = ranked

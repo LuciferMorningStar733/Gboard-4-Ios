@@ -176,6 +176,7 @@ public final class GeminiFixService {
         let snippet = req.snippet
         let styles = [
             "Swipe repair":"Infer one intended word from competing noisy swipe spellings separated by bullets. Consider Indian English, Hinglish, mobile brands, places, slang and keyboard neighbours. You may propose an unseen spelling. Return one word of 2 to 28 ASCII letters only, with correct casing. When unsure return the first candidate.",
+            "My voice":"Fix the selected text in the writer’s own voice. Infer tone only from this sample. Preserve code-switching, Roman Telugu, Hinglish, slang, emoji, names, line breaks and emphasis. Repair typos and confusing grammar without formalising, translating or adding facts.",
             "Enhance":"Repair spelling, punctuation and grammar. Improve clarity and flow while keeping the writer’s voice.",
             "Professional":"Rewrite as a concise, courteous professional message. Preserve all facts and commitments.",
             "Geeky":"Rewrite with a playful tech-savvy voice and a few relevant emojis. Avoid invented details."

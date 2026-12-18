@@ -11,6 +11,7 @@ public struct ClipboardSnippet: Codable, Identifiable, Equatable {
     public let kind: ClipboardItemKind
     public let text: String?
     public let imageFilename: String?
+    public var folder:String?
     public var pinned: Bool
     public let createdAt: Date
 
@@ -38,7 +39,25 @@ public struct ClipboardSnippet: Codable, Identifiable, Equatable {
 public final class LocalClipboardStore {
     private let defaults: UserDefaults
     private let storageKey = "glassboard.clipboard.history.v2"
-    private let retentionSeconds: TimeInterval = 24 * 3600
+    static let folders=["Inbox","Work","Personal","Links","Tech"]
+    var hours:Int {
+        get {let h=defaults.integer(forKey:"clipHours");return [1,6,24,72,168].contains(h) ? h : 24}
+        set {if [1,6,24,72,168].contains(newValue) {defaults.set(newValue,forKey:"clipHours")}}
+    }
+    private var retentionSeconds: TimeInterval {TimeInterval(hours)*3600}
+    func move(_ id:UUID,to folder:String){
+        var list=loadSnippets()
+        guard Self.folders.contains(folder),let i=list.firstIndex(where:{$0.id==id}) else {return}
+        list[i].folder=folder
+        persist(list)
+    }
+    static func matches(_ item:ClipboardSnippet,_ folder:String,_ query:String)->Bool {
+        let name=item.folder ?? "Inbox"
+        let kind=item.kind == .image ? "image photo" : "text"
+        let label=(item.text ?? "")+" "+name+" "+kind
+        return (folder=="All" || folder==name || (folder=="Pinned" && item.pinned)) &&
+            (query.isEmpty || label.localizedCaseInsensitiveContains(query))
+    }
     private let maxItems = 30
     private let imageDir: URL
 
@@ -74,10 +93,12 @@ public final class LocalClipboardStore {
         let trimmed = String(text.prefix(8192))
         guard !trimmed.isEmpty else { return }
         let saved = loadSnippets()
-        guard !trimmed.hasPrefix("GBRelay:"), !trimmed.hasPrefix("GB3-") else { return }
+        guard !trimmed.hasPrefix("GBFit-"), !trimmed.hasPrefix("GBRelay:"), !trimmed.hasPrefix("GB3-") else { return }
         var list = saved.filter { !($0.kind == .text && $0.text == trimmed) }
         let pinned = pinned || saved.contains { $0.text == trimmed && $0.pinned }
-        list.insert(ClipboardSnippet(kind: .text, text: trimmed, pinned: pinned), at: 0)
+        var clip=ClipboardSnippet(kind:.text,text:trimmed,pinned:pinned)
+        clip.folder=saved.first{$0.text==trimmed}?.folder
+        list.insert(clip,at:0)
         trimAndPersist(&list)
     }
 
@@ -132,7 +153,7 @@ public final class LocalClipboardStore {
 
     static func saveable(_ raw:String)->Bool {
         let trimmed=raw.trimmingCharacters(in:.whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed.range(of:#"(?i)GBRelay:|GB3-|password|passcode|secret|api[ _-]?key|bearer|\b(?:otp|pin)\b|(?:\d[ .-]?){4}|[a-z0-9_+/-]{20,}"#,options:.regularExpression)==nil
+        return !trimmed.isEmpty && trimmed.range(of:#"(?i)GBFit-|GBRelay:|GB3-|password|passcode|secret|api[ _-]?key|bearer|\b(?:otp|pin)\b|(?:\d[ .-]?){4}|[a-z0-9_+/-]{20,}"#,options:.regularExpression)==nil
     }
     /// Manual capture or explicitly enabled foreground history.
     /// Returns captured item or nil if Full Access is OFF or pasteboard is empty.

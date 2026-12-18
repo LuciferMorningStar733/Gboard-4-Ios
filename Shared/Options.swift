@@ -21,6 +21,11 @@ enum Finish:String,Codable,CaseIterable { case drawn = "Drawn", frosted = "Frost
 enum Mode:String,Codable,CaseIterable { case theme = "Theme", auto = "Auto", light = "Light", dark = "Dark" }
 enum Setup:String,Codable,CaseIterable { case phone = "Like iPhone", board = "GlassBoard", mine = "Mine" }
 struct Options: Codable,Equatable {
+    var cursorStep:Double?
+    var flickSymbols:Bool?
+    var deleteDrag:Bool?
+    var quiet:Bool?
+    var mixed:Bool?
     var numberRow=true, period=false, capitalize=false, undo=true, popup=true, click=false
     var hints=false, alternate=false, trackpad=true, trail=true, quickEmoji=false
     var leftMenu=true, showBar=true, suggestions=true, alwaysAI=true, highlight=true
@@ -31,7 +36,7 @@ struct Options: Codable,Equatable {
     var tools:[BoardTool] = [.clipboard,.ai,.translate]
     var stats=false, adapt=false, diagnostics=false
     var valid:Bool {
-        (0.22...0.85).contains(hold) && (2...18).contains(radius) && (14...26).contains(size)
+        (3...14).contains(cursorStep ?? 6) && (0.22...0.85).contains(hold) && (2...18).contains(radius) && (14...26).contains(size)
         && (12...21).contains(barSize) && (6...10).contains(emojiColumns) && (0...1).contains(hue)
         && tools.count==3 && Set(tools).count==3
     }
@@ -72,7 +77,8 @@ extension Profile {
         options=next
     }
     func layout(_ spec:LayoutSpec) -> LayoutSpec {
-        let configured = spec.arranged(options.setup == .mine ? customKeys : nil)
+        let base = options.setup == .mine ? (geometry?.apply(spec) ?? spec) : spec
+        let configured = base.arranged(options.setup == .mine ? customKeys : nil)
         guard !options.numberRow else { return configured }
         var pages = configured.pages
         // Only the letters page collapses. Keep all digits available via ?123.

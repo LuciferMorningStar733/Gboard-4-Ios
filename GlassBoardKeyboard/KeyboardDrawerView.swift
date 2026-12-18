@@ -65,6 +65,9 @@ struct KeyboardDrawerView: View {
     }
 
     @State private var editingKeys = false
+    @State private var folder="All"
+    @State private var searchClips=""
+    @State private var searching=false
     @State private var snippets: [ClipboardSnippet] = []
     @State private var selectedEmojiTab: Int = 0
     @State private var showGifTab: Bool = false
@@ -153,14 +156,33 @@ struct KeyboardDrawerView: View {
             case .settings:
                 ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true },testHaptic:testHaptic).padding() }
             case .clipboard:
-                if hasFullAccess {
+                if searching {
+                    ClipQuery(text:$searchClips)
+                } else if hasFullAccess {
                     Toggle(isOn:$autoSave) {
                         Text("Save new copies").font(.subheadline.bold())
-                        Text("While visible and on return • text and images • 24h. May include private items.").font(.caption2)
+                        Text("While visible and on return • text and images. May include private items.").font(.caption2)
                     }.padding(.horizontal,12).onChange(of:autoSave){_,on in
                         if on {UserDefaults.standard.set(UIPasteboard.general.changeCount,forKey:"lastSeenCopy")}
                     }
                 }
+                HStack {
+                    Menu(folder){
+                        ForEach(["All","Pinned"]+LocalClipboardStore.folders,id:\.self){ name in Button(name){folder=name} }
+                    }
+                    Spacer()
+                    Button(searchClips.isEmpty ? "Search" : String(searchClips.prefix(10))) {searching.toggle()}
+                    if !searchClips.isEmpty {Button("Clear search"){searchClips="";searching=false}}
+                    Spacer()
+                    Menu("Expiry"){
+                        ForEach([1,6,24,72,168],id:\.self){h in
+                            Button((clipboard.hours==h ? "✓ " : "")+"Unpinned • \(h) h"){
+                                clipboard.hours=h
+                                snippets=clipboard.loadSnippets()
+                            }
+                        }
+                    }
+                }.font(.caption.bold()).padding(.horizontal)
                 clipboardBody
             case .emojiAndGif:
                 if showGifTab { gifBody } else { emojiBody }
@@ -207,7 +229,7 @@ struct KeyboardDrawerView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                        ForEach(snippets) { item in
+                        ForEach(snippets.filter{LocalClipboardStore.matches($0,folder,searchClips)}) { item in
                             Button {
                                 if item.kind == .text, let t = item.text {
                                     onInsertText(t)
@@ -243,7 +265,7 @@ struct KeyboardDrawerView: View {
                                                 snippets = clipboard.loadSnippets()
                                             }
                                         Spacer()
-                                        Text(item.kind == .image ? "IMG" : "TXT")
+                                        Text(item.folder ?? "Inbox")
                                             .font(.caption2).foregroundStyle(.secondary)
                                     }
                                 }
@@ -251,6 +273,11 @@ struct KeyboardDrawerView: View {
                                 .background(Color.primary.opacity(0.08))
                                 .cornerRadius(10)
                             }.contextMenu {
+                                Menu("Move to") {
+                                    ForEach(LocalClipboardStore.folders,id:\.self){name in
+                                        Button(name){clipboard.move(item.id,to:name);snippets=clipboard.loadSnippets()}
+                                    }
+                                }
                                 Button(item.pinned ? "Unpin" : "Pin") { clipboard.togglePin(id:item.id); snippets = clipboard.loadSnippets() }
                                 Button("Delete",role:.destructive) { clipboard.deleteItem(id:item.id); snippets = clipboard.loadSnippets() }
                             }
@@ -468,5 +495,23 @@ private struct GIFSearch:View {
                 }
             }
         }.onDisappear {cancel()}
+    }
+}
+
+private struct ClipQuery:View {
+    @Binding var text:String
+    var body:some View {
+        VStack(spacing:2) {
+            ForEach(["qwertyuiop","asdfghjkl","zxcvbnm ⌫"],id:\.self){row in
+                HStack(spacing:3) {
+                    ForEach(Array(row),id:\.self){letter in
+                        Button {
+                            if letter=="⌫" {text=String(text.dropLast())}
+                            else if text.count<40 {text.append(letter)}
+                        } label:{Text(letter==" " ? "␣" : String(letter)).frame(maxWidth:.infinity,minHeight:24).background(.thinMaterial,in:RoundedRectangle(cornerRadius:5))}
+                    }
+                }
+            }
+        }.padding(.horizontal,4)
     }
 }

@@ -58,6 +58,9 @@ public final class OfflineEngineWrapper {
             guard let self, let h = self.handle else { return }
             gb_engine_clear_personal_words(h)
             gb_engine_set_flags(h,true,true,true)
+            if profile.options.mixed != false {
+                for word in MixedWords.words {gb_engine_add_personal_word(h,word,false)}
+            }
             for (word,n) in profile.words where n >= 3 || profile.pins.contains(word) {
                 gb_engine_add_personal_word(h,word,profile.pins.contains(word))
                 for _ in 0..<min(4,max(1,n-2)) { gb_engine_record_acceptance(h,word) }

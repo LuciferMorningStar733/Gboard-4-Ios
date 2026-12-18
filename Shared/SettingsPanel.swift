@@ -24,6 +24,9 @@ struct SettingsPanel: View {
                     }
                 }
             }
+            if profile.value.geometry != nil {
+                Button("Reset screenshot geometry"){ profile.value.geometry=nil;profile.value.preset = .compact;profile.value.fine=0 }
+            }
             AppearanceSettings(profile:profile)
             HStack {
                 let strength = Binding<Double>(get:{ profile.value.hapticStrength ?? 0.6 },

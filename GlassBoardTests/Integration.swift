@@ -932,3 +932,80 @@ final class FastTapTests:XCTestCase {
         XCTAssertTrue(canvas.isSwipe([q,w,q],durationMs:190,multi:false,key:k,burst:true))
     }
 }
+
+final class PowerTests:XCTestCase {
+    func testMixedAndMath(){
+        XCTAssertEqual(PocketMath.solve("8+6*2"),"20")
+        XCTAssertEqual(PocketMath.solve("100*18%"),"18")
+        XCTAssertEqual(PocketMath.solve("-0.5*8"),"-4")
+        XCTAssertNil(PocketMath.solve("4/0"))
+        XCTAssertNil(PocketMath.solve("3+"))
+        XCTAssertEqual(MixedWords.candidates("repu","").first,"meeting")
+        XCTAssertEqual(MixedWords.candidates("ela","un").first,"unnaru")
+        XCTAssertEqual(MixedWords.candidates("kya","h").first,"haal")
+        XCTAssertTrue(MixedWords.keep.contains("ameerpet"))
+    }
+    @MainActor func testDragCancelCommitAndStale() throws {
+        let board=KeyboardViewController()
+        let doc=Document()
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        doc.text="hello bhai repu "
+        board.canvasDeleteDrag(-1,commit:false)
+        board.canvasDeleteDrag(2,commit:false)
+        board.canvasDeleteDrag(0,commit:true)
+        XCTAssertEqual(doc.text,"hello bhai repu ")
+        board.canvasDeleteDrag(-1,commit:false)
+        board.canvasDeleteDrag(2,commit:true)
+        XCTAssertEqual(doc.text,"hello ")
+        board.canvasDeleteDrag(-1,commit:false)
+        doc.text="different"
+        board.canvasDeleteDrag(1,commit:true)
+        XCTAssertEqual(doc.text,"different")
+        let canvas=board.testCanvas
+        canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        let key=try XCTUnwrap(LayoutSpec.loadBundled().keys(for:.letters).first{$0.label=="q"})
+        canvas.options.flickSymbols=true
+        XCTAssertEqual(canvas.flick(key,dx:2,dy:32,ms:120,burst:false),"%")
+        XCTAssertNil(canvas.flick(key,dx:2,dy:32,ms:120,burst:true))
+    }
+    @MainActor func testFitAndPreferences() throws {
+        let marks=[CGPoint(x:0.068,y:0.3),CGPoint(x:0.932,y:0.3),CGPoint(x:0.11,y:0.4),CGPoint(x:0.2,y:0.5),CGPoint(x:0.5,y:0.6)]
+        let fit=try XCTUnwrap(ImportedGeometry.measure(marks))
+        XCTAssertNil(ImportedGeometry.measure(Array(marks.reversed())))
+        let suite=UUID().uuidString
+        let defaults=UserDefaults(suiteName:suite)!
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(defaults)
+        profile.value.options.cursorStep=10
+        profile.value.options.quiet=true
+        profile.value.words["Bava"]=4
+        XCTAssertTrue(profile.restore(fit.code))
+        let p=LocalProfile(defaults).value
+        XCTAssertEqual(p.geometry,fit)
+        XCTAssertEqual(p.options.cursorStep,10)
+        XCTAssertEqual(p.options.quiet,true)
+        XCTAssertEqual(p.words["Bava"],4)
+        let keys=p.layout(LayoutSpec.loadBundled()).keys(for:.letters)
+        for key in keys {
+            XCTAssertGreaterThanOrEqual(key.x,0)
+            XCTAssertLessThanOrEqual(key.x+key.w,1.001)
+        }
+        XCTAssertEqual(try XCTUnwrap(keys.first{$0.label=="a"}).cx,0.11,accuracy:0.001)
+    }
+    func testClipGroupsAndTime() throws {
+        let suite=UUID().uuidString
+        let defaults=UserDefaults(suiteName:suite)!
+        defer {defaults.removePersistentDomain(forName:suite)}
+        var now=Date()
+        let store=LocalClipboardStore(defaults:defaults,now:{now})
+        store.hours=6
+        store.saveText("Hyderabad")
+        let item=try XCTUnwrap(store.loadSnippets().first)
+        store.move(item.id,to:"Work")
+        XCTAssertTrue(LocalClipboardStore.matches(try XCTUnwrap(store.loadSnippets().first),"Work","HYD"))
+        store.saveText("keep",pinned:true)
+        now=now.addingTimeInterval(7*3600)
+        XCTAssertEqual(store.loadSnippets().compactMap{$0.text},["keep"])
+    }
+}
