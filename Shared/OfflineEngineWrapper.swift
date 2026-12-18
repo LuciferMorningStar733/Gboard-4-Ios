@@ -60,7 +60,7 @@ public final class OfflineEngineWrapper {
             gb_engine_set_flags(h,true,true,true)
             for (word,n) in profile.words where n >= 3 || profile.pins.contains(word) {
                 gb_engine_add_personal_word(h,word,profile.pins.contains(word))
-                gb_engine_record_acceptance(h,word)
+                for _ in 0..<min(4,max(1,n-2)) { gb_engine_record_acceptance(h,word) }
             }
             for (word,change) in profile.rejected { gb_engine_record_rejection(h,word,change) }
             gb_engine_set_flags(h,profile.correct,profile.swipe,profile.learn)

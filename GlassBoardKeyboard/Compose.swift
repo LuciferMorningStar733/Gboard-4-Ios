@@ -47,7 +47,7 @@ struct RewritePreview:View {
             else if !GeminiFixService.safeSelection(sample) {
                 Text("Select up to 6,000 characters. Omit links, emails, codes and credentials.").font(.caption)
             } else if output.isEmpty {
-                Text("Send only this selection. Google may train on free-tier data and human reviewers may read it. Omit private text.").font(.caption2)
+                Text(tone=="Swipe repair" ? "Only these spellings go to Google. Free-tier data may be used for training and read by reviewers. Skip private words." : "Send only this selection. Google may train on free-tier data and human reviewers may read it. Omit private text.").font(.caption2)
                 Button(job == nil ? "Send to Gemini" : "Cancel") {
                     if job != nil {stop();return}
                     guard valid() else {status="Selection changed. Select again.";return}
@@ -68,7 +68,7 @@ struct RewritePreview:View {
                 HStack {
                     Button("Original"){output=""}
                     Spacer()
-                    Button("Replace selection"){
+                    Button(tone=="Swipe repair" ? "Use spelling" : "Replace selection"){
                         guard valid() else {status="Selection changed. Nothing replaced.";return}
                         apply(output)
                     }.buttonStyle(.borderedProminent)

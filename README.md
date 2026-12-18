@@ -93,3 +93,11 @@ Run python Tests/make_source.py with three arguments, in order, the unsigned Gla
 ### 1.3.1 · Native glass
 
 On iOS 26 or newer, Frosted and Clear use one UIGlassContainerEffect for the toolbar and key shapes. The canvas still owns touch handling. The glass slider controls tint, the field behind the keys and the contrast wash. Zero removes the effect group. The gear → Keys and Liquid Glass → Glass rendering selector switches between Clear, Frosted and Drawn. Drawn, classic colours, accessibility and heat fallbacks retain the original layout. iOS controls the backdrop available to the extension. A host app may supply a uniform background. Window previews are hosted controller captures in a test app, not screenshots of the system keyboard in another app.
+
+### 1.3.1 • Swipe repair and Liquid Glass
+
+Swipe ranking compares ordered paths on the active layout. A second spelling pass uses gesture bends and character transitions estimated from the seed to propose unseen words. Straight segments and doubled letters are ambiguous. Choose a suggestion to teach a spelling when Learning is enabled. Personal vocabulary, acceptance counts and preceding words affect later ranking locally. The engine does not retain raw paths.
+
+With suggestions on, tap the sparkle after swiping to preview competing spellings. Only Send to Gemini transmits the displayed spellings to Google. Full Access and a keyboard Keychain key are required. Use spelling applies the reviewed word if the cursor still matches. No automatic online requests per swipe.
+
+The regression trace in Tests/glide.cpp approximates visible bends, without touch timing or raw device coordinates from UIKit. Synthetic tests measure decoder behaviour only. Use Clear or Frosted with a glass theme to see the grouped native lenses. The system controls the available backdrop.

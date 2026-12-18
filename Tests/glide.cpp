@@ -15,7 +15,7 @@ int main(){
  };
  unsigned seed=17;
  auto noise=[&](){seed=1664525u*seed+1013904223u;return (int(seed>>16)-32768)/32768.f;};
- auto replay=[&](std::string sentence,int runs){
+ auto replay=[&](std::string sentence,int runs,bool isolated=false){
     int n=0,hit=0,three=0;
     for(int t=0;t<runs;t++){
       std::istringstream stream(sentence);
@@ -24,7 +24,7 @@ int main(){
         if(word.size()>1){
           std::vector<Point2D> raw;
           for(char c:word){
-            auto p=point(c);
+            auto p=point(std::tolower(c));
             raw.push_back({p.x+noise()*0.046f,p.y+noise()*0.065f});
           }
           std::vector<Point2D> pts{raw.front()};
@@ -33,7 +33,7 @@ int main(){
             for(float f:{0.22f,0.5f,0.78f})pts.push_back({a.x+(b.x-a.x)*f+noise()*0.012f,a.y+(b.y-a.y)*f+noise()*0.018f});
           }
           pts.push_back(raw.back());
-          auto r=e.decode_swipe(pts,350,prev2.empty()?prev:prev2+" "+prev,3);
+          auto r=e.decode_swipe(pts,350,isolated?"":prev2.empty()?prev:prev2+" "+prev,3);
           if(!r.empty() && r[0].word==word) hit++;
           else if(t==0)std::cout<<word<<" -> "<<(r.empty()?"-":r[0].word)<<"; ";
           for(auto& c:r)if(c.word==word){three++;break;}
@@ -42,11 +42,34 @@ int main(){
         prev2=prev;prev=word;
       }
     }
-    std::cout<<"\nNoisy rounded corners with teacher-forced context n="<<n<<" top1="<<hit<<" top3="<<three<<"\n";
+    std::cout<<(isolated?"\nIsolated n=":"\nNoisy rounded corners with teacher-forced context n=")<<n<<" top1="<<hit<<" top3="<<three<<"\n";
     return hit*100/n;
  };
  int unseen=replay("please bring the blue bag from the car when you return tonight we should meet outside the station after dinner tomorrow could you send the address again my brother will pick up the tickets before lunch remember to charge your phone because the train leaves early in the morning can we watch another movie together next weekend thank you for helping with the project yesterday she bought fresh flowers from the market on her way home",4);
  assert(unseen>=85);
+ // Approximate turns traced from the visible trail, not raw device touches.
+ std::vector<Point2D> trace;
+ for(auto p:std::vector<Point2D>{{257,576},{244,537},{236,481},{204,510},{155,552},{120,588},
+     {109,486},{146,505},{246,518},{266,512},{279,490},{264,538},{262,571},
+     {190,535},{131,518},{80,516},{26,530},{63,533},{89,551},{94,577}})
+    trace.push_back({p.x/320.f,(p.y-405.f)/235.f});
+ auto actual=e.decode_swipe(trace,4100,"",3);
+ std::cout<<"Trace approximation:";
+ for(const auto& c:actual) std::cout<<" "<<c.word;
+ std::cout<<std::endl;
+ int brands=replay("Micromax Xiaomi Redmi Samsung Motorola OnePlus Realme Huawei Nokia Asus Infinix Oppo Vivo Tecno Lenovo",10,true);
+ int turns=replay("microphone multiplication multiplex microscope mistaken meanwhile overnight environment international entertainment conversation tomorrow accessibility beautiful restaurant keyboard language",10,true);
+ assert(!actual.empty() && actual.front().word=="Micromax");
+ assert(brands>=80 && turns>=75);
+ int novel=0;
+ for(std::string word:{"zplq","qmqzp","apzok","plqmx","xoqmp","zizox","pwmlq","bqpxo"}){
+    std::vector<Point2D> turns;
+    for(char c:word) turns.push_back(point(c));
+    auto guess=e.decode_swipe(turns,500,"");
+    for(auto& g:guess) if(g.word==word){novel++;break;}
+ }
+ std::cout<<"Unseen zigzags in top three "<<novel<<"/8"<<std::endl;
+ assert(novel>=5);
  e.add_personal_word("zunbex",true);
  std::vector<Point2D> custom;
  for(char c:std::string("zunbex")) custom.push_back(point(c));

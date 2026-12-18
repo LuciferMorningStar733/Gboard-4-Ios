@@ -175,6 +175,7 @@ public final class GeminiFixService {
 
         let snippet = req.snippet
         let styles = [
+            "Swipe repair":"Infer one intended word from competing noisy swipe spellings separated by bullets. Consider Indian English, Hinglish, mobile brands, places, slang and keyboard neighbours. You may propose an unseen spelling. Return one word of 2 to 28 ASCII letters only, with correct casing. When unsure return the first candidate.",
             "Enhance":"Repair spelling, punctuation and grammar. Improve clarity and flow while keeping the writer’s voice.",
             "Professional":"Rewrite as a concise, courteous professional message. Preserve all facts and commitments.",
             "Geeky":"Rewrite with a playful tech-savvy voice and a few relevant emojis. Avoid invented details."
@@ -237,9 +238,11 @@ public final class GeminiFixService {
             guard (cands?.first?["finishReason"] as? String ?? "STOP") == "STOP",
                   !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, text.count <= 12000 else { throw GeminiFixError.invalidResponse }
 
+            let answer=text.trimmingCharacters(in:.whitespacesAndNewlines)
+            if action=="Swipe repair" && !Profile.allowed(answer) {throw GeminiFixError.invalidResponse}
             return GeminiFixPreview(
                 original: snippet,
-                suggested: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                suggested: answer,
                 modelUsed: model,
                 contextFingerprint: req.contextFingerprint
             )

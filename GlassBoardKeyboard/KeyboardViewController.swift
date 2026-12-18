@@ -522,6 +522,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return trimmed.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
     }
 
+    private var swipeStrip=false
     private var candidateButtons=[UIButton]()
     private func updateCandidates() {
         let style=effectiveTheme
@@ -556,10 +557,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let o=profile.value.options
         let resting=suggestions.isEmpty && !o.showBar && currentToken.isEmpty
         let typing = !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
-        if typing && !resting && candidateButtons.count==3 {
+        if typing && !resting && swipeStrip==isSwipeResult && candidateButtons.count==3 {
             updateCandidates()
             return
         }
+        swipeStrip=isSwipeResult
         candidateButtons.removeAll()
         toolbarContainer.subviews.forEach { $0.removeFromSuperview() }
         let stack = UIStackView()
@@ -618,7 +620,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if o.leftMenu { menu() }
         if typing {
             icon("doc.on.clipboard",#selector(openClipboardDrawer),"Clipboard",0.092)
-            if o.alwaysAI { icon("sparkles",#selector(openFix),"AI edits",0.092) }
+            if isSwipeResult { icon("sparkles",#selector(reviewSwipe),"Ask Gemini about this swipe",0.092) }
+            else if o.alwaysAI { icon("sparkles",#selector(openFix),"AI edits",0.092) }
             for i in 0..<3 {
                 let button = UIButton(type:.system)
                 button.tag = i
@@ -837,6 +840,35 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         handleBackspace()
     }
 
+    @objc private func reviewSwipe() {
+        let token=currentToken
+        let revision=contextRevision
+        guard isSwipeResult, let opening=stamp, opening==cursor(), opening.permits(token),
+              inputProxy.selectedText?.isEmpty != false, floating==nil else {
+            showToast("Swipe again to review"); return
+        }
+        let sample=suggestions.map { $0.word }.filter(Profile.allowed).joined(separator:" • ")
+        guard !sample.isEmpty else {showToast("No spelling to review");return}
+        let valid:()->Bool = { [weak self] in
+            guard let self, self.hasFullAccess, self.floating != nil else {return false}
+            return self.contextRevision==revision && self.cursor()==opening &&
+                self.inputProxy.selectedText?.isEmpty != false && self.currentToken==token && self.isSwipeResult
+        }
+        let panel=RewritePreview(sample:sample,tone:"Swipe repair",access:hasFullAccess,
+            valid:valid,apply:{ [weak self] word in
+                guard let self,valid(),Profile.allowed(word) else {return}
+                let prev=self.previousWordBeforeCurrentToken()
+                if token != word {
+                    for _ in token {self.inputProxy.deleteBackward()}
+                    self.inputProxy.insertText(word)
+                }
+                self.learn(word,prev:prev,explicit:true)
+                self.dismissFloating()
+            },setup:{[weak self] in self?.dismissFloating();self?.openDrawer(.fix)},
+            close:{[weak self] in self?.dismissFloating()})
+        mount(panel,inside:view)
+    }
+
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
         guard floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
         let start = cursor()
@@ -861,7 +893,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                       self.inputProxy.documentIdentifier == document, self.inputProxy.selectedText?.isEmpty != false,
                       let top = results.first else { return }
                 let prefix = start?.before.last?.isWhitespace == false ? " " : ""
-                let word = shift == 2 ? top.word.uppercased() : (shift == 1 ? top.word.capitalized : top.word)
+                let word = shift == 2 ? top.word.uppercased() : (shift == 1 ? top.word.prefix(1).uppercased() + String(top.word.dropFirst()) : top.word)
                 self.count { $0.swipes+=1; $0.words+=1 }
                 self.inputProxy.insertText(prefix + word)
                 if shift == 1 { self.canvasView.shiftState = 0 }

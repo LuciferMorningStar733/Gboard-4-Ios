@@ -798,6 +798,11 @@ extension Integration {
         let service=GeminiFixService(session:URLSession(configuration:cfg))
         service.isEnabled=true
         service.freeTierDisclosureAccepted=true
+        do {
+            _ = try await service.requestFix(.init(snippet:"zetro • zetrox",contextFingerprint:"swipe"),
+                                             overrideKey:UUID().uuidString,action:"Swipe repair")
+            XCTFail("A multiword response cannot replace a swipe")
+        } catch GeminiFixError.invalidResponse {}
         let message=String(repeating:"hello freinds i need help ",count:140)
         for tone in ["Geeky","Professional","Enhance"]{
             let result=try await service.requestFix(.init(snippet:message,contextFingerprint:"selection"),overrideKey:UUID().uuidString,action:tone)

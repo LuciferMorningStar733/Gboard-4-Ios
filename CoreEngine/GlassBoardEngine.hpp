@@ -56,6 +56,7 @@ private:
 
     std::unordered_map<char, Point2D> key_centers_;
     std::vector<LexiconEntry> lexicon_;
+    std::array<std::array<unsigned,27>,27> letters_{};
     // Only the start/end buckets near the gesture need full path scoring.
     std::array<std::vector<uint32_t>,26*26> swipe_buckets_;
     std::unordered_set<std::string> everyday_;

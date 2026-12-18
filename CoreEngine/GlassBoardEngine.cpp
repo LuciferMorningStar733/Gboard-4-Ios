@@ -244,6 +244,12 @@ void Engine::add_word_internal(const std::string& word, float freq, bool is_prop
     e.log_freq = std::log10(freq + 1.0f);
     e.is_proper = is_proper;
     if(lower.size()>=2 && lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos) {
+        int row=26;
+        for(char c:lower){
+            ++letters_[row][c-'a'];
+            ++letters_[row][26];
+            row=c-'a';
+        }
         swipe_buckets_[(lower.front()-'a')*26+(lower.back()-'a')].push_back(idx);
     }
     lower_to_idx_[lower] = idx;
@@ -272,6 +278,15 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
     // Supplement the flat seed with common mobile and everyday terms.
     std::istringstream mobile("updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
     for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
+    // Curated product names. Keep ordinary homographs in their original case.
+    std::istringstream brands(
+        "Micromax Xiaomi Redmi Realme OnePlus Motorola Samsung Vivo Oppo Huawei Nokia "
+        "Asus Infinix Tecno Lenovo Poco iQOO Karbonn Lava Gionee Meizu Nubia Fairphone "
+        "Jio Airtel Vodafone Qualcomm Snapdragon MediaTek Dimensity Exynos Adreno "
+        "OneUI HyperOS OxygenOS ColorOS Android iPhone iPad MacBook AirPods OneDrive "
+        "WhatsApp Instagram Telegram YouTube Netflix Spotify Flipkart PhonePe Paytm "
+        "Zomato Swiggy Blinkit Zepto Rapido Myntra Meesho PayPal ChatGPT");
+    for(std::string name;brands>>name;) add_word_internal(name,24000,true,true);
     swipe_extras_.clear();
     for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
     finalize_index();
@@ -665,7 +680,11 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             if(context!=prev_lower) score+=prior(prior2,context+" "+lower);
         }
         if(!common && proper && freq<4 && !known && language<0.4f) score-=0.66f;
-        if(known) score+=pinned_words_.count(lower) ? 0.65f : 0.38f;
+        if(known) {
+            score+=pinned_words_.count(lower) ? 0.85f : 0.55f;
+            auto it=accepted_counts_.find(lower);
+            if(learning_enabled_ && it!=accepted_counts_.end()) score+=0.18f*std::min(4,it->second);
+        }
         auto bi=bigrams_.find(prev_lower);
         if(bi!=bigrams_.end()){
             auto next=bi->second.find(lower);
@@ -693,6 +712,31 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     for(const auto& w:swipe_extras_) extra(w);
     for(const auto& kv:custom_) if(!lower_to_idx_.count(kv.first) && !everyday_.count(kv.first)) extra(kv.first);
 
+    // Recheck the shortlist with monotone alignment. The finger can round a
+    // bend or reach it early, but two hairpin turns cannot swap order.
+    auto better=[](const SwipeHit& a,const SwipeHit& b){
+        return a.score!=b.score ? a.score>b.score : a.word<b.word;
+    };
+    const auto count=std::min<size_t>(32,hits.size());
+    std::partial_sort(hits.begin(),hits.begin()+count,hits.end(),better);
+    for(size_t n=0;n<count;++n) {
+        std::array<Point2D,24> ideal,discard;
+        if(!build_swipe_template(to_lower_ascii(hits[n].word),ideal,discard)) continue;
+        std::array<float,25> prev,next;
+        prev.fill(1000); prev[0]=0;
+        for(int i=1;i<=24;++i) {
+            next.fill(1000);
+            for(int j=std::max(1,i-4);j<=std::min(24,i+4);++j) {
+                float d=metric(loc[i-1],ideal[j-1]);
+                next[j]=d+std::min({prev[j-1],prev[j]+0.014f,next[j-1]+0.014f});
+            }
+            prev=next;
+        }
+        // Reward accurate paths only. A candidate outside the shortlist
+        // cannot leapfrog a better match by escaping this pass.
+        hits[n].score+=12.f*std::max(0.f,0.14f-prev[24]/24.f);
+    }
+
     // Duplicate letters collapse onto a single gesture point. When frequency
     // and shape tie (e.g. yar/yaar), prefer expanded boosted forms and shorter unranked forms.
     std::sort(hits.begin(), hits.end(), [](const SwipeHit& a, const SwipeHit& b) {
@@ -700,6 +744,61 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         if (a.word.size() != b.word.size()) return a.word.size() < b.word.size();
         return a.word < b.word;
     });
+    // Open vocabulary. Simplify the polyline in key-pitch units and decode
+    // the bends with a small character model. No full-word lookup is needed.
+    if(raw_points.size()<=2048 && path_len>0.32f) {
+        std::vector<size_t> bends{0,raw_points.size()-1};
+        for(size_t k=1;k<bends.size() && bends.size()<28;) {
+            auto a=raw_points[bends[k-1]],b=raw_points[bends[k]];
+            float dx=b.x-a.x,dy=(b.y-a.y)*0.61f;
+            float far=0.055f;
+            size_t split=0;
+            for(size_t i=bends[k-1]+1;i<bends[k];++i){
+                auto p=raw_points[i];
+                float t=std::clamp(((p.x-a.x)*dx+(p.y-a.y)*0.61f*dy)/
+                                    std::max(0.000001f,dx*dx+dy*dy),0.f,1.f);
+                float d=metric(p,{a.x+dx*t,a.y+(b.y-a.y)*t});
+                if(d>far) {far=d;split=i;}
+            }
+            if(split) bends.insert(bends.begin()+k,split);
+            else ++k;
+        }
+        struct Beam {std::string text;float cost,error;};
+        std::vector<Beam> beam{{"",0,0}};
+        for(auto i:bends){
+            std::vector<Beam> next;
+            for(char c='a';c<='z';++c){
+                float d=metric(raw_points[i],key_centers_.at(c));
+                if(d>0.089f) continue;
+                for(const auto& h:beam){
+                    if(!h.text.empty() && h.text.back()==c) continue;
+                    auto row=h.text.empty()?26:h.text.back()-'a';
+                    float probability=(letters_[row][c-'a']+1.f)/(letters_[row][26]+26.f);
+                    float weight=d*d*620.f-0.18f*std::log(probability);
+                    next.push_back({h.text+c,h.cost+weight,h.error+d});
+                }
+            }
+            std::sort(next.begin(),next.end(),[](const Beam& a,const Beam& b){
+                return a.cost==b.cost ? a.text<b.text : a.cost<b.cost;
+            });
+            if(next.size()>12) next.resize(12);
+            beam.swap(next);
+        }
+        if(bends.size()>=4 && !beam.empty()){
+            auto& best=beam.front();
+            float err=best.error/bends.size();
+            if(err<0.049f && !lower_to_idx_.count(best.text) && !custom_.count(best.text)
+                && !everyday_.count(best.text)){
+                // A clean, well-separated trace can win. Rounded ambiguous
+                // spellings are alternatives, never forced over a strong match.
+                size_t slot=err<0.012f ? 0 : 2;
+                float score=slot<hits.size()?hits[slot].score+0.001f:-4.f;
+                if(slot==0 && !hits.empty() && hits.front().score>1.45f) slot=2;
+                if(slot==2) score=hits.size()>2?std::min(hits[1].score-0.001f,hits[2].score+0.001f):-4.f;
+                hits.insert(hits.begin()+std::min(slot,hits.size()),{best.text,score});
+            }
+        }
+    }
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
         results.push_back({hits[i].word, hits[i].score, i == 0});
     }
