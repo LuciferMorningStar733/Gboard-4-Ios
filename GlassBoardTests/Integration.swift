@@ -905,8 +905,14 @@ final class FastTapTests:XCTestCase {
     @MainActor func testTapDriftAndRealStrokes() throws {
         let spec=LayoutSpec.loadBundled()
         let canvas=KeyboardCanvasView(spec:spec)
-        let keys=spec.keys(for:.letters).filter{$0.kind=="char"}
+        let keys=spec.keys(for:.letters).filter{$0.id.hasPrefix("char_")}
         XCTAssertEqual(keys.count,26)
+        let punctuation=spec.keys(for:.letters).filter{$0.id.hasPrefix("punct_")}
+        XCTAssertEqual(punctuation.count,2)
+        for key in punctuation {
+            let path=[CGPoint(x:key.cx,y:key.cy),CGPoint(x:0.3,y:0.571),CGPoint(x:0.8,y:0.409)]
+            XCTAssertFalse(canvas.isSwipe(path,durationMs:320,multi:false,key:key))
+        }
         XCTAssertFalse(canvas.beginsInBurst(at:1))
         for i in 1...200 {
             let key=keys[i%keys.count]
@@ -987,6 +993,11 @@ final class PowerTests:XCTestCase {
         XCTAssertEqual(p.options.quiet,true)
         XCTAssertEqual(p.words["Bava"],4)
         let keys=p.layout(LayoutSpec.loadBundled()).keys(for:.letters)
+        for old in LayoutSpec.loadBundled().keys(for:.letters) where old.id.hasPrefix("punct_") {
+            let new=try XCTUnwrap(keys.first{$0.id==old.id})
+            XCTAssertEqual(new.cx,old.cx)
+            XCTAssertEqual(new.w,old.w)
+        }
         for key in keys {
             XCTAssertGreaterThanOrEqual(key.x,0)
             XCTAssertLessThanOrEqual(key.x+key.w,1.001)

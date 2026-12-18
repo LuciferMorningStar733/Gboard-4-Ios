@@ -58,7 +58,7 @@ extension Profile {
     func validLayouts(_ spec:LayoutSpec) -> Bool {
         (customKeys ?? [:]).allSatisfy { name,setting in
             guard let page = KeyboardPage(rawValue:name) else { return false }
-            return setting.valid(spec.keys(for:page))
+            return setting.valid((geometry?.apply(spec) ?? spec).keys(for:page))
         }
     }
 }
@@ -86,7 +86,7 @@ struct KeyEditor: View {
     @State private var undo:[KeyArrangement] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let spec = LayoutSpec.loadBundled()
-    private var slots:[KeySpec] { Self.spec.keys(for:page) }
+    private var slots:[KeySpec] { (profile.value.geometry?.apply(Self.spec) ?? Self.spec).keys(for:page) }
     private var current:KeyArrangement { profile.value.customKeys?[page.rawValue] ?? KeyArrangement(slots) }
     private func save(_ value:KeyArrangement,remember:Bool = true) {
         guard value.valid(slots), value != current else { return }

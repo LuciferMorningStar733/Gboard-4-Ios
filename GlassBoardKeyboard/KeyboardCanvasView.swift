@@ -100,7 +100,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     // rollover always belongs to its original key. No timer delays tap-up.
     func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec,
                  burst:Bool=false) -> Bool {
-        guard swipeEnabled, page == .letters, key.kind == "char", !multi,
+        guard swipeEnabled, page == .letters, key.id.hasPrefix("char_"), !multi,
               durationMs >= (burst ? 145 : 100), points.count >= 3,
               let origin=points.first else {return false}
         func distance(_ a:CGPoint,_ b:CGPoint) -> CGFloat {
@@ -124,7 +124,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         let loop=reach >= 0.87 && returnDistance >= 0.64 && durationMs >= (burst ? 180 : 135)
         let shortStroke=durationMs >= (burst ? 230 : 175) && reach >= 0.88
         guard longStroke || loop || shortStroke else {return false}
-        let letters=spec.keys(for:.letters).filter { $0.kind=="char" && $0.id != key.id }
+        let letters=spec.keys(for:.letters).filter { $0.id.hasPrefix("char_") && $0.id != key.id }
         return points.contains { p in
             letters.contains { distance(p,CGPoint(x:$0.cx,y:$0.cy)) < 0.56 }
         }
@@ -344,7 +344,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
                 if norm != entry.path.last { entry.path.append(norm) }
             }
-            if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.kind=="char" {
+            if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
                 if !swipeTrail.isEmpty {
                     swipeTrail.append(touch.location(in:self))
                 } else if isSwipe(entry.path,durationMs:(touch.timestamp-entry.startTime)*1000,

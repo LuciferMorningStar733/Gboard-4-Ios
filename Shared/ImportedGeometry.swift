@@ -12,7 +12,7 @@ struct ImportedGeometry:Codable,Equatable {
     var valid:Bool {
         (0.088...0.1001).contains(pitch) && (0.090...0.14).contains(home) &&
         (0.165...0.24).contains(lower) && (224...344).contains(height) &&
-        (0.006...0.022).contains(gap) && home+8.5*pitch<=1 && lower+6*pitch<0.87
+        (0.006...0.015).contains(gap) && home+8.5*pitch<=1 && lower+6.5*pitch<0.904
     }
     static func measure(_ points:[CGPoint])->Self? {
         guard points.count==5 else {return nil}
@@ -28,7 +28,7 @@ struct ImportedGeometry:Codable,Equatable {
         guard valid,let page=spec.pages["letters"] else {return spec}
         var pages=spec.pages
         let keys=page.keys.map{ k -> KeySpec in
-            guard k.kind=="char" || k.kind=="digit" || k.id=="shift" || k.id=="backspace" else {return k}
+            guard k.id.hasPrefix("char_") || k.kind=="digit" || k.id=="shift" || k.id=="backspace" else {return k}
             var x:CGFloat
             var end:CGFloat
             if k.id=="shift" {x=0.008;end=lower-pitch/2}

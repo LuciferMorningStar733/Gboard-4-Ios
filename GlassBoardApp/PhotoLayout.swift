@@ -47,7 +47,7 @@ struct PhotoLayout:View {
                     Text("Height \(Int(value.height)) pt • adjust key gap")
                     Slider(value:Binding(get:{Double(value.gap)},set:{ x in
                         var update=value;update.gap=CGFloat(x);fit=update;preview.value.fit(update)
-                    }),in:0.006...0.022)
+                    }),in:0.006...0.015)
                     Text("Replaces letter positions and height. Leaves your dictionary, tools and other pages alone.").font(.footnote)
                     Button("Apply and copy measurements"){
                         profile.value.fit(value)

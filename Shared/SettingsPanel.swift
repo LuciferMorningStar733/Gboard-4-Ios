@@ -25,7 +25,7 @@ struct SettingsPanel: View {
                 }
             }
             if profile.value.geometry != nil {
-                Button("Reset screenshot geometry"){ profile.value.geometry=nil;profile.value.preset = .compact;profile.value.fine=0 }
+                Button("Reset screenshot geometry"){ profile.value.geometry=nil;profile.value.customKeys?["letters"]=nil;profile.value.preset = .compact;profile.value.fine=0 }
             }
             AppearanceSettings(profile:profile)
             HStack {
