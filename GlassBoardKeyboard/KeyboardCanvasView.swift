@@ -150,7 +150,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     private var spec: LayoutSpec { didSet { setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
-    private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], burst:Bool))] = [:]
+    private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], burst:Bool)] = [:]
     private var backspaceTimer: Timer?
     private var swipeTrail: [CGPoint] = []
     private var popupKey: KeySpec?
