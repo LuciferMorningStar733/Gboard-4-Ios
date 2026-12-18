@@ -37,7 +37,7 @@ struct ContentView: View {
                     }
                     if matches("Clipboard history snippets") { snippets }
                     if matches("dictionary words pins") { dictionary }
-                    if matches("backup sync import privacy help guide tips support licenses") { support }
+                    if matches("updates OTA SideStore backup sync import privacy help guide tips support licenses") { support }
                 }
                 ForEach(query.isEmpty ? groups : ControlGroup.allCases) { group in
                     if matches(group.keywords+" "+group.rawValue) {
@@ -70,6 +70,15 @@ struct ContentView: View {
                 Text("Auto").tag(0);Text("Light").tag(1);Text("Dark").tag(2)
             }.pickerStyle(.segmented)
         }
+        Section("SideStore updates") {
+            Link(destination:URL(string:"sidestore://source?url=https%3A%2F%2Fgithub.com%2FLuciferMorningStar733%2FGboard-4-Ios%2Freleases%2Fdownload%2Fglassboard-ota%2Fsource.json")!) {
+                Label("Add GlassBoard to SideStore",systemImage:"arrow.down.circle")
+            }
+            Button("Copy source URL") {
+                UIPasteboard.general.string="https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/glassboard-ota/source.json"
+            }
+            Text("Add the source once. Install or update GlassBoard in SideStore and keep the keyboard extension. Signing refreshes are still required.").font(.footnote).foregroundStyle(.secondary)
+        }
         Section("Back up settings") { Backup(profile:profile) }
         HelpLinks()
     }
@@ -83,7 +92,7 @@ struct ContentView: View {
                             Label("On-device typing",systemImage:"checkmark.shield").font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("1.2").font(.caption.bold()).padding(7).background(.thinMaterial,in:Capsule())
+                        Text(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "").font(.caption.bold()).padding(7).background(.thinMaterial,in:Capsule())
                     }
                     Label("The highlighted blue word replaces your spelling on Space. Tap your spelling to keep it, or press Backspace to undo.",systemImage:"text.badge.checkmark")
                         .font(.subheadline)

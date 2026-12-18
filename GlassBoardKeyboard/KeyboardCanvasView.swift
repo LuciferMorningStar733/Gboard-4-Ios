@@ -53,6 +53,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             spaceHold?.invalidate()
             if let id = cursorTouch { endSpace(id) }
             stopBackspaceRepeat()
+            previousDown = nil
             activeTouches.removeAll()
             overlapping.removeAll()
             pending.removeAll()
@@ -78,23 +79,42 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         impact?.prepare()
     }
 
-    // Compare the whole stroke in key pitches. A loop can end exactly where it started.
-    func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec) -> Bool {
+    private var previousDown: TimeInterval?
+    func beginsInBurst(at now:TimeInterval) -> Bool {
+        defer { previousDown=now }
+        guard let prior=previousDown else {return false}
+        return now >= prior && now-prior < 0.165
+    }
+
+    // The live trail and the final commit share one intent gate. A fast
+    // rollover always belongs to its original key. No timer delays tap-up.
+    func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec,
+                 burst:Bool=false) -> Bool {
         guard swipeEnabled, page == .letters, key.kind == "char", !multi,
-              durationMs >= 75, points.count >= 3, let origin = points.first else { return false }
+              durationMs >= (burst ? 145 : 100), points.count >= 3,
+              let origin=points.first else {return false}
         func distance(_ a:CGPoint,_ b:CGPoint) -> CGFloat {
             hypot((a.x-b.x)*10,(a.y-b.y)*6.1)
         }
-        var length:CGFloat = 0
-        var reach:CGFloat = 0
-        var last = origin
-        for p in points.dropFirst() {
-            length += distance(p,last)
-            reach = max(reach,distance(p,origin))
-            last = p
+        var reach:CGFloat=0
+        var returnDistance:CGFloat=0
+        var distinct=1
+        var last=origin
+        for point in points.dropFirst() {
+            // Ignore sensor noise and repeated touch-up coordinates.
+            guard distance(point,last)>0.055 else {continue}
+            distinct+=1
+            last=point
+            let offset=distance(point,origin)
+            reach=max(reach,offset)
+            returnDistance=max(returnDistance,reach-offset)
         }
-        guard reach >= 0.72, length >= 0.95 else { return false }
-        let letters = spec.keys(for:.letters).filter { $0.kind == "char" && $0.id != key.id }
+        guard distinct >= 3 else {return false}
+        let longStroke=reach >= (burst ? 1.85 : 1.48)
+        let loop=reach >= 0.87 && returnDistance >= 0.64 && durationMs >= (burst ? 180 : 135)
+        let shortStroke=durationMs >= (burst ? 230 : 175) && reach >= 0.88
+        guard longStroke || loop || shortStroke else {return false}
+        let letters=spec.keys(for:.letters).filter { $0.kind=="char" && $0.id != key.id }
         return points.contains { p in
             letters.contains { distance(p,CGPoint(x:$0.cx,y:$0.cy)) < 0.56 }
         }
@@ -130,7 +150,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     private var spec: LayoutSpec { didSet { setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
-    private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint])] = [:]
+    private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], burst:Bool))] = [:]
     private var backspaceTimer: Timer?
     private var swipeTrail: [CGPoint] = []
     private var popupKey: KeySpec?
@@ -192,7 +212,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     #if DEBUG
     func simulateSpaceDown(_ id:ObjectIdentifier,at point:CGPoint,key:KeySpec) {
-        activeTouches[id] = (key,point,0,[])
+        activeTouches[id] = (key,point,0,[],false)
         armSpace(id,at:point)
     }
     #endif
@@ -266,12 +286,13 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             guard let key = calibrated(pt) else { continue }
             let id = ObjectIdentifier(touch)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
-            activeTouches[id] = (key, pt, touch.timestamp, [norm])
+            activeTouches[id] = (key, pt, touch.timestamp, [norm], beginsInBurst(at:touch.timestamp))
             if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
             pulse()
             order.append(id)
             if activeTouches.count > 1 {
                 overlapping.formUnion(activeTouches.keys)
+                swipeTrail.removeAll()
                 spaceHold?.invalidate()
             } else if key.id == "space" { armSpace(id,at:pt) }
             popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
@@ -300,12 +321,14 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 let pt = sample.location(in:self)
                 let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
                 if norm != entry.path.last { entry.path.append(norm) }
-                if swipeEnabled && page == .letters && !overlapping.contains(id) && entry.key.kind == "char" {
-                    if !swipeTrail.isEmpty || hypot(pt.x-entry.start.x,pt.y-entry.start.y) > 15 {
-                        if swipeTrail.isEmpty { swipeTrail.append(entry.start) }
-                        popupKey = nil
-                        swipeTrail.append(pt)
-                    }
+            }
+            if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.kind=="char" {
+                if !swipeTrail.isEmpty {
+                    swipeTrail.append(touch.location(in:self))
+                } else if isSwipe(entry.path,durationMs:(touch.timestamp-entry.startTime)*1000,
+                                  multi:false,key:entry.key,burst:entry.burst) {
+                    popupKey=nil
+                    swipeTrail=entry.path.map { CGPoint(x:$0.x*bounds.width,y:$0.y*bounds.height) }
                 }
             }
             activeTouches[id] = entry
@@ -338,7 +361,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let path = entry.path + [end]
             pending[id] = { [weak self] in
                 guard let self else { return }
-                if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key) {
+                if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
                     self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs)
                  } else if durationMs >= self.options.hold*1000, moved < 18, !multi {
                     if entry.key.id == "mode_emoji" {

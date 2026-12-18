@@ -101,3 +101,9 @@ Swipe ranking compares ordered paths on the active layout. A second spelling pas
 With suggestions on, tap the sparkle after swiping to preview competing spellings. Only Send to Gemini transmits the displayed spellings to Google. Full Access and a keyboard Keychain key are required. Use spelling applies the reviewed word if the cursor still matches. No automatic online requests per swipe.
 
 The regression trace in Tests/glide.cpp approximates visible bends, without touch timing or raw device coordinates from UIKit. Synthetic tests measure decoder behaviour only. Use Clear or Frosted with a glass theme to see the grouped native lenses. The system controls the available backdrop.
+
+### 1.3.2 • Rapid taps and SideStore updates
+
+The swipe trail and decoder now share a movement and timing gate. Nearby taps raise the threshold for a single stroke. Two overlapping touches cancel the trail immediately. A deliberate short swipe may need a longer hold. This does not add a timer to normal tap insertion.
+
+The approved release branch glassboard-audit-taps-132 publishes successful, version-increased device builds after hosted tests. Other branches do not publish. Add https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/glassboard-ota/source.json once in SideStore or use GlassBoard → GlassBoard → Add GlassBoard to SideStore. A manual install may need to be updated through the source once. Keep Extensions and continue signing refreshes. The host links to SideStore. No code is downloaded by the keyboard.

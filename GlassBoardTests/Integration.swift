@@ -900,3 +900,35 @@ final class LiquidGlassTests:XCTestCase {
         }
     }
 }
+
+final class FastTapTests:XCTestCase {
+    @MainActor func testTapDriftAndRealStrokes() throws {
+        let spec=LayoutSpec.loadBundled()
+        let canvas=KeyboardCanvasView(spec:spec)
+        let keys=spec.keys(for:.letters).filter{$0.kind=="char"}
+        XCTAssertEqual(keys.count,26)
+        XCTAssertFalse(canvas.beginsInBurst(at:1))
+        for i in 1...200 {
+            let key=keys[i%keys.count]
+            let burst=canvas.beginsInBurst(at:1+Double(i)*0.085)
+            XCTAssertTrue(burst)
+            let a=CGPoint(x:key.cx,y:key.cy)
+            let dx:CGFloat = i%2==0 ? -0.11 : 0.11
+            let drift=[a,CGPoint(x:a.x+dx/2,y:a.y),CGPoint(x:a.x+dx,y:a.y)]
+            for ms in [78.0,110,140,165] {
+                XCTAssertFalse(canvas.isSwipe(drift,durationMs:ms,multi:false,key:key,burst:burst))
+            }
+        }
+        XCTAssertFalse(canvas.beginsInBurst(at:19))
+        let k=try XCTUnwrap(keys.first{$0.id=="char_q"})
+        let q=CGPoint(x:k.cx,y:k.cy)
+        let w=CGPoint(x:q.x+0.098,y:q.y)
+        let e=CGPoint(x:q.x+0.196,y:q.y)
+        XCTAssertFalse(canvas.isSwipe([q,w,w],durationMs:250,multi:false,key:k))
+        XCTAssertFalse(canvas.isSwipe([q,w,e],durationMs:120,multi:false,key:k,burst:true))
+        XCTAssertTrue(canvas.isSwipe([q,w,e],durationMs:120,multi:false,key:k))
+        XCTAssertTrue(canvas.isSwipe([q,w,e],durationMs:165,multi:false,key:k,burst:true))
+        XCTAssertFalse(canvas.isSwipe([q,w,e],durationMs:300,multi:true,key:k))
+        XCTAssertTrue(canvas.isSwipe([q,w,q],durationMs:190,multi:false,key:k,burst:true))
+    }
+}

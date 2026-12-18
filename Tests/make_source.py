@@ -1,7 +1,7 @@
 """Generate a private SideStore source directory, without uploading anything."""
 import argparse, datetime, hashlib, json, pathlib, plistlib, shutil, urllib.parse, zipfile
 
-def build(ipa, base, folder):
+def build(ipa, base, folder, public=False):
     url = urllib.parse.urlsplit(base)
     if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
         raise ValueError("Choose a stable HTTPS directory without credentials or query strings")
@@ -25,6 +25,11 @@ def build(ipa, base, folder):
                  localizedDescription="Private build with offline typing and a keyboard extension.",
                  iconURL=base+"Redline.png", versions=[release], appPermissions=dict(entitlements=[],privacy=permissions))
     feed = dict(name="GlassBoard Private",identifier="com.local.glassboard.private",apps=[entry],news=[])
+    if public:
+        if app["CFBundleIdentifier"]!="com.local.glassboard" or keyboard["CFBundleIdentifier"]!="com.local.glassboard.keyboard":
+            raise ValueError("Unexpected bundle identifiers")
+        feed.update(name="GlassBoard Redline", identifier="com.local.glassboard.redline",iconURL=entry["iconURL"])
+        entry.update(localizedDescription="Native keyboard with offline swipe typing, Indian English, custom layouts and optional Gemini tools.",tintColor="DE3347")
     folder.mkdir(exist_ok=True,parents=True)
     shutil.copyfile(ipa,folder/name)
     icon=pathlib.Path(__file__).resolve().parents[1]/"GlassBoardApp/Assets.xcassets/AppIcon.appiconset/Redline.png"
@@ -38,4 +43,5 @@ if __name__=="__main__":
     parser.add_argument("ipa",type=pathlib.Path)
     parser.add_argument("base")
     parser.add_argument("folder",type=pathlib.Path)
+    parser.add_argument("--public",action="store_true")
     build(**vars(parser.parse_args()))
