@@ -22,10 +22,25 @@ public final class OfflineEngineWrapper {
     private let queue = DispatchQueue(label: "com.local.glassboard.engine", qos: .userInteractive)
 
     private let preparation = DispatchGroup()
+    private let revisionLock = NSLock()
+    private var latest:UInt64 = 0
+    private final class BoundaryResult: @unchecked Sendable {
+        let ready = DispatchSemaphore(value:0)
+        var item: SuggestionItem?
+    }
     // Never queue the main thread behind cold dictionary load or template rebuilds.
     func boundaryCandidate(token:String,previous:String) -> SuggestionItem? {
         guard preparation.wait(timeout:.now()) == .success else { return nil }
-        return suggestSync(token:token,prevWord:previous,maxOut:1).first
+        let result = BoundaryResult()
+        let deadline = DispatchTime.now() + .milliseconds(2)
+        queue.async { [weak self] in
+            defer { result.ready.signal() }
+            guard DispatchTime.now() < deadline else { return }
+            result.item = self?.suggestOnQueue(token:token,prevWord:previous,maxOut:1).first
+        }
+        // No late document edits. Timeout leaves the original spelling intact.
+        guard result.ready.wait(timeout:deadline) == .success else { return nil }
+        return result.item
     }
 
     public init(lexiconPath: String? = nil) {
@@ -133,9 +148,23 @@ public final class OfflineEngineWrapper {
             }
     }
 
+    #if DEBUG
+    func holdWorkerForTest(_ gate:DispatchSemaphore) {
+        queue.async { _ = gate.wait(timeout:.now() + .seconds(1)) }
+    }
+    #endif
+
     public func suggestAsync(token: String, prevWord: String = "", completion: @escaping ([SuggestionItem]) -> Void) {
+        revisionLock.lock()
+        latest &+= 1
+        let ticket = latest
+        revisionLock.unlock()
         queue.async { [weak self] in
             guard let self else { return }
+            self.revisionLock.lock()
+            let current = self.latest == ticket
+            self.revisionLock.unlock()
+            guard current else { return }
             let items = self.suggestOnQueue(token: token, prevWord: prevWord, maxOut: 3)
             DispatchQueue.main.async { completion(items) }
         }

@@ -10,6 +10,32 @@ public protocol KeyboardCanvasDelegate: AnyObject {
     func canvasCursorMoved(columns:Int,lines:Int)
 }
 
+// UIKit can recycle a finished touch while an earlier finger is still down.
+// Only active fingers have identities. Completed slots retain their own action.
+@MainActor final class TapSequence {
+    private struct Slot {
+        var finger: ObjectIdentifier?
+        var action: (() -> Void)?
+    }
+    private var slots = [Slot]()
+    private var draining = false
+    func begin(_ id:ObjectIdentifier) {
+        slots.append(Slot(finger:id,action:nil))
+    }
+    func finish(_ id:ObjectIdentifier, _ action:@escaping () -> Void = {}) {
+        guard let i=slots.firstIndex(where:{$0.finger==id}) else { return }
+        slots[i]=Slot(finger:nil,action:action)
+        guard !draining else {return}
+        draining=true
+        defer {draining=false}
+        while let next=slots.first?.action {
+            slots.removeFirst()
+            next()
+        }
+    }
+    func clear() { slots.removeAll() }
+}
+
 /// Raw multi-touch rollover UIView canvas for low-latency two-thumb bursts,
 /// keypress popups clamped inside extension bounds, repeat backspace, and glide-swipe capture.
 public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
@@ -37,7 +63,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
     public weak var delegate: KeyboardCanvasDelegate?
 
-    public var page: KeyboardPage = .letters { didSet { setNeedsLayout() } }
+    public var page: KeyboardPage = .letters { didSet { if oldValue != page { setNeedsLayout() } } }
     public var swipeEnabled = true
     var hapticStrength: CGFloat = 0.6 {
         didSet { if oldValue != hapticStrength { prepareImpact() } }
@@ -58,8 +84,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             previousDown = nil
             activeTouches.removeAll()
             overlapping.removeAll()
-            pending.removeAll()
-            order.removeAll()
+            sequence.clear()
             popupKey = nil
             swipeTrail.removeAll()
             refreshFeedback()
@@ -131,14 +156,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
 
     private var overlapping = Set<ObjectIdentifier>()
-    private var order: [ObjectIdentifier] = []
-    private var pending: [ObjectIdentifier: () -> Void] = [:]
-    private func flush() {
-        while let id = order.first, let action = pending.removeValue(forKey:id) {
-            order.removeFirst()
-            action()
-        }
-    }
+    private let sequence = TapSequence()
     public override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -153,10 +171,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             return item
         }
     }
-    public var shiftState: Int = 0 { didSet { setNeedsLayout() } } // 0=lower, 1=shift, 2=caps
-    public var returnKeyType: UIReturnKeyType = .default { didSet { setNeedsLayout() } }
-    var theme: KeyboardTheme = .graphite { didSet { setNeedsLayout() } }
-    var glassStrength: Double = 0.7 { didSet { setNeedsLayout() } }
+    public var shiftState: Int = 0 { didSet { if oldValue != shiftState { setNeedsLayout() } } } // 0=lower, 1=shift, 2=caps
+    public var returnKeyType: UIReturnKeyType = .default { didSet { if oldValue != returnKeyType { setNeedsLayout() } } }
+    var theme: KeyboardTheme = .graphite { didSet { if oldValue != theme { setNeedsLayout() } } }
+    var glassStrength: Double = 0.7 { didSet { if oldValue != glassStrength { setNeedsLayout() } } }
 
     private var spec: LayoutSpec { didSet { setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
@@ -300,7 +318,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             activeTouches[id] = (key, pt, touch.timestamp, [norm], beginsInBurst(at:touch.timestamp))
             if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
             pulse()
-            order.append(id)
+            sequence.begin(id)
             if activeTouches.count > 1 {
                 overlapping.formUnion(activeTouches.keys)
                 swipeTrail.removeAll()
@@ -342,10 +360,14 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             for sample in samples {
                 let pt = sample.location(in:self)
                 let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
+                if entry.path.count >= 384 {
+                    entry.path = stride(from:0,to:entry.path.count,by:2).map { entry.path[$0] }
+                }
                 if norm != entry.path.last { entry.path.append(norm) }
             }
             if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
                 if !swipeTrail.isEmpty {
+                    if swipeTrail.count >= 128 { swipeTrail.removeFirst(32) }
                     swipeTrail.append(touch.location(in:self))
                 } else if isSwipe(entry.path,durationMs:(touch.timestamp-entry.startTime)*1000,
                                   multi:false,key:entry.key,burst:entry.burst) {
@@ -366,8 +388,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             if entry.key.id == "space" {
                 if cursorTouch == id { dragCursor(to:touch.location(in:self)) }
                 if endSpace(id) {
-                    order.removeAll { $0 == id }
-                    flush()
+                    sequence.finish(id)
                     continue
                 }
             }
@@ -377,11 +398,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 let drag=draggedDelete==id
                 let repeated=repeatingDelete
                 draggedDelete=nil
-                pending[id] = { [weak self] in
+                sequence.finish(id) { [weak self] in
                     if drag {self?.delegate?.canvasDeleteDrag(multi ? 0 : count,commit:true)}
                     else if !repeated {self?.delegate?.canvasDidTapKey(entry.key)}
                 }
-                flush()
                 continue
             }
             let durationMs = (touch.timestamp - entry.startTime) * 1000.0
@@ -390,7 +410,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
             let end = CGPoint(x:endPt.x/max(bounds.width,1),y:endPt.y/max(bounds.height,1))
             let path = entry.path + [end]
-            pending[id] = { [weak self] in
+            sequence.finish(id) { [weak self] in
                 guard let self else { return }
                 if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
                     self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
@@ -407,7 +427,6 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                     } else { self.deliver(entry.key,at:entry.start) }
                 } else { self.deliver(entry.key,at:entry.start) }
             }
-            flush()
         }
         swipeTrail.removeAll()
         popupKey = nil
@@ -423,10 +442,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             activeTouches.removeValue(forKey:id)
             overlapping.remove(id)
-            order.removeAll { $0 == id }
-            pending[id] = nil
+            sequence.finish(id)
         }
-        flush()
         stopBackspaceRepeat()
         swipeTrail.removeAll()
         popupKey = nil
@@ -464,6 +481,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         return false
     }
 
+    func releaseGlassPlane() {
+        materialPlane?.removeFromSuperview()
+        materialPlane=nil
+        setNeedsLayout()
+    }
     private func layoutCaps() {
         let keys = spec.keys(for:page)
         let palette = KeycapPalette.resolved(theme:theme,strength:glassStrength)

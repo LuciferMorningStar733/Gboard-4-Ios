@@ -18,7 +18,20 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return textDocumentProxy
     }
     private let layoutSpec = LayoutSpec.loadBundled()
-    private let engine = OfflineEngineWrapper()
+    // Share the immutable seed within the extension process, even during
+    // controller handoffs. Rebind personal words and geometry on ownership change.
+    private static let processEngine = OfflineEngineWrapper()
+    private static weak var engineOwner: KeyboardViewController?
+    private let engine = KeyboardViewController.processEngine
+    private var pressureFallback = false
+
+    public override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        pressureFallback = true
+        guard isViewLoaded, canvasView != nil else { return }
+        refreshMaterial()
+        canvasView.releaseGlassPlane()
+    }
     private let clipboard = LocalClipboardStore()
     private let gemini = GeminiFixService()
     private var profile = LocalProfile()
@@ -221,7 +234,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     @objc private func refreshMaterial() {
         let p=profile.value
-        let amount=p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
+        let amount = !pressureFallback && p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
         candidateButtons.removeAll()
         canvasView.theme=effectiveTheme
         canvasView.glassStrength=amount
@@ -230,6 +243,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func applyProfile() {
         let p = profile.value
+        if Self.engineOwner !== self {
+            Self.engineOwner = self
+            applied = nil
+        }
         activePreset = p.preset
         fineHeightOffset = p.fine
         overrideUserInterfaceStyle = p.options.mode == .auto ? .unspecified : (effectiveTheme.isLight ? .light : .dark)
@@ -980,8 +997,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             return
         }
         let continuing = stamp != nil && stamp == cursor() && !currentToken.isEmpty
+        let revision = generation
         inputProxy.deleteBackward()
-        if continuing {
+        // Changing the host selection may synchronously invalidate our token.
+        guard revision == generation else { return }
+        if continuing, !currentToken.isEmpty {
             currentToken.removeLast()
             refreshSuggestionsAsync(expected:cursor())
         } else { resetEditing() }

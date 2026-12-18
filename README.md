@@ -116,3 +116,6 @@ The approved release branch glassboard-audit-taps-132 publishes successful, vers
 * Mixed prediction supplements English with common Roman Telugu and Hinglish words and short transitions. This is a starter vocabulary, without script conversion. Disable under Typing.
 * Clipboard supports local search of text, folder and media type. Hold a clip to file it. Expiry applies at the next access to unpinned clips. Image contents are not indexed. Pasteboard access still requires Full Access.
 * Open the number pad, then the function icon. The scratch calculator applies multiplication and division before addition and subtraction. Percent divides an operand by 100. Insert commits only the result and checks the cursor.
+
+### 1.4.1 · Typing stability
+Completed touches have independent ordered slots so a recycled touch identity cannot strand later taps. Search-field selection changes during Backspace invalidate the pending edit. The keyboard shares a single seed engine within its process, skips superseded rankings and waits at most a requested 2 ms for a fallback correction at a boundary. It keeps literal text on timeout. A memory warning drops the glass layer for the remaining controller lifetime without saving a theme change. The hosted tests simulate callbacks and memory warnings. An actual process termination needs device logs to diagnose.

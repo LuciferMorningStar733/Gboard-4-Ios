@@ -20,7 +20,11 @@ private final class Document: NSObject, UITextDocumentProxy {
         if reportsLater { buffered = text }
         text += value
     }
-    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+    var onDelete:(()->Void)?
+    func deleteBackward() {
+        if !text.isEmpty { text.removeLast() }
+        onDelete?()
+    }
     func adjustTextPosition(byCharacterOffset offset:Int) {
         let value = text + right
         let position = min(value.count,max(0,text.count+offset))
@@ -32,6 +36,75 @@ private final class Document: NSObject, UITextDocumentProxy {
 }
 
 final class Integration: XCTestCase {
+    @MainActor func testRecycledTouchWhileFirstThumbHeld() {
+        let a=NSObject(), b=NSObject()
+        let first=ObjectIdentifier(a), next=ObjectIdentifier(b)
+        let sequence=TapSequence()
+        var output=[Int]()
+        sequence.begin(first)
+        for i in 1...100 {
+            sequence.begin(next)
+            sequence.finish(next) { output.append(i) }
+        }
+        XCTAssertTrue(output.isEmpty)
+        sequence.finish(first) { output.append(0) }
+        sequence.begin(next)
+        sequence.finish(next) { output.append(101) }
+        XCTAssertEqual(output,Array(0...101))
+        sequence.begin(first)
+        sequence.begin(next)
+        sequence.finish(next) { output.append(102) }
+        sequence.finish(first)
+        XCTAssertEqual(output.last,102)
+    }
+
+    @MainActor func testSearchSelectionDuringDeleteAndMemoryWarning() throws {
+        let suite=UUID().uuidString
+        let isolated=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {isolated.removePersistentDomain(forName:suite)}
+        let doc=Document(), board=KeyboardViewController()
+        board.testProxy=doc
+        board.useTestDefaults(isolated)
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String) throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            board.textDidChange(nil)
+        }
+        doc.onDelete = { [weak board] in board?.selectionDidChange(nil) }
+        for i in 0..<40 {
+            doc.documentIdentifier=UUID()
+            doc.text=""
+            board.textDidChange(nil)
+            try tap("char_c"); try tap("char_h"); try tap("char_r")
+            XCTAssertEqual(doc.text.lowercased(),"chr")
+            doc.selectedText=doc.text
+            board.selectionDidChange(nil)
+            doc.selectedText=nil
+            board.selectionDidChange(nil)
+            try tap("char_o")
+            if i==20 {board.didReceiveMemoryWarning()}
+            try tap("backspace")
+            XCTAssertEqual(doc.text.lowercased(),"chr")
+            try tap("char_m")
+            XCTAssertEqual(doc.text.lowercased(),"chrm")
+        }
+        XCTAssertFalse(board.testCanvas.usesSystemGlass)
+        XCTAssertEqual(board.testCanvas.returnKeyType,.search)
+    }
+
+    @MainActor func testBusyDecoderDoesNotBlockSpace() {
+        let worker=OfflineEngineWrapper()
+        _ = worker.suggestSync(token:"ready")
+        let gate=DispatchSemaphore(value:0)
+        defer {gate.signal()}
+        worker.holdWorkerForTest(gate)
+        let start=CACurrentMediaTime()
+        XCTAssertNil(worker.boundaryCandidate(token:"typing",previous:""))
+        XCTAssertLessThan(CACurrentMediaTime()-start,0.15)
+    }
+
     @MainActor func testComposeAndRecovery() throws {
         let suite=UUID().uuidString
         let store=UserDefaults(suiteName:suite)!
