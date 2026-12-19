@@ -53,6 +53,17 @@ int main(){
  e.record_rejection("app",completions[1].word);
  for(const auto& c:e.suggest("app")) assert(c.word!=completions[1].word && !c.auto_apply);
  cout<<"Personal prefix completion and explicit rejection passed"<<endl;
+ for(auto sample:vector<vector<string>>{{"yeah","fic","fix"},{"please","clixk","click"},{"gemini","aftrr","after"},{"try","thw","the"},{"do","everu","every"}}){
+   for(size_t limit:{1u,3u}){
+     auto a=e.suggest(sample[1],sample[0],limit);
+     assert(a.at(0).word==sample[2] && a.at(0).auto_apply);
+   }
+ }
+ for(auto word:{"fic","ABD","abd","api","apk","fr","bhai","hiii","thx","idk","fir"})
+   assert(!e.suggest(word,"fan").at(0).auto_apply);
+ e.record_rejection("fic","fix");
+ assert(!e.suggest("fic","please").at(0).auto_apply);
+ cout<<"Context, neighbouring keys, single-result boundary and rejection passed"<<endl;
  e.set_flags(false,false,false); assert(!e.suggest("recieve").at(0).auto_apply);
  cout<<"Rejection, personal removal, flags and accidental swipe passed"<<endl;
 }

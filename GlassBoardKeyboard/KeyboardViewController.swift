@@ -687,6 +687,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 let button=UIButton(type:.system)
                 button.tag=index
                 button.setTitle(title,for:.normal)
+                button.accessibilityHint="Rewrite selected text with Gemini"
                 button.titleLabel?.font = .systemFont(ofSize:15,weight:.semibold)
                 button.titleLabel?.adjustsFontSizeToFitWidth=true
                 button.setTitleColor(index==0 ? .white : style.ink,for:.normal)
@@ -1154,10 +1155,28 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return fixes
     }()
 
+    // Fast thumb rolls can repeat the final key instead of its neighbour.
+    // These reviewed stems stay available while the full index warms up.
+    private static let rolledEndings:[String:String] = {
+        var fixes=[String:String]()
+        for word in "after later never better under over other every ever before answer remember together either another number power keyboard already really always everything correct typing working coming message because people something should could would about please again".split(separator:" ") {
+            let letters=Array(word)
+            let last=letters.count-1
+            for i in (last-1)...last {
+                var variant=letters
+                variant[i]=letters[i==last ? last-1 : last]
+                if variant != letters, String(variant).range(of:"(.)\\1\\1",options:.regularExpression)==nil {
+                    fixes[String(variant)]=String(word)
+                }
+            }
+        }
+        return fixes
+    }()
+
     // Handle a missing 'l' or an adjacent swap in a modal verb before
     // restoring the apostrophe. Ambiguous or repeated forms stay literal.
     private static func instant(_ token:String)->String? {
-        if let match=immediateCorrections[token] ?? droppedDoubles[token] {return match}
+        if let match=immediateCorrections[token] ?? droppedDoubles[token] ?? rolledEndings[token] {return match}
         guard token.count>=6,token.count<=8,
               token.hasSuffix("nt") || token.hasSuffix("ve"),
               token.allSatisfy({$0.isASCII && $0.isLowercase}) else {return nil}
@@ -1244,11 +1263,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             metrics.value.accept(taps); metrics.schedule()
         }
         inputProxy.insertText(separator)
-        let evaluated = automatic != nil
+        let evaluated = automatic
         resetEditing()
         if safe {
             // Do not promote an unevaluated typo just because the worker was late.
-            if evaluated || !profile.value.correct { learn(token,prev:prev) }
+            // Repeatedly missing a proposed edit must not turn the slip into
+            // a permanent custom spelling. Explicit literal picks still teach.
+            let uncertain = evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
+            if (evaluated != nil && !uncertain) || !profile.value.correct { learn(token,prev:prev) }
             if separator==" " {predictNext(token)}
         }
     }
@@ -1347,7 +1369,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         // Promote a repeated, explicit correction of an unknown token only.
         if profile.value.learn, !isSwipeResult, let first=automatic, first.word==chosen,
-           first.score>0, currentToken.count>=4, !chosen.hasPrefix(currentToken),
+           first.score>0, currentToken.count>=3, !chosen.hasPrefix(currentToken),
            !engine.isProtectedToken(currentToken), profile.value.rejected[currentToken]==nil,
            !profile.value.pins.contains(currentToken), Profile.validFix(currentToken,chosen) {
             profile.value.confirmChoice(currentToken,chosen)

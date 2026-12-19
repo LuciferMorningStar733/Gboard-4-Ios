@@ -35,7 +35,7 @@ struct InlineFix: View {
     let close:()->Void
     @State private var service = GeminiFixService()
     @State private var check:Task<Void,Never>?
-    @State private var enabled = false
+    @AppStorage("selectionQuickSendV1") private var quick=false
     @State private var configured = false
     @State private var action="Grammar"
     @State private var phrase = false
@@ -55,7 +55,7 @@ struct InlineFix: View {
         message = ""
     }
     private func send(_ sample:String) {
-        guard enabled, access, configured, current() else { message = "Reopen AI Fix at the intended cursor."; return }
+        guard access, configured, current() else { message = "Reopen AI Fix at the intended cursor."; return }
         cancel()
         running = true
         service.isEnabled = true
@@ -103,11 +103,11 @@ struct InlineFix: View {
                         }
                         Picker("Edit",selection:$action) {
                             ForEach(["Grammar","Formal","Casual","Rephrase","Shorten"],id:\.self) { Text($0) }
-                        }.onChange(of:action) { _,_ in cancel(); enabled=false }
+                        }.onChange(of:action) { _,_ in cancel() }
                         Picker("Send",selection:$phrase) {
                             Text("Last word").tag(false)
                             Text("Last phrase").tag(true)
-                        }.pickerStyle(.segmented).onChange(of:phrase) { _,_ in cancel(); enabled=false }
+                        }.pickerStyle(.segmented).onChange(of:phrase) { _,_ in cancel() }
                         if let sample = FixExcerpt.make(stamp,phrase:phrase) {
                             Text("Text to send").font(.caption).foregroundStyle(.secondary)
                             Text(verbatim:sample).font(.body).padding(8).background(.thinMaterial,in:RoundedRectangle(cornerRadius:10))
@@ -122,10 +122,9 @@ struct InlineFix: View {
                                 }.buttonStyle(.borderedProminent)
                             } else {
                                 Text("Google may use free-tier requests and responses for training and human review. Never send secrets or private text.").font(.caption)
-                                Toggle("I approve sending this text",isOn:$enabled).onChange(of:enabled) { _,_ in cancel() }
-                                Button(running ? "Cancel" : "Send to Gemini") {
+                                Button(running ? "Cancel" : "Fix with Gemini") {
                                     if running { cancel() } else { send(sample) }
-                                }.disabled(!enabled || check != nil).buttonStyle(.borderedProminent)
+                                }.disabled(check != nil).buttonStyle(.borderedProminent)
                             }
                         } else { Text("Place the cursor after a short, non-sensitive word. Numbers, links and sensitive formats are blocked.") }
                     }
@@ -142,8 +141,12 @@ struct InlineFix: View {
                             message = configured ? "Saved on this device. Tap Test key to verify access." : "Keychain unavailable. Use AI Fix in GlassBoard."
                         }
                     } else {
+                        Divider()
+                        Toggle("One-tap selection rewrites",isOn:$quick)
+                        Text("Tapping Enhance, Professional or Geeky sends only the selection to Gemini. Google may train on free-tier data and reviewers may read it. Never select sensitive text.").font(.caption)
                         Button("Remove keyboard key",role:.destructive) {
                             cancel()
+                            quick=false
                             service.deleteAPIKeyFromKeychain()
                             configured = service.loadAPIKeyFromKeychain() != nil
                             message = configured ? "Unable to remove key." : "Removed here. Revoke it in AI Studio if needed."
@@ -155,7 +158,6 @@ struct InlineFix: View {
             }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal).padding(.bottom,12)
         }
         .onAppear { configured = access && service.loadAPIKeyFromKeychain() != nil }
-        .onChange(of:phrase) { _,_ in enabled = false }
         .onDisappear { cancel() }
     }
 }

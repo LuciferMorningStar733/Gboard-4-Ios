@@ -1342,3 +1342,49 @@ extension Integration {
         XCTAssertNil(canvas.testImpact)
     }
 }
+
+extension Integration {
+    func testExplicitGeminiSelectionGate() {
+        for tone in ["Enhance","Professional","Geeky"] {
+            var gate=SelectionSendGate()
+            XCTAssertTrue(gate.take(tone,sample:"edit this",consent:true,access:true,ready:true,current:true))
+            XCTAssertFalse(gate.take(tone,sample:"edit this",consent:true,access:true,ready:true,current:true))
+        }
+        for (tone,text,consent,access,ready,current) in [
+            ("Enhance","help",false,true,true,true),
+            ("Enhance","help",true,false,true,true),
+            ("Enhance","help",true,true,false,true),
+            ("Enhance","help",true,true,true,false),
+            ("Geeky","otp 123456",true,true,true,true),
+            ("Professional","password",true,true,true,true),
+            ("Swipe repair","help",true,true,true,true),
+            ("Translate","help",true,true,true,true)
+        ] {
+            var gate=SelectionSendGate()
+            XCTAssertFalse(gate.take(tone,sample:text,consent:consent,access:access,ready:ready,current:current))
+        }
+    }
+    @MainActor func testSpaceForThumbSlipsAndImmediateUndo() throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        let name=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
+        defer {defaults.removePersistentDomain(forName:name)}
+        let doc=Document(), board=KeyboardViewController()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        func tap(_ id:String) throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            board.textDidChange(nil)
+        }
+        for (prev,typed,target) in [("gemini","aftrr","after"),("or","latrr","later"),("do","nevrr","never"),("much","bettrr","better")] {
+            doc.text=prev+" "
+            board.textDidChange(nil)
+            for c in typed {try tap("char_"+String(c))}
+            try tap("space")
+            XCTAssertEqual(doc.text,prev+" "+target+" ")
+            try tap("backspace")
+            XCTAssertEqual(doc.text,prev+" "+typed+" ")
+        }
+    }
+}

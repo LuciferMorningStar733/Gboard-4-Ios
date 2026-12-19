@@ -16,6 +16,21 @@ struct SelectionSnapshot:Equatable {
     }
 }
 
+// Created only by a deliberate selection toolbar tap. Scope consent to
+// these three actions, never to clipboard, translation or swipe repair.
+struct SelectionSendGate {
+    private var consumed=false
+    static func supports(_ tone:String)->Bool {
+        ["Enhance","Professional","Geeky"].contains(tone)
+    }
+    mutating func take(_ tone:String, sample:String, consent:Bool, access:Bool, ready:Bool, current:Bool)->Bool {
+        guard !consumed else { return false }
+        consumed=true
+        return consent && access && ready && current && Self.supports(tone) &&
+            GeminiFixService.safeSelection(sample)
+    }
+}
+
 struct RewritePreview:View {
     let sample:String
     let tone:String
@@ -28,7 +43,10 @@ struct RewritePreview:View {
     @State private var output=""
     @State private var status=""
     @State private var job:Task<Void,Never>?
-    @State private var myVoice=true
+    @AppStorage("selectionQuickSendV1") private var quick=false
+    @AppStorage("selectionMyVoice") private var myVoice=true
+    @State private var gate=SelectionSendGate()
+    @State private var offered=false
     @State private var ready=false
     var body:some View {
         VStack(spacing:7) {
@@ -51,23 +69,27 @@ struct RewritePreview:View {
             else if !GeminiFixService.safeSelection(sample) {
                 Text("Select up to 6,000 characters. Omit links, emails, codes and credentials.").font(.caption)
             } else if output.isEmpty {
-                Text(tone=="Swipe repair" ? "Only these spellings go to Google. Free-tier data may be used for training and read by reviewers. Skip private words." : "Send only this selection. Google may train on free-tier data and human reviewers may read it. Omit private text.").font(.caption2)
-                Button(job == nil ? "Send to Gemini" : "Cancel") {
-                    if job != nil {stop();return}
-                    guard valid() else {status="Selection changed. Select again.";return}
-                    status=""
-                    service.isEnabled=true
-                    service.freeTierDisclosureAccepted=true
-                    job=Task { @MainActor in
-                        defer {if !Task.isCancelled {job=nil}}
-                        do {
-                            let result=try await service.requestFix(.init(snippet:sample,contextFingerprint:UUID().uuidString),action:tone=="Enhance" && myVoice ? "My voice" : tone)
-                            guard !Task.isCancelled else {return}
-                            guard valid(),result.original==sample else {status="Selection changed. Select again.";return}
-                            output=result.suggested
-                        } catch {if !Task.isCancelled {status=serviceMessage(error)}}
+                if job != nil {
+                    HStack {
+                        ProgressView()
+                        Text("Rewriting with Gemini…").font(.subheadline)
+                        Spacer()
+                        Button("Cancel"){stop()}
                     }
-                }.buttonStyle(.borderedProminent)
+                } else if SelectionSendGate.supports(tone) && !quick && !offered {
+                    Text("Google may train on free-tier data and reviewers may read it. One-tap sends only selected text when you tap Enhance, Professional or Geeky. Skip private text. Change in AI Fix.").font(.caption2)
+                    HStack {
+                        Button("Just once"){offered=true;start()}
+                        Spacer()
+                        Button("Enable one-tap & send"){quick=true;start()}.buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    if tone=="Swipe repair" {
+                        Text("Only these spellings go to Google. Free-tier data may be used for training and read by reviewers. Skip private words.").font(.caption2)
+                    }
+                    Button(tone=="Swipe repair" ? "Check with Gemini" : "Rewrite again"){start()}
+                        .buttonStyle(.borderedProminent)
+                }
             } else {
                 HStack {
                     Button("Original"){output=""}
@@ -79,8 +101,36 @@ struct RewritePreview:View {
                 }
             }
         }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:21)).padding(4)
-        .onAppear {ready=access && service.loadAPIKeyFromKeychain() != nil}
+        .onAppear {
+            ready=access && service.loadAPIKeyFromKeychain() != nil
+            if gate.take(tone,sample:sample,consent:quick,access:access,ready:ready,current:valid()) {start()}
+        }
         .onDisappear {stop()}
+    }
+    private func start() {
+        guard job == nil,access,ready,GeminiFixService.safeSelection(sample),valid() else {
+            status="Selection changed or unavailable. Select again."
+            return
+        }
+        status=""
+        service.isEnabled=true
+        service.freeTierDisclosureAccepted=true
+        let action=tone=="Enhance" && myVoice ? "My voice" : tone
+        let request=GeminiFixRequest(snippet:sample,contextFingerprint:UUID().uuidString)
+        job=Task { @MainActor in
+            defer {if !Task.isCancelled {job=nil}}
+            guard !Task.isCancelled,valid() else {return}
+            do {
+                let result=try await service.requestFix(request,action:action)
+                guard !Task.isCancelled else {return}
+                guard valid(),result.original==sample,result.contextFingerprint==request.contextFingerprint else {
+                    status="Selection changed. Select again."
+                    return
+                }
+                if result.suggested==sample {status="No changes needed.";return}
+                output=result.suggested
+            } catch {if !Task.isCancelled {status=serviceMessage(error)}}
+        }
     }
     private func stop(){job?.cancel();job=nil;service.cancelInFlight()}
 }

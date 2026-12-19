@@ -119,6 +119,9 @@ void Engine::init_bigrams() {
     bigrams_["in"]["hyderabad"] = 1.5f;
     bigrams_["in"]["ameerpet"] = 1.5f;
     bigrams_["near"]["sanathnagar"] = 1.5f;
+    for (const auto* request : {"please","pls","yeah","can","to","just","will","gonna","should","could","need"})
+        for (const auto* verb : {"fix","click","send","check","get","set","add","try","ask","use","see","put","run"})
+            bigrams_[request][verb] = 0.62f;
     bigrams_["please"]["send"] = 1.5f;
     bigrams_["on"]["the"] = 1.4f;
     bigrams_["to"]["the"] = 1.4f;
@@ -479,6 +482,10 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         return results;
     }
 
+    // An all-caps seed entry can also be a lowercase thumb slip. Present
+    // the alternative in prose, preserving explicit abbreviations and names.
+    if (!keep && lower=="abd" && !prev_lower.empty() && max_out>1)
+        return {{token,10,false},{"and",4,false}};
     bool valid=keep || lower_to_idx_.count(lower);
     if(valid) results.push_back({token,10,false});
     std::unordered_set<uint32_t> cand_ids;
@@ -654,6 +661,15 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                leader.lower.back()==lower.back() && margin>=0.98f && leader.score>0.22f &&
                (everyday_.count(leader.lower) || (lower_to_idx_.count(leader.lower) &&
                  lexicon_[lower_to_idx_.at(leader.lower)].log_freq>=3.5f)))auto_ok=true;
+            // A single adjacent slip is much stronger evidence than a
+            // deletion. Require a clear lead, particularly for short words.
+            const bool neighbour = leader.dist <= 0.43f && leader.lower.size()==lower.size();
+            if (neighbour && leader.score>=1.65f && leader.lower.front()==lower.front()) {
+                if (lower.size()>=4 && margin>=1.10f) auto_ok=true;
+                if (lower.size()==3 && leader.score>=3.0f && margin>=1.15f &&
+                    (leader.score>=3.85f || (bigrams_.count(prev_lower) &&
+                     bigrams_.at(prev_lower).count(leader.lower)))) auto_ok=true;
+            }
             if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= (lower.size()>=6 ? 0.96f : 1.45f) && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
                 auto_ok = true;
             }

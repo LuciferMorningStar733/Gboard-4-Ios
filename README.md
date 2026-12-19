@@ -139,3 +139,9 @@ Swipe across the letters of a contraction without switching pages. The decoder a
 Keep offline candidates visible while a host temporarily withholds or lags text. Applying a replacement still requires matching live context. Learned prefixes can offer longer words without overriding the literal. Feedback generators rearm on appearance, document changes and after two seconds of inactivity. Leaving the keyboard releases the glass plane, timers and queued touches. Pasteboard and material notifications dispatch UI work to the main thread.
 
 For an unexpected fallback in an ordinary field, note the app and time and check Analytics Data for a GlassBoardKeyboard crash or a matching JetsamEvent. Only the process and termination reason are needed. No new telemetry is collected.
+
+## 1.5.5 (22) · Selection rewrites and Space
+
+Select a message, tap Enhance, Professional or Geeky, then choose Enable one-tap & send once. After that each tone tap requests a preview for the selection only. Replace selection remains explicit. Just once leaves the preference off. Turn off One-tap selection rewrites under AI Fix or remove the keyboard key. No automatic transmission from normal typing, selection changes, clipboard history or swipe repair. The free-tier disclosure and private text warning apply to every request.
+
+Ordinary Space corrections stay offline. The decoder weighs adjacent thumb slips and preceding request words. A small set of rolled word endings also works during startup. Picking the literal or undoing protects it from automatic replacement. Existing pins, learned words and rejections are preserved.
