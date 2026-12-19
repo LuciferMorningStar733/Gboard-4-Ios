@@ -130,3 +130,6 @@ Common contractions resolve immediately, even on cold start. Space applies confi
 
 ### 1.5.2 · Fast boundaries
 Coalesce superseded typing predictions for five milliseconds and limit fuzzy prefix lookup to a first-letter bucket. Dropped doubles in a small set of common words get an immediate offline path even while the worker is busy. Literal insertion remains independent of ranking.
+
+### 1.5.3 · Chat swipes
+Swipe across the letters of a contraction without switching pages. The decoder aligns alphabetic paths before formatting apostrophes, including optional skipped L in modal contractions. Pinned spellings and learned rejections override apostrophe restoration. Sentence capitalization follows the keyboard preference and field. Chat abbreviations get a small boost on close paths. Tests use synthetic samples and a manually estimated trace from a reference recording.

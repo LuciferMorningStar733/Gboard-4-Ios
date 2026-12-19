@@ -45,8 +45,33 @@ int main(){
     std::cout<<(isolated?"\nIsolated n=":"\nNoisy rounded corners with teacher-forced context n=")<<n<<" top1="<<hit<<" top3="<<three<<"\n";
     return hit*100/n;
  };
+ // Chat paths include a rounded turn approximation from the reported
+ // EFKey recording, normalized to its letter rows. No device samples.
+ std::vector<Point2D> chatTrace;
+ for(auto p:std::vector<Point2D>{{85,61},{56,56},{32,56},{31,67},{53,67},{84,60},{118,49},{145,32},{155,28},{169,39},{178,39},{187,21},{216,91}})
+    chatTrace.push_back({p.x/280.f,(p.y+47.f)/222.f});
+ assert(e.decode_swipe(chatTrace,1200,"").at(0).word=="dayum");
+ auto exact=[&](std::string word){
+   std::vector<Point2D> pts;
+   for(char c:word)pts.push_back(point(c));
+   if(pts.size()==2)pts.insert(pts.begin()+1,{(pts.front().x+pts.back().x)/2,(pts.front().y+pts.back().y)/2});
+   return e.decode_swipe(pts,103,"",3).at(0).word;
+ };
+ for(std::string w:{"dayum","idk","ngl","tbh","lol","lmao","bruh","fr","wyd","wbu","yaar","bhai","to","in","of","we","the","and"})
+    assert(exact(w)==w);
+ assert(exact("wasnt")=="wasn't" && exact("isnt")=="isn't" && exact("youre")=="you're");
+ assert(exact("shoudnt")=="shouldn't" && exact("shouldnt")=="shouldn't");
+ e.record_rejection("wasnt","wasn't");
+ assert(exact("wasnt")=="wasnt");
+ e.clear_personal_words();
+ std::cout<<"Chat and contraction paths, rejection and rounded Dayum passed"<<std::endl;
  int unseen=replay("please bring the blue bag from the car when you return tonight we should meet outside the station after dinner tomorrow could you send the address again my brother will pick up the tickets before lunch remember to charge your phone because the train leaves early in the morning can we watch another movie together next weekend thank you for helping with the project yesterday she bought fresh flowers from the market on her way home",4);
  assert(unseen>=85);
+ unsigned saved=seed;
+ seed=17;
+ int chat=replay("dayum idk ngl lmao wtf bruh tbh smh btw omg lol fr rn wyd wbu rofl iykyk imo nvm afk yaar bhai",10,true);
+ assert(chat>=90);
+ seed=saved;
  // Approximate turns traced from the visible trail, not raw device touches.
  std::vector<Point2D> trace;
  for(auto p:std::vector<Point2D>{{257,576},{244,537},{236,481},{204,510},{155,552},{120,588},

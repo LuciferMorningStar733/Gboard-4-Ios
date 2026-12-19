@@ -996,6 +996,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let learned = profile.value.learn ? profile.value.next(words.last.map(String.init) ?? "") : []
         let document = inputProxy.documentIdentifier
         let shift = canvasView.shiftState
+        let sentenceStart = profile.value.options.capitalize && proseField &&
+            inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
+            (start?.before.isEmpty != false || [". ","? ","! ","\n"].contains{start?.before.hasSuffix($0)==true})
         generation += 1
         let ticket = generation
         let decoder = engine
@@ -1003,7 +1006,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8)
             let ranked = decoded.map { item -> SuggestionItem in
                 let boost:Float = learned.contains(item.word) ? 0.45 : 0
-                return SuggestionItem(word:item.word,score:item.score+boost,autoApply:false)
+                let word:String
+                if shift==2 {word=item.word.uppercased()}
+                else if shift==1 || sentenceStart {word=item.word.prefix(1).uppercased()+String(item.word.dropFirst())}
+                else {word=item.word}
+                return SuggestionItem(word:word,score:item.score+boost,autoApply:false)
             }.sorted { $0.score > $1.score }
             let results = Array(ranked.prefix(3))
             DispatchQueue.main.async { [weak self] in
@@ -1011,7 +1018,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                       self.inputProxy.documentIdentifier == document, self.inputProxy.selectedText?.isEmpty != false,
                       let top = results.first else { return }
                 let prefix = start?.before.last?.isWhitespace == false ? " " : ""
-                let word = shift == 2 ? top.word.uppercased() : (shift == 1 ? top.word.prefix(1).uppercased() + String(top.word.dropFirst()) : top.word)
+                let word = top.word
                 self.count { $0.swipes+=1; $0.words+=1 }
                 self.inputProxy.insertText(prefix + word)
                 if shift == 1 { self.canvasView.shiftState = 0 }

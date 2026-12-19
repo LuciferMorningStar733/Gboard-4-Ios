@@ -1246,3 +1246,43 @@ extension Integration {
         XCTAssertEqual(doc.text,"do not touch this ")
     }
 }
+
+extension GlideTests {
+    @MainActor func testChatSwipeCaseContractionsAndUndo() async throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.options.capitalize=true
+        let board=KeyboardViewController()
+        let doc=Document()
+        board.testProxy=doc
+        board.useTestDefaults(defaults)
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for (letters,expected) in [("dayum","Dayum"),("idk","idk"),("wasnt","wasn't")] {
+            doc.text=letters=="dayum" ? "" : "see "
+            board.textDidChange(nil)
+            let prefix=doc.text
+            let route=try letters.map { c in try XCTUnwrap(keys.first{$0.id=="char_"+String(c)}) }
+            var path=[CGPoint]()
+            for (a,b) in zip(route,route.dropFirst()) {
+                path.append(CGPoint(x:a.cx,y:a.cy))
+                path.append(CGPoint(x:(a.cx+b.cx)/2,y:(a.cy+b.cy)/2))
+            }
+            let last=try XCTUnwrap(route.last)
+            path.append(CGPoint(x:last.cx,y:last.cy))
+            XCTAssertTrue(board.testCanvas.isSwipe(path,durationMs:105,multi:false,key:route[0],burst:true))
+            board.canvasDidCommitSwipe(points:path,durationMs:105)
+            for _ in 0..<200 {
+                if doc.text != prefix {break}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTAssertEqual(doc.text,prefix+expected)
+            XCTAssertEqual(board.testSuggestions.first?.word,expected)
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="backspace"}))
+            XCTAssertEqual(doc.text,prefix)
+        }
+    }
+}

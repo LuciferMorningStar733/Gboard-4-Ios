@@ -62,10 +62,25 @@ time day days week month year hour minutes people person thing things something 
 name word words text letter letters key keys number numbers language english hindi india money price cost water food lunch dinner tea coffee
 keyboard keyboards button buttons settings theme themes dark white black glass light colour colours percentage slider effect effects sound vibration
 haptics battery internet network data speed problem issue issues bug bugs wrong broken updated version file files link password account email
+dayum damn bruv yikes sheesh yeet delulu rizz lowkey highkey cooked savage nocap
+idk idc imo imho tbh ngl btw smh wtf wth lmao lmfao rofl lol omg omw rn wyd wbu fr afk nvm iykyk thx pls plz ttyl brb ikr tbf fyi asap dm tldr gg gtg lmk btw irl icymi wdym
 damn shit bullshit crazy sick funny haha cool dude bruh bro nice lol lmao yaar haan bhai kya hai nahi kaise chalo jaldi
 )");
     std::string w;
     while(words>>w) everyday_.insert(w);
+    // Decode contractions on alphabetic paths. Preserve the original
+    // path through the alignment pass and format only at the output edge.
+    swipe_forms_=contractions_;
+    swipe_forms_["wont"]="won't";
+    for(const auto& stem:{"should","would","could"}){
+        for(const auto& suffix:{"nt","ve"}){
+            std::string path=std::string(stem)+suffix;
+            auto form=contractions_.at(path);
+            path.erase(path.find('l'),1);
+            swipe_forms_[path]=form;
+        }
+    }
+    for(const auto& pair:swipe_forms_) everyday_.insert(pair.first);
 }
 
 void Engine::init_key_centers() {
@@ -123,7 +138,9 @@ void Engine::init_contractions_and_splits() {
         {"im", "I'm"}, {"ive", "I've"}, {"youre", "you're"}, {"youve", "you've"},
         {"youll", "you'll"}, {"theyre", "they're"}, {"theyve", "they've"}, {"weve", "we've"},
         {"thats", "that's"}, {"whats", "what's"}, {"heres", "here's"}, {"theres", "there's"},
-         {"itll", "it'll"}, {"whos", "who's"}, {"hes", "he's"}, {"shes", "she's"}
+         {"neednt","needn't"}, {"mustnt","mustn't"}, {"mightnt","mightn't"},
+        {"couldve","could've"}, {"shouldve","should've"}, {"wouldve","would've"},
+        {"itll", "it'll"}, {"whos", "who's"}, {"hes", "he's"}, {"shes", "she's"}
     };
     split_phrases_ = {
         {"inthe", "in the"}, {"onthe", "on the"}, {"tothe", "to the"}, {"ofthe", "of the"},
@@ -686,13 +703,18 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         }
         locDist/=24; shapeDist/=24;
         if(locDist>0.185f) return;
-        const bool common=everyday_.count(lower);
+        const bool common=everyday_.count(lower) && (freq>3.21f || locDist<0.078f);
         const bool known=personal_words_.count(lower);
         float score=-15*locDist-3.4f*shapeDist-6.0f*(ds+de);
         // Avoid letting frequency override an exact trace.
         if(locDist<0.014f && ds+de<0.034f) score+=0.9f;
         const float language=prior(prior0,lower);
         score+=std::max({language,common ? 0.79f : 0.0f,std::clamp((freq-3.18f)*0.39f,0.0f,0.68f)});
+        // Short chat paths have few turns. A physically close trace can
+        // outrank an unrelated high-frequency phrase, never a distant one.
+        if (common && lower.size()<=5 && (lower.size()>3 || std::adjacent_find(lower.begin(),lower.end())==lower.end()) && locDist<0.065f && ds+de<0.115f) {
+            score+=0.18f*(1.f-locDist/0.065f);
+        }
         if(!prev_lower.empty()) {
             score+=prior(prior1,prev_lower+" "+lower);
             if(context!=prev_lower) score+=prior(prior2,context+" "+lower);
@@ -818,7 +840,13 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         }
     }
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
-        results.push_back({hits[i].word, hits[i].score, i == 0});
+        std::string display=hits[i].word;
+        const auto lower=to_lower_ascii(display);
+        auto form=swipe_forms_.find(lower);
+        if(form!=swipe_forms_.end() && !custom_.count(lower) && !rejected_pairs_.count(lower))
+            display=form->second;
+        if(std::none_of(results.begin(),results.end(),[&](const Candidate& c){return c.word==display;}))
+            results.push_back({display,hits[i].score,results.empty()});
     }
     return results;
 }
