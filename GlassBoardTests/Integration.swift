@@ -1133,7 +1133,7 @@ extension Integration {
 
     @MainActor func testRollingContextSuggestionsAndStableSpace() async throws {
         let keys=LayoutSpec.loadBundled().keys(for:.letters)
-        for limit in [24,96] {
+        for limit in [14,24,96] {
             let name=UUID().uuidString
             let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
             defer {defaults.removePersistentDomain(forName:name)}
@@ -1155,7 +1155,7 @@ extension Integration {
                 try await Task.sleep(nanoseconds:5_000_000)
             }
             XCTAssertTrue(board.testStrip.contains{$0.currentTitle=="perfect"})
-            if limit==24 {
+            if limit==14 {
                 try tap("space")
                 XCTAssertEqual(doc.text,intro+"perfwct ")
             } else {
@@ -1191,5 +1191,54 @@ extension Integration {
                 }
             }
         }
+    }
+}
+
+
+extension Integration {
+    @MainActor func testApostropheAutomaticUndoChoicesAndLearning() throws {
+        let name=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
+        defer {defaults.removePersistentDomain(forName:name)}
+        let doc=Document()
+        let board=KeyboardViewController()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        func tap(_ id:String) throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            board.textDidChange(nil)
+        }
+        func type(_ word:String) throws {
+            for c in word {try tap("char_"+String(c))}
+            try tap("space")
+        }
+        doc.limit=24
+        doc.text=String(repeating:"a long message ",count:12)+"it "
+        let intro=doc.text
+        try type("shoudnt")
+        XCTAssertEqual(doc.text,intro+"shouldn't ")
+        try tap("backspace")
+        XCTAssertEqual(doc.text,intro+"shoudnt ")
+        XCTAssertEqual(board.testSuggestions.map{$0.word},["shoudnt","shouldn't","should not"])
+        XCTAssertEqual(LocalProfile(defaults).value.rejected["shoudnt"],"shouldn't")
+        try type("shoudnt")
+        XCTAssertEqual(doc.text,intro+"shoudnt shoudnt ")
+        for (literal,result) in [("isnt","isn't"),("shouldnt","shouldn't"),("woudnt","wouldn't"),("coudnt","couldn't"),("shouldve","should've"),("doesnt","doesn't"),("arent","aren't"),("theyre","they're"),("youll","you'll")] {
+            let prefix=doc.text
+            try type(literal)
+            XCTAssertEqual(doc.text,prefix+result+" ")
+        }
+        try type("wasnt")
+        try tap("backspace")
+        let choice=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="was not"})
+        choice.sendActions(for:.touchUpInside)
+        XCTAssertTrue(doc.text.hasSuffix("you'll was not "))
+        try type("havent")
+        try tap("backspace")
+        doc.text="do not touch this "
+        board.testStrip.first{$0.currentTitle=="haven't"}?.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"do not touch this ")
     }
 }
