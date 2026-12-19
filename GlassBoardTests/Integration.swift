@@ -437,6 +437,10 @@ final class WordBoundaryTests:XCTestCase {
             board.waitForTestEngine()
             type("mesage"); tap("space")
             XCTAssertTrue(doc.text.hasSuffix("message "))
+            for (literal,expected) in [("sugestion","suggestion"),("corection","correction"),("setings","settings"),("diferent","different")] {
+                type(literal); tap("space")
+                XCTAssertTrue(doc.text.hasSuffix(expected+" "),literal)
+            }
             type("recieve")
             doc.text = "another place recieve"
             tap("space")

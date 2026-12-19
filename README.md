@@ -127,3 +127,6 @@ Fast swipes use continuous sampled travel, key crossings and turns. Overlapping 
 
 ### 1.5.1 · Apostrophes and recovery
 Common contractions resolve immediately, even on cold start. Space applies confident matches. A fixed-size proxy window rolling by exactly one character on our own insert gets a fresh ranking if the whole word, boundary, document ID and right context still match and the window has at least 20 characters. Unexpected truncation or cursor movement cancels the pending edit. Immediate Backspace restores the literal with its separator and offers alternatives. For negative contractions the third option expands the phrase. With learning enabled, undo suppresses future automatic changes to that spelling. Picking the correction again from the undo strip clears that rejection.
+
+### 1.5.2 · Fast boundaries
+Coalesce superseded typing predictions for five milliseconds and limit fuzzy prefix lookup to a first-letter bucket. Dropped doubles in a small set of common words get an immediate offline path even while the worker is busy. Literal insertion remains independent of ranking.

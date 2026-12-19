@@ -31,6 +31,10 @@ public final class OfflineEngineWrapper {
     // Never queue the main thread behind cold dictionary load or template rebuilds.
     func boundaryCandidate(token:String,previous:String) -> SuggestionItem? {
         guard preparation.wait(timeout:.now()) == .success else { return nil }
+        // An immediate separator supersedes any queued partial-word work.
+        revisionLock.lock()
+        latest &+= 1
+        revisionLock.unlock()
         let result = BoundaryResult()
         let deadline = DispatchTime.now() + .milliseconds(2)
         queue.async { [weak self] in
@@ -159,7 +163,8 @@ public final class OfflineEngineWrapper {
         latest &+= 1
         let ticket = latest
         revisionLock.unlock()
-        queue.async { [weak self] in
+        // Give rapid taps one short coalescing window. No input event waits.
+        queue.asyncAfter(deadline:.now() + .milliseconds(5)) { [weak self] in
             guard let self else { return }
             self.revisionLock.lock()
             let current = self.latest == ticket

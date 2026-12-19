@@ -69,6 +69,7 @@ private:
     std::vector<uint32_t> alphabetical_;
     std::vector<std::pair<uint32_t,uint32_t>> second_deletes_;
     std::vector<uint32_t> frequent_;
+    std::array<std::vector<uint32_t>,26> completions_;
     void finalize_index();
     std::unordered_map<std::string, std::string> contractions_;
     std::unordered_map<std::string, std::string> split_phrases_;

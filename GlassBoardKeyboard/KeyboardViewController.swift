@@ -1096,10 +1096,25 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         "didnt":"didn't", "inthe":"in the", "alot":"a lot", "thankyou":"thank you"
     ]
 
+    // Cold-start fallback for dropped doubles in frequent words. Include
+    // only reviewed pairs where the shortened spelling is not another word.
+    private static let droppedDoubles:[String:String] = {
+        var fixes=[String:String]()
+        for word in ["message","messages","messaging","address","addresses","different","difference","necessary","success","successful","tomorrow","really","getting","settings","running","written","happening","beginning","suggestion","suggestions","screenshot","screenshots","correct","correction","corrections","autocorrect","spelling","possible","actually","finally","better","button","buttons"] {
+            let chars=Array(word)
+            for i in 1..<chars.count where chars[i]==chars[i-1] {
+                var variant=chars
+                variant.remove(at:i)
+                fixes[String(variant)]=word
+            }
+        }
+        return fixes
+    }()
+
     // Handle a missing 'l' or an adjacent swap in a modal verb before
     // restoring the apostrophe. Ambiguous or repeated forms stay literal.
     private static func instant(_ token:String)->String? {
-        if let match=immediateCorrections[token] {return match}
+        if let match=immediateCorrections[token] ?? droppedDoubles[token] {return match}
         guard token.count>=6,token.count<=8,
               token.hasSuffix("nt") || token.hasSuffix("ve"),
               token.allSatisfy({$0.isASCII && $0.isLowercase}) else {return nil}

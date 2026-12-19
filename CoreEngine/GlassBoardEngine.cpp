@@ -195,6 +195,7 @@ static uint32_t fingerprint(const std::string& key) {
 void Engine::finalize_index() {
     std::sort(delete_index_.begin(),delete_index_.end());
     frequent_.clear();
+    for(auto& bucket:completions_) bucket.clear();
     second_deletes_.clear();
     // Only common words receive a two-delete index. Keep the full seed for
     // exact matching, including personal names and protected vocabulary.
@@ -204,6 +205,7 @@ void Engine::finalize_index() {
         if(e.is_proper || (e.log_freq<3.3f && !everyday_.count(w)) ||
            w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos) continue;
         frequent_.push_back(i);
+        if(w.size()>=5) completions_[w.front()-'a'].push_back(i);
         if(w.size()<6 || w.size()>16)continue;
         for(size_t j=0;j<w.size();++j){
             auto d=w; d.erase(j,1);
@@ -600,7 +602,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     // single neighbouring-key slip. Never auto-apply these speculative endings.
     if (!valid && lower.size()>=4 && lower.size()<=12 && max_out>1 &&
         std::none_of(scored.begin(),scored.end(),[](const Scored& c){return c.dist<0.90f;})) {
-        for(auto id:frequent_){
+        for(auto id:completions_[lower.front()-'a']){
             const auto& e=lexicon_[id];
             if(e.lower.size()<=lower.size() || e.lower.size()>lower.size()+5 ||
                e.lower.front()!=lower.front() || cand_ids.count(id)) continue;
