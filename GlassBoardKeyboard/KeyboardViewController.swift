@@ -38,13 +38,31 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var stamp: CursorStamp?
     private var pendingEcho: CursorStamp?
     private var sendingLiteral = false
+    private var manualOnly = false
+
+    // A host can return a rolling window shorter than 96 characters. Re-rank
+    // a freshly verified whole word, but never auto-edit through a truncation.
+    @discardableResult private func reanchor(_ live:CursorStamp?, from old:CursorStamp?) -> Bool {
+        guard !isSwipeResult, !currentToken.isEmpty, let live, let old,
+              live.id==old.id, live.after==old.after, live.before != old.before,
+              live.before.count > currentToken.count,
+              old.before.hasSuffix(live.before),live.permits(currentToken) else { return false }
+        manualOnly=true
+        pendingEcho=nil
+        lastAutoUndo=nil
+        undoStamp=nil
+        refreshSuggestionsAsync(expected:live)
+        return true
+    }
     private var automatic: SuggestionItem?
     private func observeContext() {
         guard !sendingLiteral, let expected = stamp ?? undoStamp else { return }
         let actual = cursor()
         if actual == expected {
             pendingEcho = nil
-        } else if pendingEcho == nil || actual != pendingEcho { resetEditing() }
+        } else if pendingEcho == nil || actual != pendingEcho {
+            if !reanchor(actual,from:expected) { resetEditing() }
+        }
     }
     private var contextRevision = 0
     private var generation = 0
@@ -211,6 +229,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         startMonitor()
     }
     private func resetEditing() {
+        manualOnly=false
         autoInitial=false
         pendingPeriod=nil
         taps.removeAll()
@@ -233,6 +252,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return p.options.theme(p.activeTheme,dark:traitCollection.userInterfaceStyle == .dark)
     }
     @objc private func refreshMaterial() {
+        cachedToolPage=nil
         let p=profile.value
         let amount = !pressureFallback && p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
         candidateButtons.removeAll()
@@ -406,6 +426,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func viewWillDisappear(_ animated:Bool) {
         super.viewWillDisappear(animated)
         visible=false
+        if resizeBar != nil { cancelResize() }
         dismissFloating()
         monitor?.invalidate(); metrics.save()
         closeDrawer()
@@ -416,7 +437,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let isLandscape = traitCollection.verticalSizeClass == .compact || view.bounds.width > 600
         let targetH = layoutSpec.resolvedHeight(preset: activePreset, fineOffsetPt: fineHeightOffset, isLandscape: isLandscape)
         if let c = heightConstraint {
-            c.constant = targetH
+            if c.constant != targetH { c.constant = targetH }
+            if resizeBar != nil { updateResizeLabel() }
         } else {
             let c = view.heightAnchor.constraint(equalToConstant: targetH)
             c.priority = UILayoutPriority(999)
@@ -439,7 +461,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func runTool(_ tool:BoardTool) {
         switch tool {
-        case .height: toggleHeightPreset()
+        case .height: beginResize()
         case .hide: dismissKeyboard()
         case .info,.shortcuts: openDrawer(.personal)
         case .translate: openDrawer(.translate)
@@ -539,12 +561,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return trimmed.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
     }
 
+    private var cachedToolPage: KeyboardPage?
     private var swipeStrip=false
     private var candidateButtons=[UIButton]()
     private func updateCandidates() {
         let style=effectiveTheme
         let o=profile.value.options
-        let correcting = automatic?.autoApply==true && profile.value.correct && !isSwipeResult && !profile.value.pins.contains(currentToken) && (profile.value.words[currentToken] ?? 0)<3
+        let correcting = !manualOnly && automatic?.autoApply==true && profile.value.correct && !isSwipeResult && !profile.value.pins.contains(currentToken) && (profile.value.words[currentToken] ?? 0)<3
         let literal=suggestions.firstIndex{$0.word==currentToken}
         let center=correcting || isSwipeResult || currentToken.isEmpty ? 0 : (literal==0 && suggestions.count>1 ? 1 : 0)
         let left=literal.flatMap{$0 != center ? $0 : nil} ?? (center==0 ? 1 : 0)
@@ -569,12 +592,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func rebuildToolbar() {
-        guard floating==nil else {return}
+        guard floating==nil, resizeBar==nil else {return}
         showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
         let o=profile.value.options
         let resting=o.quiet != true && suggestions.isEmpty && !o.showBar && currentToken.isEmpty
         let pad=canvasView.page == .numpad && activeDrawer == .none
         let typing = !pad && !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
+        // Repeated host notifications and non-letter keys should not tear
+        // down the idle stack while a second finger is already touching it.
+        let idle = !typing && !showingSelection && activeDrawer == .none
+        if idle && cachedToolPage == canvasView.page && !toolbarContainer.subviews.isEmpty { return }
+        cachedToolPage = idle ? canvasView.page : nil
         if typing && !resting && swipeStrip==isSwipeResult && candidateButtons.count==3 {
             updateCandidates()
             return
@@ -768,9 +796,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return true
     }
     public func canvasDidTapKey(_ key: KeySpec) {
+        if resizeBar != nil {return}
         if let draft {liveKey(key,draft);return}
         if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){return}
-        if stamp != nil && stamp != cursor() { resetEditing() }
+        if let expected=stamp {
+            let actual=cursor()
+            if expected != actual && !reanchor(actual,from:expected) { resetEditing() }
+        }
         if let period=pendingPeriod {
             pendingPeriod=nil
             if key.id=="space",profile.value.correct,cursor()==period.stamp,
@@ -881,6 +913,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             if let point=canvasView.lastTap, taps.count<40 { taps.append(point) }
             if currentToken.isEmpty { autoInitial=cap }
             currentToken.append(ch)
+            // If an earlier host callback interrupted the token, recover the
+            // complete visible word for manual selection only.
+            if currentToken == ch, let prior, prior.before.last?.isLetter == true {
+                let prefix=String(prior.before.reversed().prefix(while:{$0.isLetter}).reversed())
+                if prefix.count<28,prior.before.count>prefix.count,prior.permits(prefix),Profile.allowed(prefix+ch) {
+                    currentToken=prefix+ch
+                    manualOnly=true
+                    autoInitial=false
+                    taps.removeAll()
+                }
+            }
             if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
             // UIKit can still return pre-insertion text on this turn. Track the
             // intended suffix, then require an exact live match before deleting.
@@ -888,9 +931,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let expected = prior?.appending(ch) ?? observed
             pendingEcho = (observed == nil || observed == prior) ? prior : nil
             if let prior, observed != nil, observed != prior, observed != expected {
-                // A bounded host may slide its left context window on insertion.
-                // Drop this token rather than guessing when context is truncated.
-                resetEditing()
+                if !reanchor(observed,from:expected) { resetEditing() }
                 return
             }
             refreshSuggestionsAsync(expected:expected)
@@ -1020,7 +1061,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func correction(for token:String,previous:String) -> String? {
         let p=profile.value
         let lookup=autoInitial ? token.lowercased() : token
-        guard p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
+        guard !manualOnly,p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
               p.rejected[lookup]==nil,!p.pins.contains(lookup),!p.pins.contains(token),
               (p.words[lookup] ?? 0)<3,(p.words[token] ?? 0)<3 else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
@@ -1053,7 +1094,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
         let expected = stamp
-        let safe = proseField && expected != nil && expected == cursor() && expected?.permits(token) == true
+        let safe = !manualOnly && proseField && expected != nil && expected == cursor() && expected?.permits(token) == true
         if safe && !isSwipeResult && !token.isEmpty { count { $0.words+=1 } }
         let shortcut=isSwipeResult ? nil : profile.value.shortcuts?[token]
         if safe, separator != "\n", let expected,
@@ -1118,8 +1159,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 }
             }
             if self.profile.value.rejected[lookup] != nil || (!self.autoInitial && token.contains(where:{$0.isUppercase})) {ranked.removeAll{$0.autoApply}}
-            self.automatic = ranked.first
-            guard self.cursor() == expected || self.pendingEcho != nil else { return }
+            let actual=self.cursor()
+            guard actual == expected || self.pendingEcho != nil else {
+                self.reanchor(actual,from:expected)
+                return
+            }
+            self.automatic = self.manualOnly ? nil : ranked.first
             var list = ranked
             if let shortcut=self.profile.value.shortcuts?[token] {
                 list.removeAll{$0.word==shortcut}
@@ -1139,11 +1184,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     @objc private func didTapSuggestion(_ sender:UIButton) {
+        guard sender.isDescendant(of:toolbarContainer) else {return}
         if suggestions.isEmpty && currentToken.isEmpty && !profile.value.options.showBar, let word=sender.currentTitle {
             inputProxy.insertText(word+" "); resetEditing(); return
         }
         guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
               currentToken.isEmpty || expected.permits(currentToken) else { resetEditing(); return }
+        guard candidateButtons.contains(where:{$0 === sender}) else {return}
         let chosen = suggestions[sender.tag].word
         let prev = previousWordBeforeCurrentToken()
         if !isSwipeResult, chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
@@ -1157,6 +1204,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             profile.value.confirmChoice(currentToken,chosen)
         }
         if chosen != currentToken {
+            guard cursor()==expected else {resetEditing();return}
             for _ in currentToken { inputProxy.deleteBackward() }
             inputProxy.insertText(chosen)
         }
@@ -1165,17 +1213,85 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing()
     }
 
-    @objc private func toggleHeightPreset() {
+    private var resizeBar:UIStackView?
+    private let grip=UIButton(type:.system)
+    private var dragOrigin:CGFloat=0
+    private var dragHeight:CGFloat=0
+    private var landscapeResize:Bool {
+        traitCollection.verticalSizeClass == .compact || view.bounds.width > 600
+    }
+
+    private func beginResize() {
         closeDrawer()
-        let all = HeightPreset.allCases
-        if let idx = all.firstIndex(of: activePreset) {
-            activePreset = all[(idx + 1) % all.count]
-            fineHeightOffset = 0
-            profile.value.fine = 0
-            profile.value.preset = activePreset
-            updateHeightConstraint()
-            showToast("Height: \(activePreset.title)")
+        resetEditing()
+        guard resizeBar==nil else {return}
+        let bar=UIStackView()
+        resizeBar=bar
+        cachedToolPage=nil
+        canvasView.isUserInteractionEnabled=false
+        toolbarContainer.subviews.forEach { $0.removeFromSuperview() }
+        bar.backgroundColor = .secondarySystemBackground
+        bar.layer.cornerRadius=15
+        bar.frame=toolbarContainer.bounds
+        bar.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+        toolbarContainer.addSubview(bar)
+        let cancel=UIButton(type:.system),done=UIButton(type:.system)
+        cancel.setTitle("Cancel",for:.normal)
+        done.setTitle("Done",for:.normal)
+        cancel.addTarget(self,action:#selector(cancelResize),for:.touchUpInside)
+        done.addTarget(self,action:#selector(saveResize),for:.touchUpInside)
+        grip.titleLabel?.font = .monospacedDigitSystemFont(ofSize:14,weight:.semibold)
+        grip.setImage(UIImage(systemName:"arrow.up.and.down"),for:.normal)
+        grip.accessibilityHint="Drag up or down to adjust keyboard height"
+        if grip.gestureRecognizers?.contains(where:{$0 is UIPanGestureRecognizer}) != true {
+            let pan=UIPanGestureRecognizer(target:self,action:#selector(resizePan(_:)))
+            pan.maximumNumberOfTouches=1
+            grip.addGestureRecognizer(pan)
         }
+        for button in [cancel,grip,done] {bar.addArrangedSubview(button)}
+        cancel.widthAnchor.constraint(equalTo:bar.widthAnchor,multiplier:0.22).isActive=true
+        done.widthAnchor.constraint(equalTo:cancel.widthAnchor).isActive=true
+        updateResizeLabel()
+    }
+
+    private func updateResizeLabel() {
+        grip.setTitle("  Drag · "+String(Int((heightConstraint?.constant ?? 0).rounded()))+" pt",for:.normal)
+    }
+
+    @objc private func resizePan(_ pan:UIPanGestureRecognizer) {
+        guard let window=view.window,let screen=window.windowScene?.screen else {return}
+        let y=screen.coordinateSpace.convert(pan.location(in:window),from:window).y
+        switch pan.state {
+        case .began:
+            dragOrigin=y
+            dragHeight=heightConstraint?.constant ?? activePreset.baseHeightPt
+        case .changed,.ended:
+            resize(to:dragHeight + dragOrigin - y)
+        case .cancelled,.failed: resize(to:dragHeight)
+        default:break
+        }
+    }
+    func resize(to height:CGFloat) {
+        guard resizeBar != nil else {return}
+        let portrait=landscapeResize ? min(232,max(192,height))/0.78 : height
+        fineHeightOffset=min(344,max(224,portrait.rounded()))-activePreset.baseHeightPt
+        updateHeightConstraint()
+        updateResizeLabel()
+    }
+    @objc func saveResize() {
+        guard resizeBar != nil else {return}
+        profile.value.fine=Double(fineHeightOffset)
+        cancelResize()
+    }
+    @objc func cancelResize() {
+        fineHeightOffset=profile.value.fine
+        updateHeightConstraint()
+        grip.removeFromSuperview()
+        resizeBar?.removeFromSuperview()
+        resizeBar=nil
+        canvasView.isUserInteractionEnabled=true
+        candidateButtons.removeAll()
+        rebuildToolbar()
     }
 
     @objc private func feelControl() { canvasView.pulse() }

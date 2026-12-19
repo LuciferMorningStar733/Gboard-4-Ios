@@ -276,7 +276,7 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         loaded++;
     }
     // Supplement the flat seed with common mobile and everyday terms.
-    std::istringstream mobile("updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
+    std::istringstream mobile("faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
     for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
     // Curated product names. Keep ordinary homographs in their original case.
     std::istringstream brands(
@@ -595,6 +595,22 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         if(e.lower.compare(0,lower.size(),lower)!=0) break;
         if(e.lower==lower || cand_ids.count(*start)) continue;
         scored.push_back({e.word,e.lower,2,e.log_freq+contextual(e.lower)-2.6f-0.05f*(e.lower.size()-lower.size())});
+    }
+    // When the exact prefix is already damaged, offer a completion for a
+    // single neighbouring-key slip. Never auto-apply these speculative endings.
+    if (!valid && lower.size()>=4 && lower.size()<=12 && max_out>1 &&
+        std::none_of(scored.begin(),scored.end(),[](const Scored& c){return c.dist<0.90f;})) {
+        for(auto id:frequent_){
+            const auto& e=lexicon_[id];
+            if(e.lower.size()<=lower.size() || e.lower.size()>lower.size()+5 ||
+               e.lower.front()!=lower.front() || cand_ids.count(id)) continue;
+            size_t diff=0;
+            for(size_t i=1;i<lower.size() && diff<2;++i){
+                if(lower[i]==e.lower[i])continue;
+                diff+=key_sub_cost(lower[i],e.lower[i])<=0.62f ? 1 : 2;
+            }
+            if(diff==1) scored.push_back({e.word,e.lower,2.0f,e.log_freq+contextual(e.lower)-3.7f-0.14f*(e.lower.size()-lower.size())});
+        }
     }
     std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score == b.score ? a.word < b.word : a.score > b.score; });
 

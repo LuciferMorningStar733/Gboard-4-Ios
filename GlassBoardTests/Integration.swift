@@ -10,7 +10,12 @@ private final class Document: NSObject, UITextDocumentProxy {
     var documentIdentifier = UUID()
     var reportsLater = false
     var buffered:String?
-    var documentContextBeforeInput:String? { buffered ?? text }
+    var limit:Int?
+    var documentContextBeforeInput:String? {
+        let value=buffered ?? text
+        if let limit {return String(value.suffix(limit))}
+        return value
+    }
     func acknowledge() { buffered = nil }
     var documentContextAfterInput:String? { right }
     var documentInputMode:UITextInputMode? { nil }
@@ -237,6 +242,9 @@ final class Integration: XCTestCase {
         board.selectionDidChange(nil)
         board.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UIStackView }.first?.arrangedSubviews.first.map { ($0 as? UIButton)?.sendActions(for:.touchUpInside) }
         board.selectForTest(.height)
+        board.resize(to:280)
+        shot("Resize",height:280)
+        board.saveResize()
         shot("Letters",height:280)
         tap("mode_symbols")
         shot("Symbols",height:280)
@@ -1091,5 +1099,97 @@ final class PowerTests:XCTestCase {
         store.saveText("keep",pinned:true)
         now=now.addingTimeInterval(7*3600)
         XCTAssertEqual(store.loadSnippets().compactMap{$0.text},["keep"])
+    }
+}
+
+
+extension Integration {
+    @MainActor func testResizeBoundsSaveCancelAndReload() throws {
+        let name=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
+        defer {defaults.removePersistentDomain(forName:name)}
+        let board=KeyboardViewController()
+        board.useTestDefaults(defaults)
+        board.testProxy=Document()
+        board.loadViewIfNeeded()
+        board.view.frame=CGRect(x:0,y:0,width:428,height:248)
+        func saved()->CGFloat {
+            let p=LocalProfile(defaults).value
+            return p.preset.baseHeightPt+p.fine
+        }
+        for (input,wanted) in [(202,224),(273,273),(359,344)] {
+            board.selectForTest(.height)
+            board.resize(to:CGFloat(input))
+            board.saveResize()
+            XCTAssertEqual(saved(),CGFloat(wanted))
+            XCTAssertTrue(board.testCanvas.isUserInteractionEnabled)
+        }
+        board.selectForTest(.height)
+        board.resize(to:256)
+        board.cancelResize()
+        XCTAssertEqual(saved(),344)
+        XCTAssertEqual(HeightPreset.allCases.count,3)
+    }
+
+    @MainActor func testRollingContextSuggestionsAndStableSpace() async throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for limit in [24,96] {
+            let name=UUID().uuidString
+            let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
+            defer {defaults.removePersistentDomain(forName:name)}
+            let doc=Document(),board=KeyboardViewController()
+            board.useTestDefaults(defaults)
+            board.testProxy=doc
+            board.loadViewIfNeeded()
+            board.waitForTestEngine()
+            doc.limit=limit
+            let intro=String(repeating:"a longer sentence ",count:18)+"correct isn't "
+            doc.text=intro
+            func tap(_ id:String) throws {
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+                board.textDidChange(nil)
+            }
+            for c in "perfwct" {try tap("char_"+String(c))}
+            for _ in 0..<100 {
+                if board.testSuggestions.contains(where:{$0.word=="perfect"}) {break}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTAssertTrue(board.testStrip.contains{$0.currentTitle=="perfect"})
+            if limit==24 {
+                try tap("space")
+                XCTAssertEqual(doc.text,intro+"perfwct ")
+            } else {
+                try tap("space")
+                XCTAssertEqual(doc.text,intro+"perfect ")
+            }
+        }
+    }
+
+    @MainActor func testFastPathsVersusThumbRolls() throws {
+        let spec=LayoutSpec.loadBundled()
+        let canvas=KeyboardCanvasView(spec:spec)
+        let keys=spec.keys(for:.letters)
+        for word in ["hello","test","typing","world","swipe","keyboard","phone","quick","lol"] {
+            let route=try word.map { letter in try XCTUnwrap(keys.first{$0.id=="char_"+String(letter)}) }
+            var points=[CGPoint]()
+            for (a,b) in zip(route,route.dropFirst()) {
+                for i in 0..<4 {
+                    let t=CGFloat(i)/4
+                    points.append(CGPoint(x:a.cx+(b.cx-a.cx)*t,y:a.cy+(b.cy-a.cy)*t))
+                }
+            }
+            let end=try XCTUnwrap(route.last)
+            points.append(CGPoint(x:end.cx,y:end.cy))
+            XCTAssertTrue(canvas.isSwipe(points,durationMs:103,multi:false,key:route[0],burst:true),word)
+            XCTAssertFalse(canvas.isSwipe(points,durationMs:103,multi:true,key:route[0],burst:true),word)
+        }
+        for key in keys where key.id.hasPrefix("char_") {
+            for sign:CGFloat in [-1,1] {
+                let drift=(0...9).map { i in CGPoint(x:key.cx+sign*CGFloat(i)*0.019,y:key.cy) }
+                for ms in [65.0,110,150,180,230] {
+                    XCTAssertFalse(canvas.isSwipe(drift,durationMs:ms,multi:false,key:key,burst:true))
+                }
+            }
+        }
     }
 }

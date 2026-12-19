@@ -118,7 +118,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     func beginsInBurst(at now:TimeInterval) -> Bool {
         defer { previousDown=now }
         guard let prior=previousDown else {return false}
-        return now >= prior && now-prior < 0.165
+        return now >= prior && now-prior < 0.205
     }
 
     // The live trail and the final commit share one intent gate. A fast
@@ -126,18 +126,23 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec,
                  burst:Bool=false) -> Bool {
         guard swipeEnabled, page == .letters, key.id.hasPrefix("char_"), !multi,
-              durationMs >= (burst ? 145 : 100), points.count >= 3,
+              durationMs >= 65, points.count >= 3,
               let origin=points.first else {return false}
         func distance(_ a:CGPoint,_ b:CGPoint) -> CGFloat {
             hypot((a.x-b.x)*10,(a.y-b.y)*6.1)
         }
         var reach:CGFloat=0
         var returnDistance:CGFloat=0
+        var travel:CGFloat=0
+        var longest:CGFloat=0
         var distinct=1
         var last=origin
         for point in points.dropFirst() {
             // Ignore sensor noise and repeated touch-up coordinates.
             guard distance(point,last)>0.055 else {continue}
+            let step=distance(point,last)
+            travel+=step
+            longest=max(longest,step)
             distinct+=1
             last=point
             let offset=distance(point,origin)
@@ -145,10 +150,18 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             returnDistance=max(returnDistance,reach-offset)
         }
         guard distinct >= 3 else {return false}
-        let longStroke=reach >= (burst ? 1.85 : 1.48)
-        let loop=reach >= 0.87 && returnDistance >= 0.64 && durationMs >= (burst ? 180 : 135)
-        let shortStroke=durationMs >= (burst ? 230 : 175) && reach >= 0.88
-        guard longStroke || loop || shortStroke else {return false}
+        // A brief glide needs several samples across keys or a deliberate
+        // bend. Ignore touch-up jumps and near-stationary thumb rolls.
+        let bend = travel - distance(origin,last)
+        let loop = reach >= 0.87 && returnDistance >= 0.66 && bend >= 1.12
+        let sampled = distinct >= 5 && longest <= travel*0.58
+        let sweep = reach >= (burst ? 2.65 : 2.30)
+        let curved = reach >= 1.35 && bend >= 0.85 && travel >= 2.5
+        let quick = sampled && (sweep || curved || (loop && durationMs >= 95))
+        let deliberate = durationMs >= (burst ? 155 : 110) &&
+            (reach >= (burst ? 1.90 : 1.55) || loop) && longest <= travel*0.75
+        let adjacent = !burst && durationMs >= 175 && reach >= 0.88 && sampled && distance(origin,last)>=0.82
+        guard quick || deliberate || adjacent else {return false}
         let letters=spec.keys(for:.letters).filter { $0.id.hasPrefix("char_") && $0.id != key.id }
         return points.contains { p in
             letters.contains { distance(p,CGPoint(x:$0.cx,y:$0.cy)) < 0.56 }
@@ -160,7 +173,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     public override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layoutCaps()
+        CATransaction.commit()
         accessibilityElements = spec.keys(for:page).map { key in
             let item = AccessibleKey(accessibilityContainer:self)
             item.accessibilityTraits = .keyboardKey
@@ -412,11 +428,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let path = entry.path + [end]
             sequence.finish(id) { [weak self] in
                 guard let self else { return }
-                if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
-                    self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
-                } else if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
+                if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
                     self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs)
-                 } else if durationMs >= self.options.hold*1000, moved < 18, !multi {
+                } else if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
+                    self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
+                } else if durationMs >= self.options.hold*1000, moved < 18, !multi {
                     if entry.key.id == "mode_emoji" {
                         self.delegate?.canvasDidLongPressKey(entry.key,accent:"")
                     } else if self.options.alternate, let symbol=Options.symbols[entry.key.label] {
@@ -659,6 +675,7 @@ final class KeycapView: UIView {
         didSet {
             guard oldValue != pressed else { return }
             backgroundColor = pressed ? highlight : base
+            layer.removeAnimation(forKey:"keyDepth")
             guard options.animations, !UIAccessibility.isReduceMotionEnabled else { return }
             let animation = CABasicAnimation(keyPath:"transform.scale")
             animation.fromValue = pressed ? 1.0 : 0.94
@@ -691,6 +708,9 @@ final class KeycapView: UIView {
     required init?(coder:NSCoder) { fatalError("Programmatic keycaps only") }
 
     func configure(_ key:KeySpec,display:String,shift:Int,palette:KeycapPalette) {
+        if keyID != key.id || !options.animations || UIAccessibility.isReduceMotionEnabled {
+            layer.removeAnimation(forKey:"keyDepth")
+        }
         keyID = key.id
         let h = bounds.height
         let w = bounds.width

@@ -119,3 +119,8 @@ The approved release branch glassboard-audit-taps-132 publishes successful, vers
 
 ### 1.4.1 · Typing stability
 Completed touches have independent ordered slots so a recycled touch identity cannot strand later taps. Search-field selection changes during Backspace invalidate the pending edit. The keyboard shares a single seed engine within its process, skips superseded rankings and waits at most a requested 2 ms for a fallback correction at a boundary. It keeps literal text on timeout. A memory warning drops the glass layer for the remaining controller lifetime without saving a theme change. The hosted tests simulate callbacks and memory warnings. An actual process termination needs device logs to diagnose.
+
+### 1.5.0 · Gesture and height controls
+Use the grid menu → Height. Drag the centre handle up or down while the keys are visible, then tap Done to persist or Cancel to revert. The gear still offers Compact, Reference and Tall. Portrait spans 224–344 points. Landscape fits the same setting into 192–232 points.
+
+Fast swipes use continuous sampled travel, key crossings and turns. Overlapping thumbs always take the tap path. Keyboard layout changes suppress implicit layer animation and idle tools survive repeated host callbacks. If an app truncates context but a complete whitespace-delimited word is still available, new suggestions are manual for that word. Space keeps the literal spelling until the next safe word. Offline completion can also use a nearby-key prefix error without silently inserting the rest.
