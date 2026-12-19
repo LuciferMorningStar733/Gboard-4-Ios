@@ -76,23 +76,39 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil {
-            spaceHold?.invalidate()
-            if let id = cursorTouch { endSpace(id) }
-            stopBackspaceRepeat()
-            draggedDelete=nil
-            previousDown = nil
-            activeTouches.removeAll()
-            overlapping.removeAll()
-            sequence.clear()
-            popupKey = nil
-            swipeTrail.removeAll()
-            refreshFeedback()
-        }
+        if window == nil { suspendFeedback() }
+        else { resumeFeedback() }
+    }
+    private var suspended=false
+    private var lastPulse:CFTimeInterval?
+    #if DEBUG
+    var testImpact:UIImpactFeedbackGenerator? { impact }
+    #endif
+    func suspendFeedback() {
+        suspended=true
+        impact=nil
+        lastPulse=nil
+        releaseGlassPlane()
+        spaceHold?.invalidate()
+        if let id = cursorTouch { endSpace(id) }
+        stopBackspaceRepeat()
+        draggedDelete=nil
+        previousDown = nil
+        activeTouches.removeAll()
+        overlapping.removeAll()
+        sequence.clear()
+        popupKey = nil
+        swipeTrail.removeAll()
+        refreshFeedback()
+
+    }
+    func resumeFeedback() {
+        if suspended { suspended=false; setNeedsLayout() }
+        lastPulse=nil
         prepareImpact()
     }
     private func prepareImpact() {
-        guard window != nil, let style = Self.impactStyle(hapticStrength) else {
+        guard !suspended, window != nil, let style = Self.impactStyle(hapticStrength) else {
             impact = nil
             return
         }
@@ -101,7 +117,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
     func pulse() {
         guard hapticStrength > 0 else { return }
-        if impact == nil { prepareImpact() }
+        let now=CACurrentMediaTime()
+        if impact == nil || lastPulse.map({ now-$0 > 2 }) == true { prepareImpact() }
+        lastPulse=now
         impact?.impactOccurred(intensity:hapticStrength)
         impact?.prepare()
     }
@@ -490,7 +508,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     private var materialPlane:UIVisualEffectView?
     var usesSystemGlass:Bool {
         if #available(iOS 26.0, *) {
-            return theme.isGlass && options.finish != .drawn && glassStrength>0 &&
+            return !suspended && theme.isGlass && options.finish != .drawn && glassStrength>0 &&
                 !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled &&
                 options.allowsGlass(ProcessInfo.processInfo.thermalState)
         }

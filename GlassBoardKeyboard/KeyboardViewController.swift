@@ -59,12 +59,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return true
     }
     private var automatic: SuggestionItem?
+    // A proxy may lag by several keystrokes. Preserve only an outstanding
+    // literal sequence in the same field. This never authorizes deletion.
+    private func awaitingEcho(_ live:CursorStamp?, expected:CursorStamp) -> Bool {
+        guard !isSwipeResult, !currentToken.isEmpty, proseField,
+              inputProxy.documentIdentifier == expected.id,
+              inputProxy.selectedText?.isEmpty != false else { return false }
+        if let live { return live == pendingEcho }
+        return inputProxy.documentContextBeforeInput == nil &&
+            String((inputProxy.documentContextAfterInput ?? "").prefix(32)) == expected.after
+    }
     private func observeContext() {
         guard !sendingLiteral, let expected = stamp ?? undoStamp else { return }
         let actual = cursor()
         if actual == expected {
             pendingEcho = nil
-        } else if pendingEcho == nil || actual != pendingEcho {
+        } else if !awaitingEcho(actual,expected:expected) {
             if !reanchor(actual,from:expected) { resetEditing() }
         }
     }
@@ -110,6 +120,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var showingSelection=false
     private var visible=false
     private var watching=false
+    private var feedbackDocument:UUID?
 
     public override func viewWillAppear(_ animated:Bool){
         super.viewWillAppear(animated)
@@ -117,7 +128,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         applyProfile()
     }
 
-    @objc private func captureNewCopy(){
+    @objc nonisolated private func pasteboardChanged(_ notification:Notification) {
+        DispatchQueue.main.async { [weak self] in self?.captureNewCopy() }
+    }
+    private func captureNewCopy(){
         guard visible,hasFullAccess,UserDefaults.standard.bool(forKey:"captureVisible"),
               activeDrawer == .none || activeDrawer == .clipboard,
               floating == nil else {return}
@@ -223,8 +237,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         super.viewDidAppear(animated)
         if profile.value.options.diagnostics { metrics.value.launches+=1; metrics.schedule() }
         visible=true
+        feedbackDocument=inputProxy.documentIdentifier
+        canvasView.resumeFeedback()
         if !watching {
-            NotificationCenter.default.addObserver(self,selector:#selector(captureNewCopy),name:UIPasteboard.changedNotification,object:nil)
+            NotificationCenter.default.addObserver(self,selector:#selector(pasteboardChanged(_:)),name:UIPasteboard.changedNotification,object:nil)
             watching=true
         }
         captureNewCopy()
@@ -257,7 +273,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p=profile.value
         return p.options.theme(p.activeTheme,dark:traitCollection.userInterfaceStyle == .dark)
     }
-    @objc private func refreshMaterial() {
+    @objc nonisolated private func materialChanged(_ notification:Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded else { return }
+            self.refreshMaterial()
+        }
+    }
+    private func refreshMaterial() {
         cachedToolPage=nil
         let p=profile.value
         let amount = !pressureFallback && p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
@@ -395,9 +417,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         ])
 
         applyProfile()
-        NotificationCenter.default.addObserver(self,selector:#selector(refreshMaterial),name:ProcessInfo.thermalStateDidChangeNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(materialChanged(_:)),name:ProcessInfo.thermalStateDidChangeNotification,object:nil)
         for event in [UIAccessibility.reduceTransparencyStatusDidChangeNotification,UIAccessibility.darkerSystemColorsStatusDidChangeNotification] {
-            NotificationCenter.default.addObserver(self,selector:#selector(refreshMaterial),name:event,object:nil)
+            NotificationCenter.default.addObserver(self,selector:#selector(materialChanged(_:)),name:event,object:nil)
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller:KeyboardViewController, _:UITraitCollection) in
             controller.refreshMaterial()
@@ -415,6 +437,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if draft != nil {dismissFloating()}
         selectionState()
         guard canvasView != nil else { return }
+        if visible && feedbackDocument != inputProxy.documentIdentifier {
+            feedbackDocument=inputProxy.documentIdentifier
+            canvasView.resumeFeedback()
+        }
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
         observeContext()
         gemini.cancelInFlight()
@@ -432,6 +458,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func viewWillDisappear(_ animated:Bool) {
         super.viewWillDisappear(animated)
         visible=false
+        feedbackDocument=nil
+        canvasView?.suspendFeedback()
+        gemini.cancelInFlight()
         if resizeBar != nil { cancelResize() }
         dismissFloating()
         monitor?.invalidate(); metrics.save()
@@ -806,9 +835,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if let draft {liveKey(key,draft);return}
         if restoredChoice != nil {resetEditing()}
         if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){return}
+        var outstanding: CursorStamp?
         if let expected=stamp {
             let actual=cursor()
-            if expected != actual && !reanchor(actual,from:expected) { resetEditing() }
+            if expected != actual {
+                if key.kind=="char", key.label.first?.isLetter==true, awaitingEcho(actual,expected:expected) {
+                    outstanding=expected
+                } else if !reanchor(actual,from:expected) { resetEditing() }
+            }
         }
         if let period=pendingPeriod {
             pendingPeriod=nil
@@ -905,7 +939,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             return
         }
         if [",","!","?",";"].contains(ch) { commitBoundary(separator:ch); return }
-        var prior = cursor()
+        let acknowledged = cursor()
+        var prior = outstanding ?? acknowledged
         if prior == nil, currentToken.isEmpty, inputProxy.selectedText?.isEmpty != false,
            inputProxy.documentContextBeforeInput == nil {
             // Empty fields can return nil until their first edit is reflected.
@@ -936,8 +971,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             // intended suffix, then require an exact live match before deleting.
             let observed = cursor()
             let expected = prior?.appending(ch) ?? observed
-            pendingEcho = (observed == nil || observed == prior) ? prior : nil
-            if let prior, observed != nil, observed != prior, observed != expected {
+            let behind = outstanding != nil && observed == acknowledged
+            pendingEcho = behind ? acknowledged : ((observed == nil || observed == prior) ? prior : nil)
+            if let prior, observed != nil, observed != prior, observed != expected, !behind {
                 if !reanchor(observed,from:expected,inserting:true) { resetEditing() }
                 return
             }
@@ -1259,8 +1295,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }
             if self.profile.value.rejected[lookup] != nil || (!self.autoInitial && token.contains(where:{$0.isUppercase})) {ranked.removeAll{$0.autoApply}}
             let actual=self.cursor()
-            guard actual == expected || self.pendingEcho != nil else {
-                self.reanchor(actual,from:expected)
+            guard actual == expected || self.awaitingEcho(actual,expected:expected) else {
+                if !self.reanchor(actual,from:expected) { self.resetEditing() }
                 return
             }
             self.automatic = self.manualOnly ? nil : ranked.first

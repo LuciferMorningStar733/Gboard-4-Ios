@@ -46,6 +46,13 @@ int main(){
  e.add_personal_word("teh",true); assert(!e.suggest("teh","on").at(0).auto_apply);
  e.remove_personal_word("teh");assert(e.suggest("teh","on").at(0).auto_apply);
  assert(e.decode_swipe({{.1,.1},{.1,.12},{.1,.11},{.1,.12}},150).empty());
+ e.add_personal_word("app",false);
+ auto completions=e.suggest("app");
+ assert(completions.size()>1 && completions.front().word=="app");
+ for(const auto& c:completions) assert(!c.auto_apply && Engine::to_lower_ascii(c.word).find("app")==0);
+ e.record_rejection("app",completions[1].word);
+ for(const auto& c:e.suggest("app")) assert(c.word!=completions[1].word && !c.auto_apply);
+ cout<<"Personal prefix completion and explicit rejection passed"<<endl;
  e.set_flags(false,false,false); assert(!e.suggest("recieve").at(0).auto_apply);
  cout<<"Rejection, personal removal, flags and accidental swipe passed"<<endl;
 }

@@ -10,8 +10,10 @@ private final class Document: NSObject, UITextDocumentProxy {
     var documentIdentifier = UUID()
     var reportsLater = false
     var buffered:String?
+    var unavailable=false
     var limit:Int?
     var documentContextBeforeInput:String? {
+        if unavailable {return nil}
         let value=buffered ?? text
         if let limit {return String(value.suffix(limit))}
         return value
@@ -1284,5 +1286,59 @@ extension GlideTests {
             board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="backspace"}))
             XCTAssertEqual(doc.text,prefix)
         }
+    }
+}
+
+extension Integration {
+    @MainActor func testLagAcrossMultipleLetters() async throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for scenario in 0...4 {
+            let doc=Document(), board=KeyboardViewController()
+            let suite=UUID().uuidString
+            let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer { defaults.removePersistentDomain(forName:suite) }
+            board.useTestDefaults(defaults)
+            board.testProxy=doc
+            board.loadViewIfNeeded()
+            board.waitForTestEngine()
+            doc.unavailable=scenario != 0
+            doc.reportsLater=scenario == 0
+            for c in "perfwct" {
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="char_"+String(c)}))
+                board.textDidChange(nil)
+            }
+            for _ in 0..<100 {
+                if board.testSuggestions.contains(where:{$0.word=="perfect"}) {break}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTAssertTrue(board.testStrip.contains{$0.currentTitle=="perfect"},"mode \(scenario)")
+            doc.reportsLater=false
+            doc.acknowledge()
+            doc.unavailable=scenario == 2
+            if scenario==3 { doc.documentIdentifier=UUID() }
+            if scenario==4 { doc.right="elsewhere" }
+            board.textDidChange(nil)
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="space"}))
+            XCTAssertEqual(doc.text,scenario<2 ? "perfect " : "perfwct ")
+        }
+    }
+
+    @MainActor func testFeedbackLifecycle() throws {
+        let canvas=KeyboardCanvasView(spec:LayoutSpec.loadBundled())
+        let window=UIWindow(frame:CGRect(x:0,y:0,width:428,height:300))
+        window.addSubview(canvas)
+        canvas.hapticStrength=0.6
+        let first=try XCTUnwrap(canvas.testImpact)
+        canvas.pulse()
+        XCTAssertTrue(first === canvas.testImpact)
+        canvas.suspendFeedback()
+        XCTAssertNil(canvas.testImpact)
+        XCTAssertFalse(canvas.usesSystemGlass)
+        canvas.resumeFeedback()
+        let next=try XCTUnwrap(canvas.testImpact)
+        XCTAssertFalse(first === next)
+        canvas.hapticStrength=0
+        canvas.resumeFeedback()
+        XCTAssertNil(canvas.testImpact)
     }
 }

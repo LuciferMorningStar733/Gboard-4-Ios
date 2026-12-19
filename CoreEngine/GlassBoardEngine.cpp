@@ -449,9 +449,11 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         return bonus;
     };
 
-    if (personal_words_.count(lower) || rejected_pairs_.count(lower)) return {{token,10,false}};
+    // Protect learned literals from replacement without losing longer completions.
+    const bool keep = personal_words_.count(lower) || rejected_pairs_.count(lower);
+    if (keep && max_out == 1) return {{token,10,false}};
     // Explicit high-frequency transposition. Otherwise the adjacent Y key wins over THE.
-    if(lower=="teh") {
+    if(!keep && lower=="teh") {
         results.push_back({"the",12,autocorrect_enabled_});
         if(max_out>1) results.push_back({token,2,false});
         if(max_out>2) results.push_back({"yeh",1,false});
@@ -459,7 +461,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     }
     // 1. Contraction restoration (dont -> don't, im -> I'm, etc.)
     auto con_it = contractions_.find(lower);
-    if (con_it != contractions_.end()) {
+    if (!keep && con_it != contractions_.end()) {
         auto rej = rejected_pairs_.find(lower);
         bool rejected = (rej != rejected_pairs_.end() && rej->second.count(to_lower_ascii(con_it->second)) > 0);
         if (!rejected) {
@@ -471,13 +473,13 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
 
     // 2. Missed-space split phrases (inthe -> in the, thankyou -> thank you, alot -> a lot)
     auto sp_it = split_phrases_.find(lower);
-    if (sp_it != split_phrases_.end()) {
+    if (!keep && sp_it != split_phrases_.end()) {
         results.push_back({sp_it->second, 11.5f, autocorrect_enabled_});
         if (results.size() < max_out) results.push_back({token, 2.0f, false});
         return results;
     }
 
-    bool valid=lower_to_idx_.count(lower);
+    bool valid=keep || lower_to_idx_.count(lower);
     if(valid) results.push_back({token,10,false});
     std::unordered_set<uint32_t> cand_ids;
     auto collect=[&](const std::string& key){
@@ -634,6 +636,10 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score == b.score ? a.word < b.word : a.score > b.score; });
 
     for (size_t i = 0; i < scored.size() && results.size() < max_out; ++i) {
+        if (keep && (scored[i].lower.size() <= lower.size() ||
+                     scored[i].lower.compare(0,lower.size(),lower)!=0)) continue;
+        if (auto rejected = rejected_pairs_.find(lower); rejected != rejected_pairs_.end() &&
+            rejected->second.count(scored[i].lower)) continue;
         bool auto_ok = false;
         if (!valid && i == 0 && autocorrect_enabled_ && lower.size() >= 3) {
             float margin = (scored.size() > 1) ? (scored[0].score - scored[1].score) : 2.0f;

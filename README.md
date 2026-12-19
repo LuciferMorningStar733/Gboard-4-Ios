@@ -133,3 +133,9 @@ Coalesce superseded typing predictions for five milliseconds and limit fuzzy pre
 
 ### 1.5.3 · Chat swipes
 Swipe across the letters of a contraction without switching pages. The decoder aligns alphabetic paths before formatting apostrophes, including optional skipped L in modal contractions. Pinned spellings and learned rejections override apostrophe restoration. Sentence capitalization follows the keyboard preference and field. Chat abbreviations get a small boost on close paths. Tests use synthetic samples and a manually estimated trace from a reference recording.
+
+## 1.5.4 (21) · typing continuity
+
+Keep offline candidates visible while a host temporarily withholds or lags text. Applying a replacement still requires matching live context. Learned prefixes can offer longer words without overriding the literal. Feedback generators rearm on appearance, document changes and after two seconds of inactivity. Leaving the keyboard releases the glass plane, timers and queued touches. Pasteboard and material notifications dispatch UI work to the main thread.
+
+For an unexpected fallback in an ordinary field, note the app and time and check Analytics Data for a GlassBoardKeyboard crash or a matching JetsamEvent. Only the process and termination reason are needed. No new telemetry is collected.
