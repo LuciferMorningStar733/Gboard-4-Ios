@@ -2,10 +2,11 @@ import SwiftUI
 import UIKit
 
 enum BoardTool:String,Codable,CaseIterable {
-    case clipboard = "Clipboard", ai = "AI edits", translate = "Translate", info = "My info", shortcuts = "Shortcuts", gif = "GIF", emoji = "Emoji", height = "Height", hide = "Dismiss"
+    case clipboard = "Clipboard", ai = "AI edits", write = "Write", translate = "Translate", info = "My info", shortcuts = "Shortcuts", gif = "GIF", emoji = "Emoji", height = "Height", hide = "Dismiss"
     var symbol:String {
         switch self {
         case .clipboard:return "doc.on.clipboard"
+        case .write:return "pencil.and.sparkles"
         case .ai:return "sparkles"
         case .translate:return "translate"
         case .info:return "person.crop.rectangle"

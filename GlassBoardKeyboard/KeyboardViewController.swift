@@ -8,6 +8,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
     var testStrip:[UIButton] { candidateButtons }
     func selectForTest(_ tool:BoardTool) { runTool(tool) }
+    func useWritingDraftForTest(_ model:WritingDraft) {draft=model}
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
     #endif
@@ -116,7 +117,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private var floating:UIViewController?
-    private var draft:TranslationDraft?
+    private var draft:(any LocalDraft)?
     private var showingSelection=false
     private var visible=false
     private var watching=false
@@ -193,6 +194,43 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             close:{[weak self] in self?.dismissFloating()})
         mount(panel,inside:view)
     }
+    private func startWriting() {
+        guard hasFullAccess,gemini.loadAPIKeyFromKeychain() != nil else {
+            if activeDrawer != .fix {openDrawer(.fix)}
+            showToast(hasFullAccess ? "Connect Gemini in AI edits" : "Write needs Full Access")
+            return
+        }
+        guard proseField,inputProxy.selectedText?.isEmpty != false,
+              inputProxy.isSecureTextEntry != true,
+              let origin=WritingOrigin(inputProxy,revision:contextRevision) else {
+            showToast("Place the cursor in a message first")
+            return
+        }
+        dismissFloating()
+        closeDrawer()
+        resetEditing()
+        let session=WritingDraft()
+        session.valid = { [weak self, weak session] in
+            guard let self,let session,self.draft === session,self.hasFullAccess,
+                  self.proseField,self.inputProxy.isSecureTextEntry != true else {return false}
+            return origin == WritingOrigin(self.inputProxy,revision:self.contextRevision)
+        }
+        session.insert = { [weak self,weak session] text in
+            guard let self,let session,session.valid() else {return}
+            self.dismissFloating()
+            guard origin == WritingOrigin(self.inputProxy,revision:self.contextRevision) else {
+                self.showToast("Cursor changed. Nothing inserted.")
+                return
+            }
+            self.inputProxy.insertText(text)
+            self.canvasView.pulse()
+        }
+        draft=session
+        canvasView.swipeEnabled=false
+        canvasView.options.trackpad=false
+        toolbarContainer.subviews.forEach{$0.removeFromSuperview()}
+        mount(WritingStrip(model:session,close:{[weak self] in self?.dismissFloating()}),inside:toolbarContainer)
+    }
     private func startLive(_ language:TranslateTargetLanguage){
         guard hasFullAccess,inputProxy.selectedText?.isEmpty != false else {showToast("Deselect text first");return}
         closeDrawer()
@@ -217,14 +255,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             self.inputProxy.insertText(text)
         },close:{[weak self] in self?.dismissFloating()}),inside:toolbarContainer)
     }
-    private func liveKey(_ key:KeySpec,_ session:TranslationDraft){
+    private func liveKey(_ key:KeySpec,_ session:any LocalDraft){
         switch key.id {
         case "shift":canvasView.shiftState = canvasView.shiftState == 0 ? 1 : 0
         case "mode_letters":canvasView.page = .letters
         case "mode_symbols":canvasView.page = .symbols
         case "mode_symbols2":canvasView.page = .symbols2
         case "mode_numpad":canvasView.page = .numpad
-        case "mode_emoji":showToast("Close Translate for emoji")
+        case "mode_emoji":showToast("Close the draft for emoji")
         case "backspace":session.edit(String(session.input.dropLast()))
         case "space":session.edit(session.input+" ")
         case "return_action":session.edit(session.input+"\n")
@@ -500,6 +538,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         case .hide: dismissKeyboard()
         case .info,.shortcuts: openDrawer(.personal)
         case .translate: openDrawer(.translate)
+        case .write: startWriting()
         case .ai: openDrawer(.fix)
         case .clipboard: openDrawer(.clipboard)
         case .gif: openDrawer(.gif)
@@ -787,6 +826,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public func canvasCursorMoved(columns:Int,lines:Int) {
+        guard draft==nil else {return}
         var offset = columns
         // The proxy exposes text, not the host's visual line fragments.
         // Only cross explicit newlines, using the available local column.

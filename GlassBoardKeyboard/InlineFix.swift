@@ -147,6 +147,7 @@ struct InlineFix: View {
                         Button("Remove keyboard key",role:.destructive) {
                             cancel()
                             quick=false
+                            UserDefaults.standard.removeObject(forKey:"writingDisclosureV1")
                             service.deleteAPIKeyFromKeychain()
                             configured = service.loadAPIKeyFromKeychain() != nil
                             message = configured ? "Unable to remove key." : "Removed here. Revoke it in AI Studio if needed."

@@ -1388,3 +1388,63 @@ extension Integration {
         }
     }
 }
+
+extension Integration {
+    @MainActor func testWritingKeyboardAndPrivacy() throws {
+        let doc=Document(),board=KeyboardViewController(),model=WritingDraft()
+        let name=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
+        defer {defaults.removePersistentDomain(forName:name)}
+        doc.text="Local message"
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.useWritingDraftForTest(model)
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for key in ["char_a","char_s","char_k","space","char_x","backspace"] {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==key}))
+        }
+        XCTAssertEqual(model.input,"ask ")
+        XCTAssertEqual(doc.text,"Local message")
+        model.attach("Please confirm the start date.")
+        let payload=try XCTUnwrap(model.payload())
+        XCTAssertFalse(payload.contains(doc.text))
+        let parts=try JSONSerialization.jsonObject(with:Data(payload.utf8)) as? [String:String]
+        XCTAssertEqual(parts,["instruction":"ask","reference":"Please confirm the start date."])
+        model.attach("OTP 123456")
+        XCTAssertTrue(model.reference.isEmpty)
+        model.edit("password is private")
+        XCTAssertNil(model.payload())
+        let snap=try XCTUnwrap(WritingOrigin(doc,revision:1))
+        XCTAssertNotEqual(snap,WritingOrigin(doc,revision:2))
+        doc.documentIdentifier=UUID()
+        XCTAssertNotEqual(snap,WritingOrigin(doc,revision:1))
+        doc.selectedText="Local"
+        XCTAssertNil(WritingOrigin(doc,revision:1))
+    }
+
+    @MainActor func testWritingInsertsOnceAndRejectsStaleReplies() async throws {
+        for mode in ["insert","stale","cancel","edit","denied"] {
+            let cfg=URLSessionConfiguration.ephemeral
+            cfg.protocolClasses=[RewriteStub.self]
+            let model=WritingDraft(service:GeminiFixService(session:URLSession(configuration:cfg)))
+            model.edit("Reply professionally asking about the joining date")
+            model.attach("We would like to offer you the role.")
+            var checks=0
+            model.valid={checks+=1;return mode != "stale" || checks<3}
+            var inserted=[String]()
+            model.insert={inserted.append($0)}
+            model.write(consent:mode != "denied",overrideKey:UUID().uuidString)
+            if mode=="insert" {model.write(consent:true,overrideKey:UUID().uuidString)}
+            if mode=="cancel" {model.cancel()}
+            if mode=="edit" {model.edit("New instructions")}
+            for _ in 0..<150 {
+                if !model.busy {break}
+                try await Task.sleep(nanoseconds:10_000_000)
+            }
+            XCTAssertFalse(model.busy)
+            XCTAssertEqual(inserted,mode=="insert" ? ["Hello, world! 🤓"] : [],mode)
+            if mode=="stale" {XCTAssertTrue(model.error.contains("Nothing inserted"))}
+        }
+    }
+}

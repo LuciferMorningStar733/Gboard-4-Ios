@@ -135,7 +135,13 @@ struct RewritePreview:View {
     private func stop(){job?.cancel();job=nil;service.cancelInFlight()}
 }
 
-@MainActor final class TranslationDraft:ObservableObject {
+@MainActor protocol LocalDraft:AnyObject {
+    var input:String {get}
+    func edit(_ value:String)
+    func cancel()
+}
+
+@MainActor final class TranslationDraft:ObservableObject,LocalDraft {
     @Published var input=""
     @Published var output=""
     @Published var hint="Type here"

@@ -152,6 +152,11 @@ struct KeyboardDrawerView: View {
                 ScrollView { PersonalTools(profile:profile,access:hasFullAccess,insert:onInsertText).padding() }
             case .gif: gifBody
             case .fix:
+                if hasFullAccess {
+                    Button {selectTool(.write)} label: {
+                        Label("Write a message",systemImage:"square.and.pencil").font(.subheadline.bold())
+                    }
+                }
                 InlineFix(access:hasFullAccess,stamp:opening,current:readyToInsert,apply:applyFix,close:onClose)
             case .settings:
                 ScrollView { SettingsPanel(profile:profile,transfer:hasFullAccess,apply:applySettings,openEditor:{ editingKeys = true },testHaptic:testHaptic).padding() }

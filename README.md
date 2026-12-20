@@ -145,3 +145,9 @@ For an unexpected fallback in an ordinary field, note the app and time and check
 Select a message, tap Enhance, Professional or Geeky, then choose Enable one-tap & send once. After that each tone tap requests a preview for the selection only. Replace selection remains explicit. Just once leaves the preference off. Turn off One-tap selection rewrites under AI Fix or remove the keyboard key. No automatic transmission from normal typing, selection changes, clipboard history or swipe repair. The free-tier disclosure and private text warning apply to every request.
 
 Ordinary Space corrections stay offline. The decoder weighs adjacent thumb slips and preceding request words. A small set of rolled word endings also works during startup. Picking the literal or undoing protects it from automatic replacement. Existing pins, learned words and rejections are preserved.
+
+## 1.5.6 (23) · Write
+
+Place the cursor in a message body. Open the grid → Write, or choose Write a message in AI edits. Write can also occupy a custom toolbar slot. Type instructions into the strip. Tap the paperclip to paste, inspect or remove an optional plain-text message body. Omit personal information, credentials, URLs, codes and signatures. Review both fields by tapping the strip.
+
+Write requires Full Access, the keyboard Gemini key and network. Tap Write and accept the one-time disclosure. Only the prompt and attached reference go to Gemini. The result is inserted directly into the active field, without deleting a selection or pressing Send. Review it there. Changes to the document, cursor or task cancel or invalidate the request. No background email access. The surrounding thread is unavailable unless you explicitly provide an excerpt. Removing the keyboard key resets consent.
