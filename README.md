@@ -151,3 +151,7 @@ Ordinary Space corrections stay offline. The decoder weighs adjacent thumb slips
 Place the cursor in a message body. Open the grid → Write, or choose Write a message in AI edits. Write can also occupy a custom toolbar slot. Type instructions into the strip. Tap the paperclip to paste, inspect or remove an optional plain-text message body. Omit personal information, credentials, URLs, codes and signatures. Review both fields by tapping the strip.
 
 Write requires Full Access, the keyboard Gemini key and network. Tap Write and accept the one-time disclosure. Only the prompt and attached reference go to Gemini. The result is inserted directly into the active field, without deleting a selection or pressing Send. Review it there. Changes to the document, cursor or task cancel or invalidate the request. No background email access. The surrounding thread is unavailable unless you explicitly provide an excerpt. Removing the keyboard key resets consent.
+
+## 1.5.7 (24) · Tap accuracy and candidate visibility
+
+Use non-animated candidate titles during rapid typing. Limit learned offsets to the edges of letter keys and keep spaces distinct. Preserve a delayed edit while switching to punctuation. A small reviewed set of common slips can override automatic frequency counts, while pins and rejections still win. Hyphenated tails and approximate Indian place names offer manual choices. Offline ranking now includes more adverbs, adjacent row substitutions and joined negative modal phrases.

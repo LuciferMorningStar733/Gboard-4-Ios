@@ -748,6 +748,7 @@ extension RedlineTests {
         XCTAssertEqual(canvas.calibrated(near)?.id,"char_e")
         canvas.options.adapt=true
         XCTAssertEqual(canvas.calibrated(near)?.id,"char_w")
+        XCTAssertEqual(canvas.calibrated(CGPoint(x:r.minX+r.width*0.2,y:r.midY))?.id,"char_e")
         XCTAssertEqual(canvas.calibrated(CGPoint(x:r.midX,y:r.midY))?.id,"char_e")
     }
 }
@@ -1446,5 +1447,63 @@ extension Integration {
             XCTAssertEqual(inserted,mode=="insert" ? ["Hello, world! 🤓"] : [],mode)
             if mode=="stale" {XCTAssertTrue(model.error.contains("Nothing inserted"))}
         }
+    }
+}
+
+extension Integration {
+    @MainActor func testLoadedProfileStabilityAndPunctuation() throws {
+        let doc=Document(),board=KeyboardViewController(),spec=LayoutSpec.loadBundled()
+        let suite=UUID().uuidString
+        let store=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {store.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(store)
+        local.value.words["tge"]=9
+        local.value.words["aftrr"]=5
+        local.value.pins.insert("aftrr")
+        board.useTestDefaults(store)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        func tap(_ id:String) throws {
+            let key=try XCTUnwrap(spec.keys(for:board.testCanvas.page).first{$0.id==id})
+            board.canvasDidTapKey(key)
+            board.textDidChange(nil)
+        }
+        func type(_ input:String) throws {
+            for c in input {try tap("char_"+String(c))}
+        }
+        doc.text="checked "
+        try type("tge")
+        XCTAssertEqual(board.testStrip[1].currentTitle,"the")
+        XCTAssertEqual(board.testStrip[1].buttonType,.custom)
+        try tap("space")
+        XCTAssertEqual(doc.text,"checked the ")
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"checked tge ")
+        try type("tge");try tap("space")
+        XCTAssertEqual(doc.text,"checked tge tge ")
+        try type("aftrr");try tap("space")
+        XCTAssertTrue(doc.text.hasSuffix("aftrr "))
+        try type("rihht");try tap("mode_symbols");try tap("sym_quest")
+        XCTAssertTrue(doc.text.hasSuffix("right?"))
+        try tap("backspace")
+        XCTAssertTrue(doc.text.hasSuffix("rihht?"))
+        try tap("mode_letters")
+        doc.text="my "
+        board.textDidChange(nil)
+        let clean="current spelling is correct even when typing quickly on android"
+        for word in clean.split(separator:" ") {
+            try type(String(word));try tap("space")
+        }
+        XCTAssertEqual(doc.text,"my "+clean+" ")
+    }
+    func testPlaceSuggestionsAndCompoundTails() {
+        XCTAssertEqual(MixedWords.nearbyPlace("Amweepey"),"Ameerpet")
+        XCTAssertEqual(MixedWords.nearbyPlace("sanatgnagaf"),"Sanathnagar")
+        XCTAssertNil(MixedWords.nearbyPlace("Hyderabad"))
+        let compound=CursorStamp(id:UUID(),before:"a mid-sentwnce",after:"")
+        XCTAssertTrue(compound.compoundTail("sentwnce"))
+        XCTAssertFalse(compound.permits("sentwnce"))
+        XCTAssertFalse(CursorStamp(id:UUID(),before:"foo.bar-exam",after:"").compoundTail("exam"))
     }
 }

@@ -7,6 +7,25 @@ enum MixedWords {
         "Ameerpet Sanathnagar Hyderabad Balanagar Kondapur Kukatpally Gachibowli Madhapur Secunderabad Begumpet Miyapur biryani dosa tiffin metro office meeting call lunch dinner tonight tomorrow"
     ]
     static let words=groups.joined(separator:" ").split(separator:" ").map(String.init)
+    // Nearby Indian names remain suggestion-only, including mixed case.
+    private static let places=words.filter{$0.first?.isUppercase==true}
+    static func nearbyPlace(_ token:String)->String? {
+        guard token.count>=6,token.count<=22,Profile.allowed(token) else {return nil}
+        let key=token.lowercased()
+        let hits=places.filter { name in
+            let target=name.lowercased()
+            guard key.first==target.first,key != target,key.count==target.count else {return false}
+            let misses=zip(key,target).filter{$0.0 != $0.1}
+            if misses.count<=2 {return true}
+            return key.count>=8 && misses.count==3 && misses.allSatisfy { pair in
+                ["qwertyuiop","asdfghjkl","zxcvbnm"].contains { row in
+                    guard let x=row.firstIndex(of:pair.0),let y=row.firstIndex(of:pair.1) else {return false}
+                    return abs(row.distance(from:x,to:y))==1
+                }
+            }
+        }
+        return hits.count==1 ? hits.first : nil
+    }
     static let keep=Set(words.map{$0.lowercased()})
     static let pairs:[String:[String]]=[
         "ela":["unnaru","unnava"],"em":["chestunnav","chestunna"],"nenu":["vastunna","ikkada"],

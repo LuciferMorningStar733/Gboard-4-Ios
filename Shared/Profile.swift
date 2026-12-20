@@ -168,6 +168,13 @@ struct CursorStamp: Equatable {
     func appending(_ text:String) -> CursorStamp {
         CursorStamp(id:id,before:String((before+text).suffix(96)),after:after)
     }
+    func compoundTail(_ token:String)->Bool {
+        guard !token.isEmpty,before.hasSuffix(token),after?.isEmpty != false else {return false}
+        let prefix=before.dropLast(token.count)
+        guard prefix.last=="-" else {return false}
+        let head=prefix.dropLast().split(whereSeparator:{$0.isWhitespace}).last
+        return head.map { $0.count>=2 && $0.allSatisfy({$0.isLetter}) } == true
+    }
     func permits(_ token:String) -> Bool {
         guard !token.isEmpty, before.hasSuffix(token), after?.first?.isLetter != true,
               after?.first?.isNumber != true else { return false }

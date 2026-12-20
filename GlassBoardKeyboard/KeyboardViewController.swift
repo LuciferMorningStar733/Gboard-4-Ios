@@ -639,9 +639,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var swipeStrip=false
     private var candidateButtons=[UIButton]()
     private func updateCandidates() {
+        UIView.performWithoutAnimation { renderCandidates() }
+    }
+    private func renderCandidates() {
         let style=effectiveTheme
         let o=profile.value.options
-        let correcting = !manualOnly && automatic?.autoApply==true && profile.value.correct && !isSwipeResult && !profile.value.pins.contains(currentToken) && (profile.value.words[currentToken] ?? 0)<3
+        let correcting = !manualOnly && automatic?.autoApply==true && profile.value.correct && !isSwipeResult && permitsCorrection(currentToken,autoInitial ? currentToken.lowercased() : currentToken)
         let literal=suggestions.firstIndex{$0.word==currentToken}
         let center=correcting || isSwipeResult || currentToken.isEmpty ? 0 : (literal==0 && suggestions.count>1 ? 1 : 0)
         let left=literal.flatMap{$0 != center ? $0 : nil} ?? (center==0 ? 1 : 0)
@@ -659,7 +662,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             button.backgroundColor=marked ? (highlighted ? tint : style.ink).withAlphaComponent(highlighted ? 0.14 : 0.07) : .clear
             button.layer.borderWidth=highlighted ? 0.55 : 0
             button.layer.borderColor=tint.withAlphaComponent(0.24).cgColor
-            button.setTitle(word,for:.normal)
+            if button.currentTitle != word {button.setTitle(word,for:.normal)}
             button.setTitleColor(highlighted ? tint : style.ink,for:.normal)
             button.accessibilityLabel=word
             button.accessibilityHint=highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
@@ -744,7 +747,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             if isSwipeResult { icon("sparkles",#selector(reviewSwipe),"Ask Gemini about this swipe",0.092) }
             else if o.alwaysAI { icon("sparkles",#selector(openFix),"AI edits",0.092) }
             for i in 0..<3 {
-                let button = UIButton(type:.system)
+                // System title fades continually restart at normal typing speed.
+                let button = UIButton(type:resting ? .system : .custom)
                 button.tag = i
                 button.addTarget(self,action:#selector(feelControl),for:.touchDown)
                 button.layer.cornerRadius=stack.layer.cornerRadius
@@ -875,6 +879,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if resizeBar != nil {return}
         if let draft {liveKey(key,draft);return}
         if restoredChoice != nil {resetEditing()}
+        // Changing pages to reach punctuation is not a word boundary.
+        // Keep a pending echo until the symbol itself is tapped.
+        if ["mode_symbols","mode_letters","mode_symbols2"].contains(key.id),
+           let expected=stamp, awaitingEcho(cursor(),expected:expected) {
+            canvasView.page = key.id=="mode_letters" ? .letters : (key.id=="mode_symbols" ? .symbols : .symbols2)
+            rebuildToolbar()
+            return
+        }
         if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){return}
         var outstanding: CursorStamp?
         if let expected=stamp {
@@ -1025,6 +1037,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
         if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
+        if [",","!","?",";"].contains(accent) {
+            commitBoundary(separator:accent)
+            return
+        }
         inputProxy.insertText(canvasView.shiftState > 0 ? accent.uppercased() : accent)
         if canvasView.shiftState == 1 { canvasView.shiftState = 0 }
         resetEditing()
@@ -1165,6 +1181,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         } else { resetEditing() }
     }
 
+    // Early releases counted repeated mistakes as learned vocabulary.
+    // Do not delete user data. Only rescue reviewed, unambiguous slips,
+    // with pins, explicit rejections and approved fixes taking precedence.
+    private static let commonSlips = [
+        "tge":"the","thw":"the","yiu":"you","woth":"with","thst":"that",
+        "rihht":"right","rigjt":"right","aftrr":"after","manully":"manually",
+        "becauae":"because","shoukd":"should","coukd":"could","woukd":"would",
+        "thibk":"think","wprking":"working","sometging":"something","alreafy":"already",
+        "abkut":"about","beforr":"before","sentwnce":"sentence","messagr":"message"
+    ]
+    private func permitsCorrection(_ typed:String,_ lookup:String)->Bool {
+        let p=profile.value
+        guard p.rejected[lookup]==nil,p.rejected[typed]==nil,
+              !p.pins.contains(typed),!p.pins.contains(lookup) else {return false}
+        return Self.commonSlips[lookup] != nil || p.approvedFixes?[lookup] != nil ||
+            ((p.words[lookup] ?? 0)<3 && (p.words[typed] ?? 0)<3)
+    }
     private static let immediateCorrections = [
         "teh":"the", "recieve":"receive", "freind":"friend", "becuase":"because",
         "thsi":"this", "adn":"and", "wiht":"with", "taht":"that", "thnaks":"thanks", "tomorow":"tomorrow", "keybaord":"keyboard",
@@ -1216,6 +1249,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // Handle a missing 'l' or an adjacent swap in a modal verb before
     // restoring the apostrophe. Ambiguous or repeated forms stay literal.
     private static func instant(_ token:String)->String? {
+        if let slip=commonSlips[token] {return slip}
         if let match=immediateCorrections[token] ?? droppedDoubles[token] ?? rolledEndings[token] {return match}
         guard token.count>=6,token.count<=8,
               token.hasSuffix("nt") || token.hasSuffix("ve"),
@@ -1248,8 +1282,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p=profile.value
         let lookup=autoInitial ? token.lowercased() : token
         guard !manualOnly,p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
-              p.rejected[lookup]==nil,!p.pins.contains(lookup),!p.pins.contains(token),
-              (p.words[lookup] ?? 0)<3,(p.words[token] ?? 0)<3 else {return nil}
+              permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
         if !autoInitial && token.contains(where:{$0.isUppercase}) {return nil}
         if p.options.mixed != false && MixedWords.keep.contains(lookup.lowercased()) {return nil}
@@ -1263,7 +1296,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func predictNext(_ word:String) {
         guard profile.value.options.suggestions,proseField,let expected=cursor(),expected.before.hasSuffix(" ") else {return}
         let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
-        let local=profile.value.next(word) + (profile.value.options.mixed != false ? MixedWords.candidates(word,"") : [])
+        let local=profile.value.next(word).filter {
+            Self.commonSlips[$0]==nil || profile.value.pins.contains($0) || profile.value.rejected[$0] != nil
+        } + (profile.value.options.mixed != false ? MixedWords.candidates(word,"") : [])
         let ticket=generation
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
             guard let self,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
@@ -1321,13 +1356,16 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let ticket = generation
         let token = currentToken
         let lookup=autoInitial ? token.lowercased() : token
-        guard proseField,token.count <= 28, let expected, expected.permits(token) else { resetEditing(); return }
+        guard proseField,token.count <= 28, let expected else {resetEditing();return}
+        if !expected.permits(token) {
+            guard expected.compoundTail(token) else {resetEditing();return}
+            manualOnly=true
+        }
         stamp = expected
         // Keep the strip in place during asynchronous ranking. Invalidate every
         // old target synchronously, so a fast tap never inserts a stale word.
         suggestions=[SuggestionItem(word:token,score:0,autoApply:false)]
-        if let fixed=Self.instant(lookup),profile.value.rejected[lookup]==nil,
-           !profile.value.pins.contains(lookup),(profile.value.words[lookup] ?? 0)<3 {
+        if let fixed=profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),permitsCorrection(token,lookup) {
             let immediate=SuggestionItem(word:present(fixed),score:12,autoApply:profile.value.correct && !manualOnly)
             suggestions.insert(immediate,at:0)
             automatic=immediate
@@ -1339,8 +1377,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard let self, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
             if let raw = self.profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),
-               self.profile.value.rejected[lookup] == nil, !self.profile.value.pins.contains(lookup),
-               (self.profile.value.words[lookup] ?? 0) < 3 {
+               self.permitsCorrection(token,lookup) {
                 let known=self.present(raw)
                 ranked.removeAll { $0.word == known }
                 ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct),at:0)
@@ -1349,7 +1386,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 if MixedWords.keep.contains(lookup.lowercased()) {
                     ranked.removeAll{$0.autoApply}
                 }
-                if let extra=MixedWords.candidates(prev,lookup).first {
+                if let extra=MixedWords.nearbyPlace(lookup) ?? MixedWords.candidates(prev,lookup).first {
                     ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
                     let slot=ranked.first?.autoApply==true ? 1 : 0
                     ranked.insert(SuggestionItem(word:self.present(extra),score:2,autoApply:false),at:slot)
@@ -1386,7 +1423,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             inputProxy.insertText(word+" "); resetEditing(); return
         }
         guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
-              currentToken.isEmpty || expected.permits(currentToken) else { resetEditing(); return }
+              currentToken.isEmpty || expected.permits(currentToken) || (manualOnly && expected.compoundTail(currentToken)) else { resetEditing(); return }
         guard candidateButtons.contains(where:{$0 === sender}) else {return}
         let chosen = suggestions[sender.tag].word
         if let undo=restoredChoice {

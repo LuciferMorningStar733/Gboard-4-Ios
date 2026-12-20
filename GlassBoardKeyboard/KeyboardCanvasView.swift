@@ -48,9 +48,12 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         guard let key=keyAt(point:point), page == .letters, options.adapt,
               key.kind=="char" || key.id=="space" else { return keyAt(point:point) }
         let r=key.rect(in:bounds)
-        let d=Metrics.shared.value.offset(space:key.id=="space")
+        // Never redirect a solid hit, or turn a visible spacebar hit into
+        // a letter. Restrict adaptation to the edge of a letter key.
+        if key.id=="space" || r.insetBy(dx:r.width*0.14,dy:r.height*0.14).contains(point) {return key}
+        let d=Metrics.shared.value.offset(space:false)
         guard d != .zero, let candidate=keyAt(point:CGPoint(x:point.x-d.x*r.width,y:point.y-d.y*r.height)),
-              candidate.kind=="char" || candidate.id=="space" else { return key }
+              candidate.kind=="char" else { return key }
         return candidate
     }
     func deliver(_ key:KeySpec,at point:CGPoint) {

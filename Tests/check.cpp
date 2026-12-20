@@ -64,6 +64,11 @@ int main(){
  e.record_rejection("fic","fix");
  assert(!e.suggest("fic","please").at(0).auto_apply);
  cout<<"Context, neighbouring keys, single-result boundary and rejection passed"<<endl;
+ for(auto pair:vector<pair<string,string>>{{"manully","manually"},{"shoudnynhave","shouldn't have"},{"wouldntneed","wouldn't need"},{"couldntbhave","couldn't have"},{"rihht","right"},{"bjt","but"}}){
+   auto x=e.suggest(pair.first);
+   cout<<pair.first<<" => "<<x.at(0).word<<" auto="<<x.at(0).auto_apply<<endl;
+   assert(x.front().word==pair.second && x.front().auto_apply);
+ }
  e.set_flags(false,false,false); assert(!e.suggest("recieve").at(0).auto_apply);
  cout<<"Rejection, personal removal, flags and accidental swipe passed"<<endl;
 }

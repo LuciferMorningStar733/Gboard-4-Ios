@@ -298,7 +298,7 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         loaded++;
     }
     // Supplement the flat seed with common mobile and everyday terms.
-    std::istringstream mobile("faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
+    std::istringstream mobile("manually automatically normally usually professionally personally probably possibly honestly especially properly completely directly independently incorrectly quickly slowly recently regularly instantly silently permanently temporarily successfully accidentally separately occasionally jumps sentences spelling punctuation compatibility faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
     for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
     // Curated product names. Keep ordinary homographs in their original case.
     std::istringstream brands(
@@ -461,6 +461,28 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         if(max_out>1) results.push_back({token,2,false});
         if(max_out>2) results.push_back({"yeh",1,false});
         return results;
+    }
+    // Missing space after a negative modal. Accept a stray bottom-row
+    // letter at the word break only with a complete, common second word.
+    if (!keep && !lower_to_idx_.count(lower) && lower.size()>=9 && lower.size()<=15) {
+        for (const char* suffix: {"have","need","send","work","take","make","want","know","like"}) {
+            const size_t n=std::char_traits<char>::length(suffix);
+            if(lower.compare(lower.size()-n,n,suffix)!=0)continue;
+            auto left=lower.substr(0,lower.size()-n);
+            if (left.size()>2 && std::string("vbnm").find(left.back())!=std::string::npos &&
+                left[left.size()-2]!='n') left.pop_back();
+            if(left.size()<5 || left[left.size()-2]!='n' ||
+               (left.back()!='t' && key_sub_cost(left.back(),'t')>0.43f)) continue;
+            left.back()='t';
+            for(const std::string stem:{"should","could","would","might","must","need","does","did","was","were"}) {
+                if(left.front()!=stem.front() || std::abs(int(stem.size()+2)-int(left.size()))>1) continue;
+                const auto form=stem+"nt";
+                if (!contractions_.count(form) || weighted_edit_distance(left,form)>0.86f) continue;
+                results.push_back({contractions_.at(form)+" "+suffix,10,autocorrect_enabled_});
+                if(max_out>1) results.push_back({token,2,false});
+                return results;
+            }
+        }
     }
     // 1. Contraction restoration (dont -> don't, im -> I'm, etc.)
     auto con_it = contractions_.find(lower);
@@ -663,11 +685,11 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                  lexicon_[lower_to_idx_.at(leader.lower)].log_freq>=3.5f)))auto_ok=true;
             // A single adjacent slip is much stronger evidence than a
             // deletion. Require a clear lead, particularly for short words.
-            const bool neighbour = leader.dist <= 0.43f && leader.lower.size()==lower.size();
+            const bool neighbour = leader.dist <= 0.63f && leader.dist!=0.52f && leader.lower.size()==lower.size();
             if (neighbour && leader.score>=1.65f && leader.lower.front()==lower.front()) {
                 if (lower.size()>=4 && margin>=1.10f) auto_ok=true;
                 if (lower.size()==3 && leader.score>=3.0f && margin>=1.15f &&
-                    (leader.score>=3.85f || (bigrams_.count(prev_lower) &&
+                    (leader.score>=3.85f || (leader.score>=3.3f && margin>=1.45f && leader.lower.back()==lower.back()) || (bigrams_.count(prev_lower) &&
                      bigrams_.at(prev_lower).count(leader.lower)))) auto_ok=true;
             }
             if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= (lower.size()>=6 ? 0.96f : 1.45f) && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
