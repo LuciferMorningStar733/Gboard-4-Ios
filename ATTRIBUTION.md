@@ -15,3 +15,7 @@ Tests/train.cjs counts one-, two- and three-word sequences from seven public dom
 - https://github.com/GITenberg/Little-Women_514 — 514.txt
 - https://github.com/GITenberg/The-Time-Machine_35 — 35.txt
 - https://github.com/GITenberg/Treasure-Island_120 — 120.txt
+
+### Synapse 2.0.2 conversational frequencies
+
+Shared/dialogue.tsv is separate from the unmodified seed. Adapted from Hermit Dave’s FrequencyWords, English OpenSubtitles 2018 counts, https://github.com/hermitdave/FrequencyWords/blob/master/content/2018/en/en_50k.txt . The adapted data is licensed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ . Filtered by count (at least 1200), spelling, length and contraction handling. Weights are round(1650 × (count/1200)^0.53), capped at 50000. These are subtitle frequencies and may overrepresent names or scripted dialogue.

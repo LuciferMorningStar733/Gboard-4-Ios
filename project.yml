@@ -23,7 +23,9 @@ targets:
       - path: GlassBoardKeyboard
         excludes: [Info.plist]
       - path: Shared
-        excludes: [lexicon_en_in.tsv]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv]
+      - path: Shared/dialogue.tsv
+        buildPhase: resources
       - path: Shared/lexicon_en_in.tsv
         buildPhase: resources
       - path: CoreEngine
@@ -47,7 +49,9 @@ targets:
     sources:
       - path: GlassBoardKeyboard
       - path: Shared
-        excludes: [lexicon_en_in.tsv]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv]
+      - path: Shared/dialogue.tsv
+        buildPhase: resources
       - path: Shared/lexicon_en_in.tsv
         buildPhase: resources
       - path: CoreEngine

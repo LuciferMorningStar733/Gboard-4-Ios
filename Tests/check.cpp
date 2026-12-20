@@ -9,6 +9,10 @@ using namespace std;
 int main(){
  Engine e;
  assert(e.load_lexicon_tsv("Shared/lexicon_en_in.tsv") && e.vocabulary_size()>=75000);
+ for (auto literal : {"talking","things","friends","years","happened","looking","wanted"}) {
+   auto suggestions=e.suggest(literal);
+   assert(!suggestions.empty() && suggestions.front().word==literal && !suggestions.front().auto_apply);
+ }
  // Same typed string, different evidence at the W/E boundary.
  vector<Point2D> taps={{.4014f,.733f},{.8436f,.409f},{.3526f,.409f},{.3526f,.409f},
                        {.1562f,.409f},{.4014f,.733f},{.4508f,.409f},{.2052f,.571f}};
@@ -45,6 +49,7 @@ int main(){
    ++clean; auto a=e.suggest(t);
    if(!a.empty()&&a.front().auto_apply&&a.front().word!=t){bad++;cout<<"False "<<t<<endl;}
  }
+ assert(!timings.empty());
  sort(timings.begin(),timings.end());
  cout<<"Held out n="<<n<<" top1="<<one<<" top3="<<three<<" precision="<<good<<"/"<<applied<<" coverage="<<applied<<"/"<<n<<" false="<<bad<<"/"<<clean<<endl;
  cout<<"Literal baseline top1=0 top3=0 coverage=0 false=0 (precision undefined)"<<endl;

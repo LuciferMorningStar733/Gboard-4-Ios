@@ -36,8 +36,8 @@ Engine::Engine() {
     init_key_centers();
     init_bigrams();
     init_contractions_and_splits();
-    lexicon_.reserve(79000);
-    lower_to_idx_.reserve(79000);
+    lexicon_.reserve(84000);
+    lower_to_idx_.reserve(84000);
     delete_index_.reserve(710000);
     load_builtin_defaults();
     init_swipe_vocabulary();
@@ -228,7 +228,7 @@ void Engine::finalize_index() {
     for(uint32_t i=0;i<lexicon_.size();++i){
         const auto& e=lexicon_[i];
         const auto& w=e.lower;
-        if(e.is_proper || (e.log_freq<3.3f && !everyday_.count(w)) ||
+        if(e.is_proper || (e.log_freq<3.9f && !everyday_.count(w)) ||
            w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos) continue;
         frequent_.push_back(i);
         if(w.size()>=5) completions_[w.front()-'a'].push_back(i);
@@ -318,6 +318,23 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         "WhatsApp Instagram Telegram YouTube Netflix Spotify Flipkart PhonePe Paytm "
         "Zomato Swiggy Blinkit Zepto Rapido Myntra Meesho PayPal ChatGPT");
     for(std::string name;brands>>name;) add_word_internal(name,24000,true,true);
+    // Optional companion data. Preserve seed spelling, proper-name flags and
+    // stronger local priors. Keep the expensive two-edit index bounded.
+    std::ifstream dialogue(path.substr(0,path.find_last_of("/\\")+1)+"dialogue.tsv");
+    while (std::getline(dialogue,line)) {
+        if (line.empty() || line.front()=='#') continue;
+        std::istringstream row(line);
+        std::string word;
+        int weight;
+        if (!(row>>word>>weight) || weight<1 || weight>50000 ||
+            word.size()<3 || word.size()>16 ||
+            word.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos) continue;
+        auto old=lower_to_idx_.find(word);
+        if (old!=lower_to_idx_.end() && lexicon_[old->second].is_proper) continue;
+        // Short ambiguous gestures and taps rely more on context.
+        if (word.size()==3) weight=std::min(weight,1950);
+        add_word_internal(word,float(weight),false,true);
+    }
     swipe_extras_.clear();
     for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
     finalize_index();
@@ -659,6 +676,12 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                 if(lower.back()==e.lower.back())sc+=0.23f;
                 if(lower.substr(0,2)==e.lower.substr(0,2))sc+=0.12f;
             }
+            // An omitted interior letter usually preserves a plural suffix.
+            // Require the singular to exist and the stem to match up to the gap.
+            if(lower.size()>=6 && lower.back()=='s' && e.lower.size()==lower.size()+1 &&
+               e.lower.back()=='s' && d<=0.88f && e.log_freq>=4.f &&
+               e.lower.compare(0,3,lower,0,3)==0 &&
+               lower_to_idx_.count(e.lower.substr(0,e.lower.size()-1))) sc+=0.86f;
             scored.push_back({e.word, e.lower, e.is_proper ? 2.f : d, sc});
         }
     }
@@ -816,7 +839,8 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     // Compare endpoints in key pitches. A row and a column should cost about
     // the same even when their normalized distances differ.
     auto metric=[](Point2D a, Point2D b) {
-        return std::hypot(a.x-b.x,0.61f*(a.y-b.y));
+        const float x=a.x-b.x,y=0.61f*(a.y-b.y);
+        return std::sqrt(x*x+y*y);
     };
     auto scoreWord=[&](const std::string& word,const std::string& lower,float freq,bool proper,float ds,float de){
         if(ds>0.13f || de>0.13f) return;
@@ -833,6 +857,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 best=std::min(best,std::sqrt(x*x+y*y)+0.009f*std::abs(j-k));
             }
             locDist+=0.45f*direct+0.55f*best;
+            if (locDist>24.f*0.185f) return; // nonnegative remaining costs
             shapeDist+=metric(shape[k],idealShape[k]);
         }
         locDist/=24; shapeDist/=24;
@@ -843,7 +868,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         // Avoid letting frequency override an exact trace.
         if(locDist<0.014f && ds+de<0.034f) score+=0.9f;
         const float language=prior(prior0,lower);
-        score+=std::max({language,common ? 0.79f : 0.0f,std::clamp((freq-3.18f)*0.39f,0.0f,0.68f)});
+        score+=std::max({language,common ? 0.79f : 0.0f,std::clamp((freq-3.18f)*0.76f,0.0f,0.76f)});
         // Short chat paths have few turns. A physically close trace can
         // outrank an unrelated high-frequency phrase, never a distant one.
         if (common && lower.size()<=5 && (lower.size()>3 || std::adjacent_find(lower.begin(),lower.end())==lower.end()) && locDist<0.065f && ds+de<0.115f) {
@@ -865,7 +890,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             auto next=bi->second.find(lower);
             if(next!=bi->second.end()) score+=0.24f*next->second;
         }
-        if(freq>4 && std::adjacent_find(lower.begin(),lower.end())!=lower.end()) score+=0.01f;
+        if(lower.size()>3 && freq>4 && std::adjacent_find(lower.begin(),lower.end())!=lower.end()) score+=0.01f;
         if(hits.size()==96){
             std::nth_element(hits.begin(),hits.begin()+32,hits.end(),better);
             hits.resize(32);
