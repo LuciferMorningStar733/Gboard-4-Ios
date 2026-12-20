@@ -29,7 +29,7 @@ verify_public() {
   done
   return 1
 }
-for asset in "$ipa" Redline.png; do
+for asset in "$ipa" Synapse.png; do
   if ! grep -Fxq "$asset" <<<"$assets"; then gh release upload "$tag" "feed/$asset"; fi
   verify_public "$asset"
 done

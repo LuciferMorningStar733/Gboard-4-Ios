@@ -1507,3 +1507,37 @@ extension Integration {
         XCTAssertFalse(CursorStamp(id:UUID(),before:"foo.bar-exam",after:"").compoundTail("exam"))
     }
 }
+
+final class SynapseLearningTests:XCTestCase {
+    func testOppositeOffsetsDoNotCancel() throws {
+        var map=LocalCounts()
+        let sides:Set<String> = ["char_w","char_e"]
+        for _ in 0..<40 {
+            map.accept([TapPoint(id:"char_w",x:0.23,y:0.08),TapPoint(id:"char_o",x:-0.22,y:0.14)])
+        }
+        let saved=try XCTUnwrap(LocalCounts.read(map.export))
+        XCTAssertGreaterThan(saved.correction(for:"char_e",left:true,leftKeys:sides).x,0.20)
+        XCTAssertLessThan(saved.correction(for:"char_o",left:false,leftKeys:sides).x,-0.20)
+        XCTAssertEqual(LocalCounts().correction(for:"char_w",left:true,leftKeys:sides),.zero)
+    }
+    func testRomanHindiContext() {
+        XCTAssertTrue(MixedWords.preserves("karunga",after:"main"))
+        XCTAssertTrue(MixedWords.preserves("yaaar",after:"haan"))
+        XCTAssertTrue(MixedWords.preserves("dekhunga",after:"kal"))
+        XCTAssertFalse(MixedWords.preserves("perfwct",after:"the"))
+        XCTAssertFalse(MixedWords.preserves("perfwct",after:"bhai"))
+    }
+    @MainActor func testFastTraceAndSingleJump() throws {
+        let spec=LayoutSpec.loadBundled()
+        let board=KeyboardCanvasView(spec:spec)
+        board.swipeEnabled=true
+        let keys=spec.keys(for:.letters)
+        let route=try ["q","e","t","u"].map { id in try XCTUnwrap(keys.first{$0.id=="char_"+id}) }
+        let path=route.map{CGPoint(x:$0.cx,y:$0.cy)}
+        XCTAssertTrue(board.isSwipe(path,durationMs:88,multi:false,key:route[0],burst:true))
+        var slip=path
+        slip[1].x=path[0].x+0.01
+        slip[2].x=path[0].x+0.02
+        XCTAssertFalse(board.isSwipe(slip,durationMs:88,multi:false,key:route[0],burst:true))
+    }
+}

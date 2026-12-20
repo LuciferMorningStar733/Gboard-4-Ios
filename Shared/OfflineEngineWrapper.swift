@@ -24,6 +24,15 @@ public final class OfflineEngineWrapper {
     private let preparation = DispatchGroup()
     private let revisionLock = NSLock()
     private var latest:UInt64 = 0
+    // One revision only. A space can arrive after ranking but before the
+    // main queue has displayed its result. Consume it without a queue hop.
+    private var readyItem:(String,String,[CGPoint],SuggestionItem)?
+    private func invalidateRanking() {
+        revisionLock.lock()
+        readyItem=nil
+        latest &+= 1
+        revisionLock.unlock()
+    }
     private final class BoundaryResult: @unchecked Sendable {
         let ready = DispatchSemaphore(value:0)
         var item: SuggestionItem?
@@ -34,7 +43,10 @@ public final class OfflineEngineWrapper {
         // An immediate separator supersedes any queued partial-word work.
         revisionLock.lock()
         latest &+= 1
+        let cached=readyItem
+        readyItem=nil
         revisionLock.unlock()
+        if let saved=cached, saved.0==token, saved.1==previous, saved.2==points { return saved.3 }
         let result = BoundaryResult()
         let deadline = DispatchTime.now() + .milliseconds(2)
         queue.async { [weak self] in
@@ -73,6 +85,7 @@ public final class OfflineEngineWrapper {
     }
 
     func configure(_ profile:Profile) {
+        invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_clear_personal_words(h)
@@ -90,6 +103,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func setFlags(autocorrect: Bool, swipe: Bool, learning: Bool) {
+        invalidateRanking()
         queue.async { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_set_flags(h, autocorrect, swipe, learning)
@@ -97,6 +111,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func addPersonalWord(_ word: String, pinned: Bool = false) {
+        invalidateRanking()
         queue.async { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_add_personal_word(h, word, pinned)
@@ -104,6 +119,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func removePersonalWord(_ word: String) {
+        invalidateRanking()
         queue.async { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_remove_personal_word(h, word)
@@ -111,6 +127,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func clearPersonalWords() {
+        invalidateRanking()
         queue.async { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_clear_personal_words(h)
@@ -118,6 +135,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func recordRejection(typed: String, rejectedCorrection: String) {
+        invalidateRanking()
         queue.async { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_record_rejection(h, typed, rejectedCorrection)
@@ -125,6 +143,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func recordAcceptance(_ word: String) {
+        invalidateRanking()
         queue.async { [weak self] in
             guard let self, let h = self.handle else { return }
             gb_engine_record_acceptance(h, word)
@@ -164,6 +183,7 @@ public final class OfflineEngineWrapper {
     public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], completion: @escaping ([SuggestionItem]) -> Void) {
         revisionLock.lock()
         latest &+= 1
+        readyItem=nil
         let ticket = latest
         revisionLock.unlock()
         // Drop superseded tickets on the serial queue without delaying the final tap.
@@ -174,6 +194,11 @@ public final class OfflineEngineWrapper {
             self.revisionLock.unlock()
             guard current else { return }
             let items = self.suggestOnQueue(token: token, prevWord: prevWord, maxOut: 3, points:points)
+            self.revisionLock.lock()
+            if self.latest==ticket, !token.isEmpty, let first=items.first {
+                self.readyItem=(token,prevWord,points,first)
+            }
+            self.revisionLock.unlock()
             DispatchQueue.main.async { completion(items) }
         }
     }
@@ -199,6 +224,7 @@ public final class OfflineEngineWrapper {
 
 extension OfflineEngineWrapper {
     func setLetterCenters(_ keys:[KeySpec]) {
+        invalidateRanking()
         let points = keys.filter { $0.id.hasPrefix("char_") }
             .sorted { $0.id < $1.id }
             .map { GBPoint(x:Float($0.cx),y:Float($0.cy)) }

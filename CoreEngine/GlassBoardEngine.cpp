@@ -1,5 +1,6 @@
 #include "GlassBoardEngine.hpp"
 #include "SwipeModel.hpp"
+#include "Conversation.hpp"
 #include "GlassBoardBridge.h"
 #include <algorithm>
 #include <cctype>
@@ -8,6 +9,11 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef SYNAPSE_TRAIN
+extern void trainingRow(char,const std::string&,const std::array<float,8>&);
+#else
+#include "SynapseWeights.hpp"
+#endif
 namespace glassboard {
 
 std::string Engine::to_lower_ascii(const std::string& s) {
@@ -390,22 +396,25 @@ float Engine::weighted_edit_distance(const std::string& a, const std::string& b)
     const size_t n = a.size(), m = b.size();
     if (n == 0) return static_cast<float>(m);
     if (m == 0) return static_cast<float>(n);
-    std::vector<std::vector<float>> dp(n + 1, std::vector<float>(m + 1, 0.0f));
-    for (size_t i = 0; i <= n; ++i) dp[i][0] = static_cast<float>(i) * 0.85f;
-    for (size_t j = 0; j <= m; ++j) dp[0][j] = static_cast<float>(j) * 0.85f;
+    // Only two previous rows are needed for adjacent transpositions.
+    if(m>64) return 100.f; // input <=32, never within the edit budget
+    float rows[3][65];
+    for(size_t j=0;j<=m;++j)rows[0][j]=float(j)*0.85f;
     for (size_t i = 1; i <= n; ++i) {
+        auto cur=rows[i%3], prev=rows[(i+2)%3], older=rows[(i+1)%3];
+        cur[0]=float(i)*0.85f;
         for (size_t j = 1; j <= m; ++j) {
             float sub = key_sub_cost(a[i - 1], b[j - 1]);
             float del_cost = (i > 1 && a[i - 1] == a[i - 2]) ? 0.48f : 0.85f;
             float ins_cost = (j > 1 && b[j - 1] == b[j - 2]) ? 0.50f : 0.85f;
-            float best = std::min({dp[i - 1][j] + del_cost, dp[i][j - 1] + ins_cost, dp[i - 1][j - 1] + sub});
+            float best = std::min({prev[j] + del_cost, cur[j - 1] + ins_cost, prev[j - 1] + sub});
             if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                best = std::min(best, dp[i - 2][j - 2] + 0.52f);
+                best = std::min(best, older[j - 2] + 0.52f);
             }
-            dp[i][j] = best;
+            cur[j] = best;
         }
     }
-    return dp[n][m];
+    return rows[n%3][m];
 }
 
 // Read-only, bounded statistical language model. No phrase text or network.
@@ -428,7 +437,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         for(auto id:frequent_){
             const auto& e=lexicon_[id];
             if(e.lower==last || e.lower.size()<2)continue;
-            float score=prior(prior1,last+" "+e.lower);
+            float score=Conversation::shared().bonus(history,last,e.lower)+prior(prior1,last+" "+e.lower);
             if(last!=history)score+=1.35f*prior(prior2,history+" "+e.lower);
             if(pair!=bigrams_.end() && pair->second.count(e.lower))score+=pair->second.at(e.lower);
             if(score>0) results.push_back({e.word,score+0.08f*e.log_freq,false});
@@ -449,7 +458,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     const auto history=to_lower_ascii(prev_word);
     const auto prev_lower=history.substr(history.find_last_of(' ')+1);
     auto contextual=[&](const std::string& word){
-        float bonus=0.38f*prior(prior0,word);
+        float bonus=Conversation::shared().bonus(history,prev_lower,word)+0.38f*prior(prior0,word);
         if(!prev_lower.empty()) bonus+=prior(prior1,prev_lower+" "+word);
         if(history!=prev_lower) bonus+=prior(prior2,history+" "+word);
         return bonus;
@@ -557,8 +566,8 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     }
 
     }
-    // A tap is expressed in keyboard coordinates. Keep up to 16 possible
-    // spellings at ambiguous edges, including combinations missed by delete lookup.
+    // Search only prefixes present in the sorted lexicon. One extra contact
+    // may be skipped. Standard delete retrieval also supplies missing letters.
     const bool spatial = !valid && taps.size()==lower.size() && lower.size()>=3 &&
         std::all_of(taps.begin(),taps.end(),[](auto p){return p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1;});
     auto distance2 = [&](size_t i, char letter) {
@@ -568,28 +577,35 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         return dx*dx+dy*dy;
     };
     if(spatial){
-        using Path=std::pair<float,std::string>;
-        std::vector<Path> beam{{0,lower}};
-        for(size_t i=0;i<lower.size();++i){
+        struct Path { float cost; std::string prefix; bool skipped; };
+        std::vector<Path> beam{{0,"",false}},next;
+        next.reserve(128);
+        for(size_t i=0;i<lower.size() && !beam.empty();++i){
+            next.clear();
             float home=distance2(i,lower[i]);
-            if(home<0.09f || home>0.9f) continue;
-            size_t n=beam.size();
-            for(char ch='a';ch<='z';++ch){
-                if(ch==lower[i]) continue;
-                float delta=distance2(i,ch)-home;
-                if(delta>0.42f) continue;
-                for(size_t j=0;j<n;++j){
-                    auto next=beam[j];
-                    next.first+=delta+0.12f;
-                    next.second[i]=ch;
-                    beam.push_back(std::move(next));
+            for(const auto& path:beam){
+                if(!path.skipped && lower.size()>=5)
+                    next.push_back({path.cost+0.78f,path.prefix,true});
+                for(char ch='a';ch<='z';++ch){
+                    float delta=distance2(i,ch)-home;
+                    if(ch!=lower[i] && (home>1 || delta>0.60f))continue;
+                    auto prefix=path.prefix+ch;
+                    auto pos=std::lower_bound(alphabetical_.begin(),alphabetical_.end(),prefix,
+                        [&](auto id,const auto& text){return lexicon_[id].lower<text;});
+                    if(pos==alphabetical_.end())continue;
+                    const auto& match=lexicon_[*pos].lower;
+                    if(match.compare(0,prefix.size(),prefix)!=0)continue;
+                    if(i+1==lower.size() && match==prefix)cand_ids.insert(*pos);
+                    next.push_back({path.cost+delta+(ch!=lower[i]?0.12f:0.f),std::move(prefix),path.skipped});
                 }
             }
-            if(beam.size()>16){std::sort(beam.begin(),beam.end());beam.resize(16);}
-        }
-        for(const auto& path:beam){
-            auto it=lower_to_idx_.find(path.second);
-            if(it!=lower_to_idx_.end()) cand_ids.insert(it->second);
+            if(next.size()>24){
+                std::partial_sort(next.begin(),next.begin()+24,next.end(),[](const Path& a,const Path& b){
+                    return a.cost==b.cost?a.prefix<b.prefix:a.cost<b.cost;
+                });
+                next.resize(24);
+            }
+            beam.swap(next);
         }
     }
     struct Scored { std::string word; std::string lower; float dist; float score; };
@@ -617,16 +633,26 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             const bool common=everyday_.count(e.lower);
             const float frequency=common ? std::max(e.log_freq,4.25f) : e.log_freq;
             float sc = frequency + contextual(e.lower) + bigram_boost + personal_boost - d * 3.1f;
-            // Bounded spatial evidence for aligned substitutions only.
-            // Don't treat an insertion or transposition as many poor taps.
-            if(spatial && len_diff==0){
-                float evidence=0, substitutionCost=0;
-                for(size_t i=0;i<lower.size();++i) if(lower[i]!=e.lower[i]){
-                    substitutionCost+=key_sub_cost(lower[i],e.lower[i]);
-                    float delta=distance2(i,e.lower[i])-distance2(i,lower[i]);
-                    evidence+=std::clamp((0.48f-delta)*2.0f,-0.9f,1.0f);
+            if(spatial && len_diff<=1){
+                // Align both sides of a missing or stray contact before comparing
+                // offsets. Ignore transpositions whose cheaper path is non-linear.
+                float bestCost=100.f, bestEvidence=0;
+                size_t count=std::min(lower.size(),e.lower.size());
+                for(size_t gap=0;gap<=(len_diff?count:0);gap++){
+                    float cost=len_diff?0.85f:0.f,evidence=0;
+                    for(size_t k=0;k<count;k++){
+                        size_t a=k+(k>=gap && lower.size()>count), b=k+(k>=gap && e.lower.size()>count);
+                        if(lower[a]==e.lower[b])continue;
+                        cost+=key_sub_cost(lower[a],e.lower[b]);
+                        if(cost>bestCost)break;
+                        float delta=distance2(a,e.lower[b])-distance2(a,lower[a]);
+                        evidence+=std::clamp((0.48f-delta)*2.f,-0.9f,1.f);
+                    }
+                    if(cost<bestCost || (cost==bestCost && evidence>bestEvidence)){
+                        bestCost=cost;bestEvidence=evidence;
+                    }
                 }
-                if(substitutionCost<=d+0.001f) sc+=std::clamp(evidence,-1.4f,1.4f);
+                if(bestCost<=d+0.001f)sc+=std::clamp(bestEvidence,-1.4f,1.4f);
             }
             if(lower.size()>=6 && e.lower.size()>=6 && (common || e.log_freq>=3.6f)) {
                 if(lower.front()==e.lower.front())sc+=0.22f;
@@ -744,6 +770,18 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= (lower.size()>=6 ? 0.96f : 1.45f) && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
                 auto_ok = true;
             }
+            std::array<float,8> features{std::min(4.f,margin),leader.dist,leader.score,
+                float(std::min<size_t>(12,lower.size())),float(ambiguous),float(leader.lower.front()==lower.front()),
+                float(leader.lower.back()==lower.back()),float(leader.dist==0.52f)};
+#ifdef SYNAPSE_TRAIN
+            trainingRow('T',leader.word,features);
+#else
+            float odds=synapse::tap[8];
+            for(int j=0;j<8;j++) odds+=features[j]*synapse::tap[j];
+            if(spatial && ambiguous && odds< -1.8f && leader.dist!=0.52f && leader.score<2.4f)auto_ok=false;
+            if(odds>3.f && leader.dist<=0.86f && lower.size()>=6 && margin>=0.75f && leader.score>0.45f &&
+               (spatial || everyday_.count(leader.lower)))auto_ok=true;
+#endif
         }
         if(std::any_of(results.begin(),results.end(),[&](const auto& c){return c.word==scored[i].word;})) continue;
         results.push_back({scored[i].word, scored[i].score, auto_ok});
@@ -770,7 +808,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
 
     struct SwipeHit { std::string word; float score; };
     std::vector<SwipeHit> hits;
-    hits.reserve(32);
+    auto better=[](const SwipeHit& a,const SwipeHit& b){
+        return a.score!=b.score ? a.score>b.score : a.word<b.word;
+    };
+    hits.reserve(96);
 
     // Compare endpoints in key pitches. A row and a column should cost about
     // the same even when their normalized distances differ.
@@ -809,6 +850,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             score+=0.18f*(1.f-locDist/0.065f);
         }
         if(!prev_lower.empty()) {
+            score+=0.35f*Conversation::shared().bonus(context,prev_lower,lower);
             score+=prior(prior1,prev_lower+" "+lower);
             if(context!=prev_lower) score+=prior(prior2,context+" "+lower);
         }
@@ -824,6 +866,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             if(next!=bi->second.end()) score+=0.24f*next->second;
         }
         if(freq>4 && std::adjacent_find(lower.begin(),lower.end())!=lower.end()) score+=0.01f;
+        if(hits.size()==96){
+            std::nth_element(hits.begin(),hits.begin()+32,hits.end(),better);
+            hits.resize(32);
+        }
         hits.push_back({known ? custom_.at(lower) : (common ? lower : word),score});
     };
     for(char first='a';first<='z';++first) {
@@ -847,11 +893,9 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
 
     // Recheck the shortlist with monotone alignment. The finger can round a
     // bend or reach it early, but two hairpin turns cannot swap order.
-    auto better=[](const SwipeHit& a,const SwipeHit& b){
-        return a.score!=b.score ? a.score>b.score : a.word<b.word;
-    };
     const auto count=std::min<size_t>(32,hits.size());
     std::partial_sort(hits.begin(),hits.begin()+count,hits.end(),better);
+    hits.resize(count);
     for(size_t n=0;n<count;++n) {
         std::array<Point2D,24> ideal,discard;
         if(!build_swipe_template(to_lower_ascii(hits[n].word),ideal,discard)) continue;
@@ -867,6 +911,29 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         }
         // Reward accurate paths only. A candidate outside the shortlist
         // cannot leapfrog a better match by escaping this pass.
+        float sum=0,peak=0,direction=0,actual=0,expected=0;
+        for(int k=0;k<24;k++){
+            float gap=metric(loc[k],ideal[k]);
+            sum+=gap; peak=std::max(peak,gap);
+            if(k==0) continue;
+            actual+=metric(loc[k],loc[k-1]);
+            expected+=metric(ideal[k],ideal[k-1]);
+            direction+=metric({loc[k].x-loc[k-1].x,loc[k].y-loc[k-1].y},
+                              {ideal[k].x-ideal[k-1].x,ideal[k].y-ideal[k-1].y});
+        }
+        std::array<float,8> features{10*metric(loc.front(),ideal.front()),10*metric(loc.back(),ideal.back()),
+            10*sum/24,5*peak,10*prev[24]/24,direction,5*(actual-expected),expected};
+#ifdef SYNAPSE_TRAIN
+        trainingRow('S',hits[n].word,features);
+#else
+        float logit=synapse::swipe1[12];
+        for(int h=0;h<12;h++){
+            float v=synapse::swipe0[96+h];
+            for(int j=0;j<8;j++)v+=features[j]*synapse::swipe0[j*12+h];
+            logit+=std::max(0.f,v)*synapse::swipe1[h];
+        }
+        hits[n].score+=0.18f*std::clamp(logit,-4.f,4.f);
+#endif
         hits[n].score+=12.f*std::max(0.f,0.14f-prev[24]/24.f);
     }
 

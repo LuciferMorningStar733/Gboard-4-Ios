@@ -23,17 +23,17 @@ def build(ipa, base, folder, public=False):
                    downloadURL=base+name, size=ipa.stat().st_size, sha256=digest, minOSVersion=app["MinimumOSVersion"])
     entry = dict(name="Synapse", bundleIdentifier=app["CFBundleIdentifier"], developerName="Synapse",
                  localizedDescription="Private build with offline typing and a keyboard extension.",
-                 iconURL=base+"Redline.png", versions=[release], appPermissions=dict(entitlements=[],privacy=permissions))
+                 iconURL=base+"Synapse.png", versions=[release], appPermissions=dict(entitlements=[],privacy=permissions))
     feed = dict(name="Synapse Private",identifier="com.local.synapse.private",apps=[entry],news=[])
     if public:
         if app["CFBundleIdentifier"]!="com.local.synapse" or keyboard["CFBundleIdentifier"]!="com.local.synapse.keyboard":
             raise ValueError("Unexpected bundle identifiers")
         feed.update(name="Synapse Beta", identifier="com.local.synapse.beta",iconURL=entry["iconURL"])
-        entry.update(localizedDescription="Native keyboard with offline swipe typing, Indian English, custom layouts and optional Gemini tools.",tintColor="DE3347")
+        entry.update(localizedDescription="Native keyboard with offline swipe typing, Indian English, custom layouts and optional Gemini tools.",tintColor="007ADC")
     folder.mkdir(exist_ok=True,parents=True)
     shutil.copyfile(ipa,folder/name)
     icon=pathlib.Path(__file__).resolve().parents[1]/"GlassBoardApp/Assets.xcassets/AppIcon.appiconset/Redline.png"
-    shutil.copyfile(icon,folder/"Redline.png")
+    shutil.copyfile(icon,folder/"Synapse.png")
     tmp=folder/"source.json.tmp"
     tmp.write_text(json.dumps(feed,indent=2),encoding="utf-8")
     tmp.replace(folder/"source.json")

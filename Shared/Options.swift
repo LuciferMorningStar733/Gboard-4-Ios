@@ -140,6 +140,27 @@ struct LocalCounts:Codable {
             if p.id != "space" { letters.add(p) }
         }
     }
+    // Estimate thumb bias by physical side, including after a layout swap.
+    // Reuse aggregate bins so existing maps work and there is no new raw log.
+    func correction(for id:String, left:Bool, leftKeys:Set<String>)->CGPoint {
+        guard letters.count>=30 else {return .zero}
+        var n=0.0, x=0.0, y=0.0
+        for (name,data) in keys where name != "space" && leftKeys.contains(name)==left {
+            let weight=Double(min(80,data.count))
+            n+=weight
+            x+=data.x*weight
+            y+=data.y*weight
+        }
+        let fallback=offset(space:false)
+        guard n>=16 else {return fallback}
+        let local=keys[id] ?? TapCloud()
+        let weight=Double(min(80,local.count))
+        func blend(_ side:Double,_ key:Double)->CGFloat {
+            let v=(side/n*24+key*weight)/(24+weight)
+            return CGFloat(min(1.0/3,max(-1.0/3,v)))
+        }
+        return CGPoint(x:blend(x,local.x),y:blend(y,local.y))
+    }
     func offset(space:Bool)->CGPoint {
         let data = space ? keys["space"] ?? TapCloud() : letters
         guard data.count>=30 else { return .zero }

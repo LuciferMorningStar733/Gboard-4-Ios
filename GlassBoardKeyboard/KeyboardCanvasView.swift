@@ -46,6 +46,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var canClick=false
     public var enableInputClicksWhenVisible:Bool { canClick && options.click }
 
+    private func learnedBias(_ key:KeySpec)->CGPoint {
+        guard options.adapt, key.id.hasPrefix("char_") else {return .zero}
+        let left=Set(spec.keys(for:.letters).filter{$0.cx<0.5}.map{$0.id})
+        return Metrics.shared.value.correction(for:key.id,left:key.cx<0.5,leftKeys:left)
+    }
     func calibrated(_ point:CGPoint) -> KeySpec? {
         guard let key=keyAt(point:point), page == .letters, options.adapt,
               key.kind=="char" || key.id=="space" else { return keyAt(point:point) }
@@ -53,7 +58,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         // Never redirect a solid hit, or turn a visible spacebar hit into
         // a letter. Restrict adaptation to the edge of a letter key.
         if key.id=="space" || r.insetBy(dx:r.width*0.14,dy:r.height*0.14).contains(point) {return key}
-        let d=Metrics.shared.value.offset(space:false)
+        let d=learnedBias(key)
         guard d != .zero, let candidate=keyAt(point:CGPoint(x:point.x-d.x*r.width,y:point.y-d.y*r.height)),
               candidate.kind=="char" else { return key }
         return candidate
@@ -64,7 +69,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             lastTap=TapPoint(id:key.id,x:(point.x-r.midX)/max(1,r.width),y:(point.y-r.midY)/max(1,r.height))
         }
         if page == .letters && key.kind == "char" {
-            contact=CGPoint(x:point.x/max(1,bounds.width),y:point.y/max(1,bounds.height))
+            let bias=learnedBias(key)
+            let x=(point.x-r.width*bias.x)/max(1,bounds.width)
+            let y=(point.y-r.height*bias.y)/max(1,bounds.height)
+            contact=CGPoint(x:min(1,max(0,x)),y:min(1,max(0,y)))
         }
         delegate?.canvasDidTapKey(key)
         contact=nil
@@ -145,7 +153,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     func beginsInBurst(at now:TimeInterval) -> Bool {
         defer { previousDown=now }
         guard let prior=previousDown else {return false}
-        return now >= prior && now-prior < 0.205
+        return now >= prior && now-prior < 0.30
     }
 
     // The live trail and the final commit share one intent gate. A fast
@@ -184,7 +192,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         let sampled = distinct >= 5 && longest <= travel*0.58
         let sweep = reach >= (burst ? 2.65 : 2.30)
         let curved = reach >= 1.35 && bend >= 0.85 && travel >= 2.5
-        let quick = sampled && (sweep || curved || (loop && durationMs >= 95))
+        // Reject a single late jump even when noise produced many points.
+        if burst && durationMs<150 && longest>travel*0.56 {return false}
+        let sparse = distinct==4 && longest<=travel*0.50 && reach>=3.1 && travel>=3.4
+        let quick = sparse || (sampled && (sweep || curved || (loop && durationMs >= 95)))
         let deliberate = durationMs >= (burst ? 155 : 110) &&
             (reach >= (burst ? 1.90 : 1.55) || loop) && longest <= travel*0.75
         let adjacent = !burst && durationMs >= 175 && reach >= 0.88 && sampled && distance(origin,last)>=0.82

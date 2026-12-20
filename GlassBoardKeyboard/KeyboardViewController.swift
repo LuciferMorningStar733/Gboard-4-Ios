@@ -1293,7 +1293,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
         if !autoInitial && token.contains(where:{$0.isUppercase}) {return nil}
-        if p.options.mixed != false && MixedWords.keep.contains(lookup.lowercased()) {return nil}
+        if p.options.mixed != false && MixedWords.preserves(lookup,after:previous) {return nil}
         if let saved=Self.instant(lookup) {return present(saved)}
         let context=stamp?.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ") ?? previous
         let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context,points:contacts)
@@ -1341,7 +1341,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
             return
         }
-        if safe, profile.value.options.adapt, !isSwipeResult, !taps.isEmpty, taps.count==token.count {
+        if safe, profile.value.options.adapt, !isSwipeResult, !taps.isEmpty, taps.count==token.count,
+           automatic?.word.lowercased()==token.lowercased() || profile.value.pins.contains(token) {
             if separator==" ",let point=canvasView.lastTap { taps.append(point) }
             metrics.value.accept(taps); metrics.schedule()
         }
@@ -1391,7 +1392,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct),at:0)
             }
             if self.profile.value.options.mixed != false && self.profile.value.approvedFixes?[lookup]==nil {
-                if MixedWords.keep.contains(lookup.lowercased()) {
+                if MixedWords.preserves(lookup,after:prev) {
                     ranked.removeAll{$0.autoApply}
                 }
                 if let extra=MixedWords.nearbyPlace(lookup) ?? MixedWords.candidates(prev,lookup).first {

@@ -27,6 +27,26 @@ enum MixedWords {
         return hits.count==1 ? hits.first : nil
     }
     static let keep=Set(words.map{$0.lowercased()})
+    // Roman Hindi has no single standard spelling. Match vowel length
+    // variants in context, without changing the spelling the user chose.
+    static let roman=Set((groups[0]+" nahi nahin kyu kyun nahiin mujhe tumhe mujko aap apna apne mera meri hum ham hamara apun haan kaiko kayko mereko tereko mat abhi baadme yahan wahan aise waise aana jaana jaana padega paise nahi tha thi hoga hogi haina samjha bolna aata karunga karenge karlo chalega karu chalna thik bohot bahut zyada thoda sahi waqt khana kha liya hua gaya gaya milenge dost dostoon pyaar dil kaam acchi achhi achha badiya badhiya bilkul shukriya acha pakka karo yaar kya bas toh mai mujhe ko ka ke ki aur par pe ne na ab tak se hi").split(separator:" ").map(String.init))
+    private static func skeleton(_ word:String)->String {
+        var result=""
+        for ch in word.replacingOccurrences(of:"ee",with:"i") {
+            if "aeiou".contains(ch),let last=result.last,"aeiou".contains(last) {continue}
+            result.append(ch)
+        }
+        return result.replacingOccurrences(of:"chh",with:"ch")
+    }
+    static let variants=Set(roman.filter{$0.count>=3}.map{skeleton($0)})
+    static func preserves(_ token:String,after previous:String)->Bool {
+        let word=token.lowercased()
+        if keep.contains(word) || roman.contains(word) {return true}
+        guard (3...20).contains(word.count),roman.contains(previous.lowercased()) else {return false}
+        if variants.contains(skeleton(word)) {return true}
+        let endings=["unga","engi","enge","wala","wali","waale","raha","rahi","kya","rahe"]
+        return endings.contains{word.count>$0.count+1 && word.hasSuffix($0)}
+    }
     static let pairs:[String:[String]]=[
         "ela":["unnaru","unnava"],"em":["chestunnav","chestunna"],"nenu":["vastunna","ikkada"],
         "nuvvu":["ekkada","ela"],"ekkada":["unnava","meet"],"repu":["meeting","kaluddam","office"],
