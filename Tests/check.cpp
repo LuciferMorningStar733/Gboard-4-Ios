@@ -9,6 +9,18 @@ using namespace std;
 int main(){
  Engine e;
  assert(e.load_lexicon_tsv("Shared/lexicon_en_in.tsv") && e.vocabulary_size()>=75000);
+ // Same typed string, different evidence at the W/E boundary.
+ vector<Point2D> taps={{.4014f,.733f},{.8436f,.409f},{.3526f,.409f},{.3526f,.409f},
+                       {.1562f,.409f},{.4014f,.733f},{.4508f,.409f},{.2052f,.571f}};
+ auto center=e.suggest("corrwcts","",3,taps);
+ taps[4].x+=.047f;
+ auto edge=e.suggest("corrwcts","",3,taps);
+ assert(edge.at(0).word=="corrects" && center.at(0).word=="corrects");
+ assert(edge.front().score>center.front().score);
+ assert(e.suggest("corrects","",3,taps).front().word=="corrects");
+ taps.pop_back();
+ assert(e.suggest("corrwcts","",3,taps).front().score==e.suggest("corrwcts").front().score);
+ cout<<"Tap direction, literal preservation and incomplete trace fallback passed"<<endl;
  ifstream input("Tests/heldout.tsv"), protectedWords("Tests/protected.txt");
  string p,t,w;
  int n=0, one=0, three=0, applied=0, good=0, clean=0, bad=0;

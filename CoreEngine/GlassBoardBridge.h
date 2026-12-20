@@ -32,6 +32,8 @@ void gb_engine_clear_personal_words(GBEngineHandle* engine);
 void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction);
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word);
 
+size_t gb_engine_suggest_taps(GBEngineHandle*, const char*, const char*, const GBPoint*, size_t, GBCandidate*, size_t);
+
 // Returns number of candidates written (up to max_out).
 size_t gb_engine_suggest(
     GBEngineHandle* engine,

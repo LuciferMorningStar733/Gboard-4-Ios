@@ -43,7 +43,7 @@ public:
     void record_rejection(const std::string& typed, const std::string& rejected_correction);
     void record_acceptance(const std::string& word);
 
-    std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3) const;
+    std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3, const std::vector<Point2D>& taps = {}) const;
     std::vector<Candidate> decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word = "", size_t max_out = 3) const;
 
     static bool is_protected_token(const std::string& token);

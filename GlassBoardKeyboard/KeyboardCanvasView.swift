@@ -40,6 +40,8 @@ public protocol KeyboardCanvasDelegate: AnyObject {
 /// keypress popups clamped inside extension bounds, repeat backspace, and glide-swipe capture.
 public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var options = Options() { didSet { setNeedsLayout() } }
+    // Ephemeral position for this delivery only. Independent of opt-in heatmaps.
+    private(set) var contact:CGPoint?
     var lastTap:TapPoint?
     var canClick=false
     public var enableInputClicksWhenVisible:Bool { canClick && options.click }
@@ -61,7 +63,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         if options.adapt && page == .letters {
             lastTap=TapPoint(id:key.id,x:(point.x-r.midX)/max(1,r.width),y:(point.y-r.midY)/max(1,r.height))
         }
+        if page == .letters && key.kind == "char" {
+            contact=CGPoint(x:point.x/max(1,bounds.width),y:point.y/max(1,bounds.height))
+        }
         delegate?.canvasDidTapKey(key)
+        contact=nil
         lastTap=nil
     }
     public weak var delegate: KeyboardCanvasDelegate?

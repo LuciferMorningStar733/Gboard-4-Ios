@@ -29,7 +29,7 @@ public final class OfflineEngineWrapper {
         var item: SuggestionItem?
     }
     // Never queue the main thread behind cold dictionary load or template rebuilds.
-    func boundaryCandidate(token:String,previous:String) -> SuggestionItem? {
+    func boundaryCandidate(token:String,previous:String,points:[CGPoint]=[]) -> SuggestionItem? {
         guard preparation.wait(timeout:.now()) == .success else { return nil }
         // An immediate separator supersedes any queued partial-word work.
         revisionLock.lock()
@@ -40,7 +40,7 @@ public final class OfflineEngineWrapper {
         queue.async { [weak self] in
             defer { result.ready.signal() }
             guard DispatchTime.now() < deadline else { return }
-            result.item = self?.suggestOnQueue(token:token,prevWord:previous,maxOut:1).first
+            result.item = self?.suggestOnQueue(token:token,prevWord:previous,maxOut:1,points:points).first
         }
         // No late document edits. Timeout leaves the original spelling intact.
         guard result.ready.wait(timeout:deadline) == .success else { return nil }
@@ -139,10 +139,13 @@ public final class OfflineEngineWrapper {
         queue.sync { suggestOnQueue(token:token, prevWord:prevWord, maxOut:maxOut) }
     }
 
-    private func suggestOnQueue(token:String, prevWord:String, maxOut:Int) -> [SuggestionItem] {
+    private func suggestOnQueue(token:String, prevWord:String, maxOut:Int, points:[CGPoint]=[]) -> [SuggestionItem] {
             guard let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
-            let count = gb_engine_suggest(h, token, prevWord, &buffer, maxOut)
+            let samples = points.map { GBPoint(x:Float($0.x),y:Float($0.y)) }
+            let count = samples.withUnsafeBufferPointer { ptr in
+                gb_engine_suggest_taps(h,token,prevWord,ptr.baseAddress,ptr.count,&buffer,maxOut)
+            }
             return (0..<count).map { idx in
                 var c = buffer[idx]
                 let word = withUnsafePointer(to: &c.word) { ptr in
@@ -158,19 +161,19 @@ public final class OfflineEngineWrapper {
     }
     #endif
 
-    public func suggestAsync(token: String, prevWord: String = "", completion: @escaping ([SuggestionItem]) -> Void) {
+    public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], completion: @escaping ([SuggestionItem]) -> Void) {
         revisionLock.lock()
         latest &+= 1
         let ticket = latest
         revisionLock.unlock()
-        // Give rapid taps one short coalescing window. No input event waits.
-        queue.asyncAfter(deadline:.now() + .milliseconds(5)) { [weak self] in
+        // Drop superseded tickets on the serial queue without delaying the final tap.
+        queue.async { [weak self] in
             guard let self else { return }
             self.revisionLock.lock()
             let current = self.latest == ticket
             self.revisionLock.unlock()
             guard current else { return }
-            let items = self.suggestOnQueue(token: token, prevWord: prevWord, maxOut: 3)
+            let items = self.suggestOnQueue(token: token, prevWord: prevWord, maxOut: 3, points:points)
             DispatchQueue.main.async { completion(items) }
         }
     }

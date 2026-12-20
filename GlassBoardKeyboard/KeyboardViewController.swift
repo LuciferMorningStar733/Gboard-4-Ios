@@ -92,6 +92,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return CursorStamp(id:proxy.documentIdentifier,before:String(before.suffix(96)),after:String((proxy.documentContextAfterInput ?? "").prefix(32)))
     }
     private var taps=[TapPoint]()
+    private var contacts=[CGPoint]()
     private var spaceStamp:CursorStamp?
     private var spaceTime=0.0
     private let metrics=Metrics.shared
@@ -292,6 +293,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         priorChoices=[]
         autoInitial=false
         pendingPeriod=nil
+        contacts.removeAll()
         taps.removeAll()
         spaceStamp=nil
         generation += 1
@@ -1005,6 +1007,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         lastAutoUndo = nil
         undoStamp = nil
         if key.kind == "char" && ch.first?.isLetter == true {
+            if currentToken.isEmpty { contacts.removeAll() }
+            if let point=canvasView.contact, contacts.count==currentToken.count, contacts.count<28 {
+                contacts.append(point)
+            } else { contacts.removeAll() }
             if let point=canvasView.lastTap, taps.count<40 { taps.append(point) }
             if currentToken.isEmpty { autoInitial=cap }
             currentToken.append(ch)
@@ -1016,6 +1022,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                     currentToken=prefix+ch
                     manualOnly=true
                     autoInitial=false
+                    contacts.removeAll()
                     taps.removeAll()
                 }
             }
@@ -1142,6 +1149,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             for _ in inserted { inputProxy.deleteBackward() }
             return
         }
+        contacts.removeAll()
         taps.removeAll()
         if profile.value.options.undo, let undo = lastAutoUndo, let expected = undoStamp, expected == cursor(),
            expected.before.hasSuffix(undo.appliedWord + undo.trailingSeparator) {
@@ -1288,7 +1296,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if p.options.mixed != false && MixedWords.keep.contains(lookup.lowercased()) {return nil}
         if let saved=Self.instant(lookup) {return present(saved)}
         let context=stamp?.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ") ?? previous
-        let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context)
+        let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context,points:contacts)
         guard let top,top.autoApply,present(top.word) != token else {return nil}
         return present(top.word)
     }
@@ -1373,7 +1381,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         rebuildToolbar()
         let history = expected.before.dropLast(token.count).split(whereSeparator:{ !$0.isLetter }).suffix(2)
         let prev = history.last.map(String.init) ?? ""
-        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" ")) { [weak self] items in
+        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
             if let raw = self.profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),

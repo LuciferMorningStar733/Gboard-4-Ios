@@ -298,8 +298,11 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         loaded++;
     }
     // Supplement the flat seed with common mobile and everyday terms.
-    std::istringstream mobile("manually automatically normally usually professionally personally probably possibly honestly especially properly completely directly independently incorrectly quickly slowly recently regularly instantly silently permanently temporarily successfully accidentally separately occasionally jumps sentences spelling punctuation compatibility faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
+    std::istringstream mobile("spellings corrects developers compilers variables libraries protocols threads manually automatically normally usually professionally personally probably possibly honestly especially properly completely directly independently incorrectly quickly slowly recently regularly instantly silently permanently temporarily successfully accidentally separately occasionally jumps sentences spelling punctuation compatibility faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
     for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
+    // Preserve Roman Hindi variants and technical identifiers as valid literals.
+    std::istringstream local("pani paani sach dekhna jaana jaane chahiye nahi nahin kaiku nakko hau kirrak bolna batana aana mutex async await init enum typedef bool struct malloc repo argv etf");
+    for(std::string word;local>>word;) add_word_internal(word,1500,false,true);
     // Curated product names. Keep ordinary homographs in their original case.
     std::istringstream brands(
         "Micromax Xiaomi Redmi Realme OnePlus Motorola Samsung Vivo Oppo Huawei Nokia "
@@ -413,7 +416,7 @@ static float prior(const uint64_t (&data)[N],const std::string& phrase) {
     return p!=data+N && (*p>>8)==(key>>8) ? float(*p&255)/255 : 0;
 }
 
-std::vector<Candidate> Engine::suggest(const std::string& token, const std::string& prev_word, size_t max_out) const {
+std::vector<Candidate> Engine::suggest(const std::string& token, const std::string& prev_word, size_t max_out, const std::vector<Point2D>& taps) const {
     std::vector<Candidate> results;
     if(max_out==0)return results;
     // Empty token with explicit history means predict the next word, never edit.
@@ -554,6 +557,41 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     }
 
     }
+    // A tap is expressed in keyboard coordinates. Keep up to 16 possible
+    // spellings at ambiguous edges, including combinations missed by delete lookup.
+    const bool spatial = !valid && taps.size()==lower.size() && lower.size()>=3 &&
+        std::all_of(taps.begin(),taps.end(),[](auto p){return p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1;});
+    auto distance2 = [&](size_t i, char letter) {
+        auto k=key_centers_.find(letter);
+        if(k==key_centers_.end()) return 100.f;
+        float dx=(taps[i].x-k->second.x)*10.f, dy=(taps[i].y-k->second.y)*6.1f;
+        return dx*dx+dy*dy;
+    };
+    if(spatial){
+        using Path=std::pair<float,std::string>;
+        std::vector<Path> beam{{0,lower}};
+        for(size_t i=0;i<lower.size();++i){
+            float home=distance2(i,lower[i]);
+            if(home<0.09f || home>0.9f) continue;
+            size_t n=beam.size();
+            for(char ch='a';ch<='z';++ch){
+                if(ch==lower[i]) continue;
+                float delta=distance2(i,ch)-home;
+                if(delta>0.42f) continue;
+                for(size_t j=0;j<n;++j){
+                    auto next=beam[j];
+                    next.first+=delta+0.12f;
+                    next.second[i]=ch;
+                    beam.push_back(std::move(next));
+                }
+            }
+            if(beam.size()>16){std::sort(beam.begin(),beam.end());beam.resize(16);}
+        }
+        for(const auto& path:beam){
+            auto it=lower_to_idx_.find(path.second);
+            if(it!=lower_to_idx_.end()) cand_ids.insert(it->second);
+        }
+    }
     struct Scored { std::string word; std::string lower; float dist; float score; };
     std::vector<Scored> scored;
     scored.reserve(cand_ids.size());
@@ -579,6 +617,17 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             const bool common=everyday_.count(e.lower);
             const float frequency=common ? std::max(e.log_freq,4.25f) : e.log_freq;
             float sc = frequency + contextual(e.lower) + bigram_boost + personal_boost - d * 3.1f;
+            // Bounded spatial evidence for aligned substitutions only.
+            // Don't treat an insertion or transposition as many poor taps.
+            if(spatial && len_diff==0){
+                float evidence=0, substitutionCost=0;
+                for(size_t i=0;i<lower.size();++i) if(lower[i]!=e.lower[i]){
+                    substitutionCost+=key_sub_cost(lower[i],e.lower[i]);
+                    float delta=distance2(i,e.lower[i])-distance2(i,lower[i]);
+                    evidence+=std::clamp((0.48f-delta)*2.0f,-0.9f,1.0f);
+                }
+                if(substitutionCost<=d+0.001f) sc+=std::clamp(evidence,-1.4f,1.4f);
+            }
             if(lower.size()>=6 && e.lower.size()>=6 && (common || e.log_freq>=3.6f)) {
                 if(lower.front()==e.lower.front())sc+=0.22f;
                 if(lower.back()==e.lower.back())sc+=0.23f;
@@ -928,7 +977,14 @@ void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word) {
 }
 size_t gb_engine_suggest(GBEngineHandle* engine, const char* current_token, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
     if (!engine || !current_token || !out_candidates || max_out == 0) return 0;
-    auto res = engine->impl.suggest(current_token, prev_word ? prev_word : "", max_out);
+    return gb_engine_suggest_taps(engine,current_token,prev_word,nullptr,0,out_candidates,max_out);
+}
+size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,const char* prev_word,
+                              const GBPoint* points,size_t count,GBCandidate* out_candidates,size_t max_out) {
+    if (!engine || !current_token || !out_candidates || max_out==0) return 0;
+    std::vector<glassboard::Point2D> taps;
+    if(points && count<=28) for(size_t i=0;i<count;++i) taps.push_back({points[i].x,points[i].y});
+    auto res=engine->impl.suggest(current_token,prev_word ? prev_word : "",max_out,taps);
     size_t n = std::min(res.size(), max_out);
     for (size_t i = 0; i < n; ++i) {
         std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
