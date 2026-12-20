@@ -18,7 +18,7 @@ struct ContentView: View {
             page("Keyboard","keyboard",[.layout,.hold,.emoji,.bar],1)
             page("Style","slider.horizontal.3",[.style,.effects],2)
             page("Tools","wrench.and.screwdriver",[.bar],3)
-            page("GlassBoard","gearshape",[.data],4)
+            page("Synapse","gearshape",[.data],4)
         }.background(LinkedSettings(profile:profile)).preferredColorScheme(look==0 ? nil : (look==1 ? .light : .dark))
     }
     private func page(_ title:String,_ icon:String,_ groups:[ControlGroup],_ index:Int)->some View {
@@ -74,13 +74,13 @@ struct ContentView: View {
             }.pickerStyle(.segmented)
         }
         Section("SideStore updates") {
-            Link(destination:URL(string:"sidestore://source?url=https%3A%2F%2Fgithub.com%2FLuciferMorningStar733%2FGboard-4-Ios%2Freleases%2Fdownload%2Fglassboard-ota%2Fsource.json")!) {
-                Label("Add GlassBoard to SideStore",systemImage:"arrow.down.circle")
+            Link(destination:URL(string:"sidestore://source?url=https%3A%2F%2Fgithub.com%2FLuciferMorningStar733%2FGboard-4-Ios%2Freleases%2Fdownload%2Fsynapse-ota%2Fsource.json")!) {
+                Label("Add Synapse to SideStore",systemImage:"arrow.down.circle")
             }
             Button("Copy source URL") {
-                UIPasteboard.general.string="https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/glassboard-ota/source.json"
+                UIPasteboard.general.string="https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/synapse-ota/source.json"
             }
-            Text("Add the source once. Install or update GlassBoard in SideStore and keep the keyboard extension. Signing refreshes are still required.").font(.footnote).foregroundStyle(.secondary)
+            Text("Add the source once. Install or update Synapse in SideStore and keep the keyboard extension. Signing refreshes are still required.").font(.footnote).foregroundStyle(.secondary)
         }
         Section("Back up settings") { Backup(profile:profile) }
         HelpLinks()
@@ -91,7 +91,7 @@ struct ContentView: View {
                         Image("Mark").resizable().scaledToFit().frame(width:54,height:54)
                             .clipShape(RoundedRectangle(cornerRadius:13,style:.continuous))
                         VStack(alignment:.leading,spacing:3) {
-                            Text("GlassBoard").font(.title3.bold())
+                            Text("Synapse").font(.title3.bold())
                             Label("On-device typing",systemImage:"checkmark.shield").font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -103,8 +103,8 @@ struct ContentView: View {
                         Text("Use the gear on the keyboard to apply changes immediately. This app keeps its own profile. To move changes across, copy the profile here and import it from the keyboard with Full Access.")
                         Text("The sparkles button opens manual AI editing. Only a request you approve sends text.")
                     }
-                    DisclosureGroup("Add GlassBoard") {
-                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → GlassBoard. Hold the globe to switch. Try typing offline first.")
+                    DisclosureGroup("Add Synapse") {
+                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Synapse. Hold the globe to switch. Try typing offline first.")
 
                 }
                 }

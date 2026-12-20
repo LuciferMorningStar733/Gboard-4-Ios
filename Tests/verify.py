@@ -5,6 +5,8 @@ ext=app/"PlugIns/GlassBoardKeyboard.appex"
 for folder in [app,ext]:
  d=plistlib.loads((folder/'Info.plist').read_bytes())
  assert d['DTPlatformName']=='iphoneos'
+ assert d['CFBundleDisplayName']=='Synapse'
+ assert d['CFBundleIdentifier']==('com.local.synapse' if folder==app else 'com.local.synapse.keyboard')
  binary=str(folder/d['CFBundleExecutable'])
  subprocess.run(['xcrun','lipo',binary,'-verify_arch','arm64'],check=True)
  platform=subprocess.check_output(['xcrun','vtool','-show-build',binary],text=True)

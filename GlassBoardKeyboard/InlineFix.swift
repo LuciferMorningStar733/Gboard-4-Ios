@@ -138,7 +138,7 @@ struct InlineFix: View {
                             catch let problem as GeminiFixService.KeyInputError {message=problem.message;return}
                             catch {message="Copy the full key from Google AI Studio.";return}
                             configured = service.saveAPIKeyToKeychain(key)
-                            message = configured ? "Saved on this device. Tap Test key to verify access." : "Keychain unavailable. Use AI Fix in GlassBoard."
+                            message = configured ? "Saved on this device. Tap Test key to verify access." : "Keychain unavailable. Use AI Fix in Synapse."
                         }
                     } else {
                         Divider()
@@ -154,7 +154,7 @@ struct InlineFix: View {
                         }.font(.caption)
                     }
                 } else {
-                    Text("Inline AI Fix requires Allow Full Access. Offline correction stays on. You can also use AI Fix inside GlassBoard without granting keyboard access.")
+                    Text("Inline AI Fix requires Allow Full Access. Offline correction stays on. You can also use AI Fix inside Synapse without granting keyboard access.")
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal).padding(.bottom,12)
         }

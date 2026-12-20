@@ -18,17 +18,17 @@ def build(ipa, base, folder, public=False):
             raise ValueError("Expected a GlassBoard device package with matching keyboard")
     permissions = {k:v for info in (app,keyboard) for k,v in info.items() if k.endswith("UsageDescription")}
     digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
-    name = f"GlassBoard-{version}-{digest[:12]}.ipa"
+    name = f"Synapse-{version}-{digest[:12]}.ipa"
     release = dict(version=version, date=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
                    downloadURL=base+name, size=ipa.stat().st_size, sha256=digest, minOSVersion=app["MinimumOSVersion"])
-    entry = dict(name="GlassBoard", bundleIdentifier=app["CFBundleIdentifier"], developerName="GlassBoard",
+    entry = dict(name="Synapse", bundleIdentifier=app["CFBundleIdentifier"], developerName="Synapse",
                  localizedDescription="Private build with offline typing and a keyboard extension.",
                  iconURL=base+"Redline.png", versions=[release], appPermissions=dict(entitlements=[],privacy=permissions))
-    feed = dict(name="GlassBoard Private",identifier="com.local.glassboard.private",apps=[entry],news=[])
+    feed = dict(name="Synapse Private",identifier="com.local.synapse.private",apps=[entry],news=[])
     if public:
-        if app["CFBundleIdentifier"]!="com.local.glassboard" or keyboard["CFBundleIdentifier"]!="com.local.glassboard.keyboard":
+        if app["CFBundleIdentifier"]!="com.local.synapse" or keyboard["CFBundleIdentifier"]!="com.local.synapse.keyboard":
             raise ValueError("Unexpected bundle identifiers")
-        feed.update(name="GlassBoard Redline", identifier="com.local.glassboard.redline",iconURL=entry["iconURL"])
+        feed.update(name="Synapse Beta", identifier="com.local.synapse.beta",iconURL=entry["iconURL"])
         entry.update(localizedDescription="Native keyboard with offline swipe typing, Indian English, custom layouts and optional Gemini tools.",tintColor="DE3347")
     folder.mkdir(exist_ok=True,parents=True)
     shutil.copyfile(ipa,folder/name)

@@ -66,7 +66,7 @@ struct Backup:View {
     var body:some View {
         Text("Save to Files or iCloud Drive manually. Excludes personal words, shortcuts, statistics, clipboard and credentials.").font(.caption)
         Button("Export settings"){exporting=true}
-            .fileExporter(isPresented:$exporting,document:StyleFile(profile.value),contentType:.plainText,defaultFilename:"GlassBoard") { result in
+            .fileExporter(isPresented:$exporting,document:StyleFile(profile.value),contentType:.plainText,defaultFilename:"Synapse") { result in
                 message=(try? result.get())==nil ? "Export cancelled" : "Saved"
             }
         Button("Restore settings"){importing=true}
@@ -91,10 +91,10 @@ struct Backup:View {
 }
 struct HelpLinks:View {
     var body:some View {
-        Section("GlassBoard • Redline") {
+        Section("Synapse • Redline") {
             DisclosureGroup("What’s new") { Text("Match a screenshot under Keyboard. Try drag-to-delete, flick symbols, cursor speed and Quiet toolbar from the gear. Open the number pad and tap ƒ for calculations. Hold a clipboard item to move it.") }
             DisclosureGroup("Guide and tips") {
-                Text("Add GlassBoard in Settings → General → Keyboard → Keyboards. Hold the globe to switch. Hold Space to move the cursor. Open the grid for tools. Use the system mic for dictation. Secure fields and some apps require Apple’s keyboard.")
+                Text("Add Synapse in Settings → General → Keyboard → Keyboards. Hold the globe to switch. Hold Space to move the cursor. Open the grid for tools. Use the system mic for dictation. Secure fields and some apps require Apple’s keyboard.")
             }
             DisclosureGroup("Privacy") {
                 Text("Keyboard learning and optional counters stay local. The keyboard gear shows its own tap data. Profile transfer uses the system pasteboard. AI requests require your action. Use the provider’s console to revoke keys.")
@@ -110,7 +110,7 @@ struct HelpLinks:View {
         }
         Section("Support • choose a recipient") {
             ForEach(["Report a bug","Suggest a feature","Suggest a language","Contact developer"],id:\.self) { title in
-                ShareLink(item:"GlassBoard — "+title+"\n",subject:Text(title)){Text(title)}
+                ShareLink(item:"Synapse — "+title+"\n",subject:Text(title)){Text(title)}
             }
         }
     }

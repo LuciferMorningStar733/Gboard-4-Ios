@@ -1,7 +1,7 @@
-name: GlassBoard device and simulator
+name: Synapse device and simulator
 on:
   push:
-    branches: ['glassboard-audit-*']
+    branches: ['development/2.0-synapse']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,12 +36,12 @@ jobs:
           mkdir Payload
           ditto GlassBoard.xcarchive/Products/Applications/GlassBoard.app Payload/GlassBoard.app
           python3 ../Tests/verify.py
-          zip -qry GlassBoard-unsigned.ipa Payload
-          unzip -tq GlassBoard-unsigned.ipa
-          shasum -a 256 GlassBoard-unsigned.ipa | tee GlassBoard-unsigned.ipa.sha256
+          zip -qry Synapse-unsigned.ipa Payload
+          unzip -tq Synapse-unsigned.ipa
+          shasum -a 256 Synapse-unsigned.ipa | tee Synapse-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: GlassBoard-unsigned-ipa
+          name: Synapse-unsigned-ipa
           path: |
             build/*.ipa
             build/*.sha256
@@ -64,10 +64,10 @@ jobs:
           path: |
             build/captures
   sidestore:
-    if: github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.ref == 'refs/heads/glassboard-audit-taps-132' && github.event_name == 'push'
+    if: github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.ref == 'refs/heads/development/2.0-synapse' && github.event_name == 'push'
     needs: package
     runs-on: ubuntu-latest
-    concurrency: glassboard-sidestore
+    concurrency: synapse-sidestore
     permissions:
       contents: write
     steps:
@@ -76,14 +76,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: GlassBoard-unsigned-ipa
+          name: Synapse-unsigned-ipa
           path: device
       - name: Verify device build and generate source
         run: |
           cd device
           test "$(cat commit.txt)" = "$GITHUB_SHA"
-          sha256sum -c GlassBoard-unsigned.ipa.sha256
-          python3 ../Tests/make_source.py GlassBoard-unsigned.ipa "https://github.com/$GITHUB_REPOSITORY/releases/download/glassboard-ota" ../feed --public
+          sha256sum -c Synapse-unsigned.ipa.sha256
+          python3 ../Tests/make_source.py Synapse-unsigned.ipa "https://github.com/$GITHUB_REPOSITORY/releases/download/synapse-ota" ../feed --public
       - name: Publish SideStore assets and verify public downloads
         env:
           GH_TOKEN: ${{ github.token }}

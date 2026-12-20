@@ -416,7 +416,7 @@ struct KeyboardDrawerView: View {
     private var translateBody: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
-                if !hasFullAccess { Text("Inline translation requires Full Access. Manual translation is also available in GlassBoard.") }
+                if !hasFullAccess { Text("Inline translation requires Full Access. Manual translation is also available in Synapse.") }
                 else {
                     HStack {
                         Label("Auto",systemImage:"globe").font(.subheadline)
