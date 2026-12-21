@@ -254,6 +254,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], times:[Double], burst:Bool)] = [:]
     private var backspaceTimer: Timer?
     private var swipeTrail: [CGPoint] = []
+    private var trailTimes=[Double]()
     private var popupKey: KeySpec?
 
     private static let accentMap: [String: [String]] = [
@@ -455,13 +456,15 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
                 if !swipeTrail.isEmpty {
-                    if swipeTrail.count >= 128 { swipeTrail.removeFirst(32) }
+                    if swipeTrail.count >= 128 { swipeTrail.removeFirst(32); trailTimes.removeFirst(32) }
                     swipeTrail.append(touch.location(in:self))
+                    trailTimes.append((touch.timestamp-entry.startTime)*1000)
                 } else if isSwipe(entry.path,durationMs:(touch.timestamp-entry.startTime)*1000,
                                   multi:false,key:entry.key,burst:entry.burst) {
                     popupKey=nil
                     establishedGlide=id
-                    swipeTrail=entry.path.map { CGPoint(x:$0.x*bounds.width,y:$0.y*bounds.height) }
+                    trailTimes=Array(entry.times.suffix(128))
+                    swipeTrail=entry.path.suffix(128).map { CGPoint(x:$0.x*bounds.width,y:$0.y*bounds.height) }
                 }
             }
             activeTouches[id] = entry
@@ -667,7 +670,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         }
 
         // Swipe trail
-        if options.trail && swipeTrail.count > 1 {
+        if options.trail && swipeTrail.count > 1 && trailTimes.count==swipeTrail.count {
             ctx.saveGState()
             ctx.setStrokeColor((theme.isLight ? UIColor.systemBlue : UIColor(red:0.62,green:0.78,blue:1,alpha:0.9)).cgColor)
             ctx.setLineWidth(4.0)
@@ -677,7 +680,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             for i in 1..<swipeTrail.count {
                 let a=swipeTrail[i-1],b=swipeTrail[i]
                 let end=i==swipeTrail.count-1 ? b:CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2)
-                let speed=min(1,hypot(b.x-a.x,b.y-a.y)/40)
+                let dt=max(4.0,trailTimes[i]-trailTimes[i-1])
+                let speed=min(1,hypot(b.x-a.x,b.y-a.y)/CGFloat(dt*2.4))
                 let taper=min(1,CGFloat(i)/6)
                 ctx.setLineWidth(1.2+taper*(3.2-speed))
                 ctx.move(to:last)
