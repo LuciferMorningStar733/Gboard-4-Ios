@@ -195,7 +195,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             reach=max(reach,offset)
             returnDistance=max(returnDistance,reach-offset)
         }
-        guard distinct >= 3 else {return false}
+        guard distinct >= 3, travel.isFinite else {return false}
         // A brief glide needs several samples across keys or a deliberate
         // bend. Ignore touch-up jumps and near-stationary thumb rolls.
         let bend = travel - distance(origin,last)
@@ -211,6 +211,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             (reach >= (burst ? 1.90 : 1.55) || loop) && longest <= travel*0.75
         let adjacent = !burst && durationMs >= 175 && reach >= 0.88 && sampled && distance(origin,last)>=0.82
         guard quick || deliberate || adjacent else {return false}
+        // Never override multi-touch, deliberate loops, or sparse short-word rules.
+        if burst && sampled && !loop && durationMs<175 && reach<3.4 &&
+            GlideIntent.score(durationMs,Double(reach),Double(travel),Double(longest/travel)) < -1.7 {
+            return false
+        }
         let letters=spec.keys(for:.letters).filter { $0.id.hasPrefix("char_") && $0.id != key.id }
         return points.contains { p in
             letters.contains { distance(p,CGPoint(x:$0.cx,y:$0.cy)) < 0.56 }

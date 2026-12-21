@@ -120,6 +120,17 @@ struct TapCloud:Codable {
     var bins:[Int:Int]=[:]
     var count=0
     var x=0.0, y=0.0
+    // Estimate each axis independently from the existing bounded heat map.
+    func reliability(horizontal:Bool)->Double {
+        guard count>=24 else {return 1}
+        var v=0.0
+        for (bin,n) in bins {
+            let centre=Double(horizontal ? bin%13 : bin/13)/10-0.6
+            let residual=centre-(horizontal ? x:y)
+            v+=residual*residual*Double(n)
+        }
+        return max(0.35,min(1,0.05/max(0.001,v/Double(count))))
+    }
     mutating func add(_ point:TapPoint) {
         let dx=min(0.6,max(-0.6,point.x)), dy=min(0.6,max(-0.6,point.y))
         count+=1
@@ -177,7 +188,7 @@ struct LocalCounts:Codable {
             let v=(side/n*24+key*weight)/(24+weight)
             return CGFloat(min(1.0/3,max(-1.0/3,v)))
         }
-        return CGPoint(x:blend(x,local.x),y:blend(y,local.y))
+        return CGPoint(x:blend(x,local.x)*CGFloat(local.reliability(horizontal:true)),y:blend(y,local.y)*CGFloat(local.reliability(horizontal:false)))
     }
     func offset(space:Bool)->CGPoint {
         let data = space ? keys["space"] ?? TapCloud() : letters
