@@ -64,7 +64,7 @@ jobs:
           path: |
             build/captures
   sidestore:
-    if: github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.ref == 'refs/heads/development/2.0-synapse' && github.event_name == 'push'
+    if: startsWith(github.event.head_commit.message, '[OTA] ') && github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.ref == 'refs/heads/development/2.0-synapse' && github.event_name == 'push'
     needs: package
     runs-on: ubuntu-latest
     concurrency: synapse-sidestore
@@ -85,12 +85,6 @@ jobs:
           test "$(cat commit.txt)" = "$GITHUB_SHA"
           sha256sum -c Synapse-unsigned.ipa.sha256
           python3 ../Tests/make_source.py Synapse-unsigned.ipa "https://github.com/$GITHUB_REPOSITORY/releases/download/synapse-ota" ../feed --public
-      - name: Require the preceding Beta 11 engine verification
-        if: github.event.before == '4b14e26564b8f96cd2e5ef3d04c95249f04a9e80'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          test "$(gh run view 50815269170 --json conclusion --jq .conclusion)" = success
       - name: Publish SideStore assets and verify public downloads
         env:
           GH_TOKEN: ${{ github.token }}
