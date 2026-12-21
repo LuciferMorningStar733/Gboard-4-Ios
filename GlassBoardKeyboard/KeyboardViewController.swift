@@ -167,6 +167,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         super.viewWillAppear(animated)
         profile.reload()
         applyProfile()
+        resumeSuggestions()
     }
 
     @objc nonisolated private func pasteboardChanged(_ notification:Notification) {
@@ -316,6 +317,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         updateHeightConstraint()
         if profile.value.options.diagnostics { metrics.value.launches+=1; metrics.schedule() }
         visible=true
+        resumeSuggestions()
         feedbackDocument=inputProxy.documentIdentifier
         canvasView.resumeFeedback()
         if !watching {
@@ -528,6 +530,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
         observeContext()
+        if visible { resumeSuggestions() }
         gemini.cancelInFlight()
     }
 
@@ -537,7 +540,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if draft != nil {dismissFloating()}
         selectionState()
         if let p=pendingPeriod,p.stamp != cursor(){pendingPeriod=nil}
-        if canvasView != nil { observeContext() }
+        if canvasView != nil { observeContext(); if visible { resumeSuggestions() } }
     }
 
     public override func viewWillDisappear(_ animated:Bool) {
@@ -1282,8 +1285,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard revision == generation else { return }
         if continuing, !currentToken.isEmpty {
             currentToken.removeLast()
-            refreshSuggestionsAsync(expected:cursor())
-        } else { resetEditing() }
+            if currentToken.isEmpty {resetEditing();resumeSuggestions()}
+            else {refreshSuggestionsAsync(expected:cursor())}
+        } else { resetEditing();resumeSuggestions() }
     }
 
     // Early releases counted repeated mistakes as learned vocabulary.
@@ -1398,8 +1402,46 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return present(top.word)
     }
 
-    private func predictNext(_ word:String) {
-        guard profile.value.options.suggestions,proseField,let expected=cursor(),expected.before.hasSuffix(" ") else {return}
+    // Rebuild only from a fresh, complete suffix. Text already present
+    // when we opened is never eligible for automatic replacement.
+    private func resumeSuggestions() {
+        guard !sendingLiteral, currentToken.isEmpty, suggestions.isEmpty,
+              pendingGlide==nil, pendingPeriod==nil, undoStamp==nil,
+              floating==nil, resizeBar==nil, activeDrawer == .none,
+              profile.value.options.suggestions, proseField, inputProxy.isSecureTextEntry != true,
+              let live=cursor(), live.after?.isEmpty != false || live.after?.first?.isWhitespace == true else {return}
+        if live.before.hasSuffix(" ") {
+            predictNext("")
+            return
+        }
+        let token=String(live.before.reversed().prefix(while:{$0.isLetter}).reversed())
+        guard Profile.allowed(token),live.permits(token) else {return}
+        currentToken=token
+        manualOnly=true
+        refreshSuggestionsAsync(expected:live)
+    }
+
+    private func predictNext(_ word:String, retry:Bool=true) {
+        guard profile.value.options.suggestions,proseField,inputProxy.isSecureTextEntry != true,
+              inputProxy.selectedText?.isEmpty != false, currentToken.isEmpty else {return}
+        guard let expected=cursor(),expected.before.hasSuffix(" ") else {
+            // Some hosts report the old text until after insertText returns.
+            rebuildToolbar()
+            if retry {
+                let ticket=generation, document=inputProxy.documentIdentifier
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.035) { [weak self] in
+                    guard let self,self.generation==ticket,self.inputProxy.documentIdentifier==document,
+                          self.suggestions.isEmpty else {return}
+                    self.predictNext(word,retry:false)
+                }
+            }
+            return
+        }
+        guard expected.after?.isEmpty != false || expected.after?.first?.isWhitespace == true else {rebuildToolbar();return}
+        let prior=expected.before.split(whereSeparator:{$0.isWhitespace}).last.map(String.init) ?? ""
+        guard !prior.isEmpty, !prior.contains("@"), !prior.contains("/"),
+              prior.contains(where:{$0.isLetter}) else {rebuildToolbar();return}
+        let word=word.isEmpty ? prior : word
         let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
         let learned=profile.value.next(word).filter {
             Self.commonSlips[$0]==nil || profile.value.pins.contains($0) || profile.value.rejected[$0] != nil
@@ -1409,11 +1451,16 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let localFirst=MixedWords.roman.contains(previous) || MixedWords.roman.contains(word.lowercased()) ||
             MixedWords.telugu.contains(word.lowercased())
         let ticket=generation
+        // Keep taps tied to this exact cursor even before the worker returns.
+        let fallback=["I","the","and","to"].filter{$0.lowercased() != word.lowercased()}
+        stamp=expected
+        suggestions=fallback.prefix(3).map{SuggestionItem(word:$0,score:0,autoApply:false)}
+        rebuildToolbar()
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
             guard let self,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
             var seen=Set<String>()
             let general=items.map{$0.word}
-            let choices=learned+(localFirst ? mixed+general : general+mixed)
+            let choices=learned+(localFirst ? mixed+general : general+mixed)+fallback
             let words=choices.filter{seen.insert($0.lowercased()).inserted}
             guard !words.isEmpty else {self.rebuildToolbar();return}
             self.stamp=expected
@@ -1459,8 +1506,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             // a permanent custom spelling. Explicit literal picks still teach.
             let uncertain = evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
             if (evaluated != nil && !uncertain) || !profile.value.correct { learn(token,prev:prev) }
-            if separator==" " {predictNext(token)}
         }
+        if separator==" " {predictNext(token)}
     }
 
     private func refreshSuggestionsAsync(expected:CursorStamp?) {
@@ -1469,7 +1516,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let ticket = generation
         let token = currentToken
         let lookup=autoInitial ? token.lowercased() : token
-        guard proseField,token.count <= 28, let expected else {resetEditing();return}
+        guard proseField,inputProxy.isSecureTextEntry != true,token.count <= 28, let expected else {resetEditing();return}
         if !expected.permits(token) {
             guard expected.compoundTail(token) else {resetEditing();return}
             manualOnly=true
@@ -1551,7 +1598,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     @objc private func didTapSuggestion(_ sender:UIButton) {
         guard sender.isDescendant(of:toolbarContainer) else {return}
         if suggestions.isEmpty && currentToken.isEmpty && !profile.value.options.showBar, let word=sender.currentTitle {
-            inputProxy.insertText(word+" "); resetEditing(); return
+            inputProxy.insertText(word+" "); resetEditing(); predictNext(word); return
         }
         guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
               currentToken.isEmpty || expected.permits(currentToken) || (manualOnly && expected.compoundTail(currentToken)) else { resetEditing(); return }
@@ -1603,7 +1650,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         inputProxy.insertText(" ")
         learn(chosen,prev:prev,explicit:true)
-        resetEditing()
+        resetEditing(keepStrip:true)
+        predictNext(chosen)
     }
 
     private var resizeBar:UIStackView?

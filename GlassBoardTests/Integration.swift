@@ -1671,3 +1671,43 @@ extension Integration {
         XCTAssertEqual(doc.text,"abcdef\nx\nab")
     }
 }
+
+extension Integration {
+    @MainActor func testResumeAndContinueSuggestions() async throws {
+        let name=UUID().uuidString
+        let store=try XCTUnwrap(UserDefaults(suiteName:name))
+        defer {store.removePersistentDomain(forName:name)}
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(store)
+        board.testProxy=doc
+        doc.text="thank "
+        board.loadViewIfNeeded()
+        board.viewWillAppear(false)
+        for _ in 0..<100 {
+            if board.testSuggestions.contains(where:{$0.word=="you"}) {break}
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        let pick=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="you"})
+        pick.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"thank you ")
+        XCTAssertEqual(board.testSuggestions.count,3)
+        board.viewWillDisappear(false)
+        doc.text="xyzqvzz "
+        board.viewWillAppear(false)
+        board.waitForTestEngine()
+        try await Task.sleep(nanoseconds:30_000_000)
+        XCTAssertEqual(board.testSuggestions.count,3)
+        board.viewWillDisappear(false)
+        doc.text="a recieve"
+        board.viewWillAppear(false)
+        XCTAssertFalse(board.testSuggestions.isEmpty)
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="space"}))
+        XCTAssertEqual(doc.text,"a recieve ")
+        XCTAssertFalse(board.testSuggestions.isEmpty)
+        board.viewWillDisappear(false)
+        doc.selectedText="recieve"
+        board.viewWillAppear(false)
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+    }
+}
