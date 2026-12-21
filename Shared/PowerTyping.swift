@@ -2,7 +2,7 @@ import SwiftUI
 
 enum MixedWords {
     static let groups = [
-        "haan nahi yaar bhai chalo jaldi kaiku nakko kirrak mast kya haal hai theek ho tum kal milte hain abhi aaj ghar pe aa raha hoon kahan kab kaise acha accha karo karna karte mujhe bhi chai piyenge baad mein bolo batao chal fir phir se thoda tumhara",
+        "haan nahi yaar bhai chalo jaldi kaiku nakko kirrak mast kya haal hai theek ho tum kal milte hain abhi aaj ghar pe aa raha hoon kahan kab kaise acha accha karo karna karte mujhe bhi chai piyenge baad mein bolo batao chal fir phir se thoda tumhara hau miya miyan ich idhar udhar kidhar baigan kaiko kayko hona boliye pahuncha pahuche pahunch kaam nikla nikal gaya aana jaana ruk abich badhiya mastan zabardast aaram vaise waise wapas vapas nakko mereko tereko",
         "nenu nuvvu meeru manam naaku neeku ikkada ekkada ela unnaru unnava undi unnanu emaindi entha em chestunnav chestunna bagunnara bagunnanu baagundi vastunna vasthunna vastava veldam cheppu cheppandi raava sare kada avunu kaadu ledu andi anna akka thammudu bava repu ivala inka aina enduku chala ippudu kavali tinava tinnava podam raa vaddhu kaluddam chuddam",
         "Ameerpet Sanathnagar Hyderabad Balanagar Kondapur Kukatpally Gachibowli Madhapur Secunderabad Begumpet Miyapur biryani dosa tiffin metro office meeting call lunch dinner tonight tomorrow"
     ]
@@ -64,6 +64,9 @@ enum MixedWords {
         return endings.contains{word.count>$0.count+1 && word.hasSuffix($0)}
     }
     static let pairs:[String:[String]]=[
+        "hau":["miya","bhai","ich"],"kaiku":["aisa","bhai"],"nakko":["yaar","bhai"],
+        "wapas":["aa","kab","aate"],"vapas":["aa","kab","aate"],
+        "vaise":["bhi","toh"],"waise":["bhi","toh"],"idhar":["ich","aa"],"kirrak":["hai","bhai"],
         "ela":["unnaru","unnava"],"em":["chestunnav","chestunna"],"nenu":["vastunna","ikkada"],
         "nuvvu":["ekkada","ela"],"ekkada":["unnava","meet"],"repu":["meeting","kaluddam","office"],
         "ivala":["office","lunch"],"office":["ki","mein","lo"],"meeting":["undi","hai","at"],

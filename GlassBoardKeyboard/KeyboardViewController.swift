@@ -1625,7 +1625,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
             return
         }
-        if safe, profile.value.options.adapt, !isSwipeResult, !taps.isEmpty, taps.count==token.count,
+        if safe, canLearn, profile.value.options.adapt, !isSwipeResult, !taps.isEmpty, taps.count==token.count,
            automatic?.word.lowercased()==token.lowercased() || profile.value.pins.contains(token) {
             if separator==" ",let point=canvasView.lastTap { taps.append(point) }
             metrics.value.accept(taps); metrics.schedule()
