@@ -1772,3 +1772,20 @@ extension Integration {
         XCTAssertEqual(first.map{$0.word},second.map{$0.word})
     }
 }
+
+private final class TransientIdentity: NSObject {
+    @objc var documentIdentifier: NSUUID?
+}
+final class IdentityTests: XCTestCase {
+    @MainActor func testTransientAndEmptyProxy() {
+        let proxy=TransientIdentity()
+        XCTAssertNil(KeyboardViewController.safeID(proxy))
+        let doc=Document()
+        XCTAssertEqual(KeyboardViewController.safeID(doc),doc.documentIdentifier)
+        XCTAssertNil(KeyboardViewController.safeID(nil))
+        proxy.documentIdentifier=NSUUID()
+        XCTAssertNotNil(KeyboardViewController.safeID(proxy))
+        proxy.documentIdentifier=nil
+        XCTAssertNil(KeyboardViewController.safeID(proxy))
+    }
+}

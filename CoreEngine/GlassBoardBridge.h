@@ -3,6 +3,10 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+extern NSUUID * _Nullable GBReadDocumentID(id _Nullable object);
+#endif
 
 #ifdef __cplusplus
 extern "C" {

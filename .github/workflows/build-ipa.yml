@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
           path: |
             build/captures
   sidestore:
-    if: github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.ref == 'refs/heads/development/2.0-synapse' && github.event_name == 'push'
+    if: contains(github.event.head_commit.message, '[OTA]') && github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.ref == 'refs/heads/development/2.0-synapse' && github.event_name == 'push'
     needs: package
     runs-on: ubuntu-latest
     concurrency: synapse-sidestore

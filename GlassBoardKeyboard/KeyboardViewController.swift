@@ -12,6 +12,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
     #endif
+    static func safeID(_ proxy: AnyObject?) -> UUID? { GBReadDocumentID(proxy) }
+    private var documentID: UUID? { Self.safeID(inputProxy) }
     private var inputProxy: UITextDocumentProxy {
         #if DEBUG
         if let mock = testProxy { return mock }
@@ -65,14 +67,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // literal sequence in the same field. This never authorizes deletion.
     private func awaitingEcho(_ live:CursorStamp?, expected:CursorStamp) -> Bool {
         guard !isSwipeResult, !currentToken.isEmpty, proseField,
-              inputProxy.documentIdentifier == expected.id,
+              documentID == expected.id,
               inputProxy.selectedText?.isEmpty != false else { return false }
         if let live { return live == pendingEcho }
         return inputProxy.documentContextBeforeInput == nil &&
             String((inputProxy.documentContextAfterInput ?? "").prefix(32)) == expected.after
     }
     private func observeContext() {
-        if let task=pendingGlide, task.document != inputProxy.documentIdentifier ||
+        if let task=pendingGlide, task.document != documentID ||
             task.anchor != cursor() || inputProxy.selectedText?.isEmpty == false {
             cancelGlide()
         }
@@ -104,7 +106,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func enqueue(_ event:FollowingInput) -> Bool {
         guard let task=pendingGlide else {return false}
-        guard task.document==inputProxy.documentIdentifier, task.anchor==cursor(),
+        guard task.document==documentID, task.anchor==cursor(),
               inputProxy.selectedText?.isEmpty != false, floating==nil else {
             cancelGlide()
             return false
@@ -129,7 +131,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func cursor() -> CursorStamp? {
         let proxy = inputProxy
         guard proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else { return nil }
-        return CursorStamp(id:proxy.documentIdentifier,before:String(before.suffix(96)),after:String((proxy.documentContextAfterInput ?? "").prefix(32)))
+        guard let id=Self.safeID(proxy) else {return nil}
+        return CursorStamp(id:id,before:String(before.suffix(96)),after:String((proxy.documentContextAfterInput ?? "").prefix(32)))
     }
     private var taps=[TapPoint]()
     private var contacts=[CGPoint]()
@@ -276,13 +279,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func startLive(_ language:TranslateTargetLanguage){
         guard hasFullAccess,inputProxy.selectedText?.isEmpty != false else {showToast("Deselect text first");return}
         closeDrawer()
-        let id=inputProxy.documentIdentifier
+        guard let id=documentID else {return}
         let rev=contextRevision
         let start=cursor()
         let after=inputProxy.documentContextAfterInput
         let valid:()->Bool = { [weak self] in
             guard let self,self.draft != nil,self.hasFullAccess,self.contextRevision==rev,
-                  self.inputProxy.documentIdentifier==id,self.inputProxy.selectedText?.isEmpty != false else {return false}
+                  self.documentID==id,self.inputProxy.selectedText?.isEmpty != false else {return false}
             return self.cursor()==start && self.inputProxy.documentContextAfterInput==after
         }
         let session=TranslationDraft(target:language,valid:valid)
@@ -319,7 +322,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if profile.value.options.diagnostics { metrics.value.launches+=1; metrics.schedule() }
         visible=true
         resumeSuggestions()
-        feedbackDocument=inputProxy.documentIdentifier
+        feedbackDocument=documentID
         canvasView.resumeFeedback()
         if !watching {
             NotificationCenter.default.addObserver(self,selector:#selector(pasteboardChanged(_:)),name:UIPasteboard.changedNotification,object:nil)
@@ -525,8 +528,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if draft != nil {dismissFloating()}
         selectionState()
         guard canvasView != nil else { return }
-        if visible && feedbackDocument != inputProxy.documentIdentifier {
-            feedbackDocument=inputProxy.documentIdentifier
+        if visible && feedbackDocument != documentID {
+            feedbackDocument=documentID
             canvasView.resumeFeedback()
         }
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
@@ -1106,9 +1109,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let acknowledged = cursor()
         var prior = outstanding ?? acknowledged
         if prior == nil, currentToken.isEmpty, inputProxy.selectedText?.isEmpty != false,
-           inputProxy.documentContextBeforeInput == nil {
+           inputProxy.documentContextBeforeInput == nil, let id=documentID {
             // Empty fields can return nil until their first edit is reflected.
-            prior = CursorStamp(id:inputProxy.documentIdentifier,before:"",after:String((inputProxy.documentContextAfterInput ?? "").prefix(32)))
+            prior = CursorStamp(id:id,before:"",after:String((inputProxy.documentContextAfterInput ?? "").prefix(32)))
         }
         sendingLiteral = true
         inputProxy.insertText(ch)
@@ -1209,7 +1212,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
         let prev = words.joined(separator:" ")
         let learned = profile.value.learn ? profile.value.next(words.last.map(String.init) ?? "") : []
-        let document = inputProxy.documentIdentifier
+        guard let document = documentID else {return}
         let shift = canvasView.shiftState
         let sentenceStart = profile.value.options.capitalize && proseField &&
             inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
@@ -1234,7 +1237,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 let batch=self.following
                 self.cancelGlide()
                 guard ticket==self.generation, start==self.cursor(), self.floating==nil,
-                      self.inputProxy.documentIdentifier==document,
+                      self.documentID==document,
                       self.inputProxy.selectedText?.isEmpty != false else {return}
                 // Empty decodes must never swallow the following keys.
                 guard let top=results.first else {self.resumeInput(batch); return}
@@ -1251,7 +1254,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 self.swipeInsertion = prefix + word
                 self.suggestions = results
                 self.rebuildToolbar()
-                if self.inputProxy.documentIdentifier==document {self.resumeInput(batch)}
+                if self.documentID==document {self.resumeInput(batch)}
             }
         }
     }
@@ -1470,10 +1473,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard let expected=cursor(),expected.before.hasSuffix(" ") else {
             // Some hosts report the old text until after insertText returns.
             rebuildToolbar()
-            if retry {
-                let ticket=generation, document=inputProxy.documentIdentifier
+            if retry, let document=documentID {
+                let ticket=generation
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.035) { [weak self] in
-                    guard let self,self.generation==ticket,self.inputProxy.documentIdentifier==document,
+                    guard let self,self.generation==ticket,self.documentID==document,
                           self.suggestions.isEmpty else {return}
                     self.predictNext(word,retry:false)
                 }
