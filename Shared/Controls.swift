@@ -127,7 +127,7 @@ struct Controls:View {
             case .data:
                 Toggle("Local typing statistics",isOn:opt.stats)
                 Toggle("Adaptive tap map",isOn:opt.adapt)
-                Toggle("Measure main thread stalls",isOn:opt.diagnostics)
+                Toggle("Measure stalls and swipe routing",isOn:opt.diagnostics)
                 TapReport(profile:profile)
             }
         }.buttonStyle(.borderless)
@@ -186,6 +186,10 @@ struct TapReport:View {
             Text("Letters  "+offsetText(false))
             Text("Space  "+offsetText(true))
             Text("Each dot groups nearby taps. The cross appears after five samples. After 30 taps, the two sides learn separately. Each key can adjust by up to one third of its width and height. No tap order or text is stored in this map.").font(.caption)
+            if let r=data.routes, r.total>0 {
+                Text("Neural swipes \(r.neural)/\(r.total) · \(r.sparse) under 14 points · \(r.empty) empty")
+                Text("Mean decode \(r.milliseconds / Double(r.total), specifier: "%.1f") ms · \(r.fast) fast · \(r.dense) dense")
+            }
             Button("Reset tap map",role:.destructive){metrics.resetMap()}
             Text("Typing statistics").font(.headline)
             Text("\(data.taps) taps • \(data.words) words • \(data.swipes) swipes")

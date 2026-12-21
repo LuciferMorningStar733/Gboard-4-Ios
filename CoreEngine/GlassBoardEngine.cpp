@@ -1172,8 +1172,12 @@ bool Engine::prepare_network() const {
     return true;
 }
 
+static thread_local unsigned routeFlags=0;
 std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out, const double* times, float canvasAspect) const {
     std::vector<Candidate> results;
+    routeFlags=0;
+    if(!std::isfinite(duration_ms) || raw_points.size()>2048 ||
+       std::any_of(raw_points.begin(),raw_points.end(),[](auto p){return !std::isfinite(p.x)||!std::isfinite(p.y);}))return results;
     if (!swipe_enabled_ || raw_points.size() < 3 || duration_ms < 60.0 || max_out == 0) return results;
 
     float path_len = 0.0f;
@@ -1449,7 +1453,9 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     const bool local=!leader.empty() && (chat.count(leader) || custom_.count(leader) || !lower_to_idx_.count(leader) ||
         lexicon_[lower_to_idx_.at(leader)].is_proper);
     const float separation=hits.size()>1 ? hits.front().score-hits[1].score : (hits.empty()?0.f:2.f);
+    routeFlags=(dense?1:0)|(fast?2:0)|(local?4:0)|(personal?8:0)|(separation<.85f?16:0);
     if((dense || (fast && !local && separation<.85f)) && !personal && raw_points.size()<=2048 && prepare_network()) {
+        routeFlags|=32;
         swipekb::SwipeLayout layout;
         float top=1,bottom=0;
         for(auto k:centers_) {top=std::min(top,k.y);bottom=std::max(bottom,k.y);}
@@ -1474,6 +1480,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         swipekb::SwipeInput input;
         std::vector<float> out;
         if(network_->buildInput(trace,layout,aspect,input) && network_->forward(input,out)){
+            routeFlags|=64;
             struct State {std::string w;float score;int last;};
             std::vector<State> beam{{"",0,0}},next;
             for(int t=0;t<input.steps;t++){
@@ -1651,6 +1658,7 @@ size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,c
 size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
     return gb_engine_decode_timed(engine,points,point_count,duration_ms,nullptr,0,prev_word,out_candidates,max_out);
 }
+unsigned gb_last_route(void){return glassboard::routeFlags;}
 void gb_engine_trim_memory(GBEngineHandle* engine){if(engine)engine->impl.trim_memory();}
 size_t gb_engine_decode_timed(GBEngineHandle* engine,const GBPoint* points,size_t point_count,double duration_ms,
         const double* times,float aspect,const char* prev_word,GBCandidate* out_candidates,size_t max_out){

@@ -1232,7 +1232,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         pendingGlide=(ticket,document,start)
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
-            let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8,times:times,aspect:aspect)
+            let began=CACurrentMediaTime()
+            var flags:UInt32=0
+            let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8,times:times,aspect:aspect) { flags=$0 }
+            let route=flags
+            let elapsed=(CACurrentMediaTime()-began)*1000
             let ranked = decoded.map { item -> SuggestionItem in
                 let boost:Float = learned.contains(item.word) ? 0.45 : 0
                 let word:String
@@ -1249,6 +1253,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard ticket==self.generation, start==self.cursor(), self.floating==nil,
                       self.documentID==document,
                       self.inputProxy.selectedText?.isEmpty != false else {return}
+                if self.profile.value.options.diagnostics && self.canLearn {
+                    var r=self.metrics.value.routes ?? RouteCounts()
+                    r.add(route,samples:points.count,elapsed:elapsed,missed:decoded.isEmpty)
+                    self.metrics.value.routes=r
+                    self.metrics.schedule()
+                }
                 // Empty decodes must never swallow the following keys.
                 var results=Array(candidates.prefix(3))
                 if self.canLearn,let original=results.first,

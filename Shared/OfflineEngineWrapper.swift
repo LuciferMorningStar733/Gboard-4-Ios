@@ -236,7 +236,7 @@ public final class OfflineEngineWrapper {
         }
     }
 
-    public func decodeSwipeSync(points: [CGPoint], durationMs: Double, prevWord: String = "", maxOut: Int = 3, times:[Double]=[], aspect:Float=0) -> [SuggestionItem] {
+    public func decodeSwipeSync(points: [CGPoint], durationMs: Double, prevWord: String = "", maxOut: Int = 3, times:[Double]=[], aspect:Float=0, route:((UInt32)->Void)?=nil) -> [SuggestionItem] {
         queue.sync {
             guard let h = handle, !points.isEmpty else { return [] }
             let gbPts = points.map { GBPoint(x: Float($0.x), y: Float($0.y)) }
@@ -247,6 +247,7 @@ public final class OfflineEngineWrapper {
                         clock.count==ptr.count ? clock.baseAddress : nil,aspect,prevWord,&buffer,maxOut)
                 }
             }
+            route?(gb_last_route())
             return (0..<count).map { idx in
                 var c = buffer[idx]
                 let word = withUnsafePointer(to: &c.word) { ptr in

@@ -129,7 +129,25 @@ struct TapCloud:Codable {
         bins[j*13+i,default:0]+=1
     }
 }
+struct RouteCounts:Codable {
+    var total=0, neural=0, sparse=0, empty=0, fast=0, dense=0, protected=0, uncertain=0, attempted=0
+    var milliseconds=0.0
+    mutating func add(_ bits:UInt32, samples:Int, elapsed:Double, missed:Bool) {
+        if total >= 1000000 { self=RouteCounts() }
+        total+=1
+        if bits & 64 != 0 { neural+=1 }
+        if bits & 32 != 0 { attempted+=1 }
+        if bits & 16 != 0 { uncertain+=1 }
+        if bits & 12 != 0 { protected+=1 }
+        if bits & 2 != 0 { fast+=1 }
+        if bits & 1 != 0 { dense+=1 }
+        if samples<14 { sparse+=1 }
+        if missed { empty+=1 }
+        milliseconds+=elapsed
+    }
+}
 struct LocalCounts:Codable {
+    var routes:RouteCounts?
     var taps=0, swipes=0, words=0, corrections=0, undos=0, stalls=0, launches=0
     var worst=0.0
     var keys:[String:TapCloud]=[:]
@@ -199,6 +217,10 @@ extension LocalCounts {
               let value=try? JSONDecoder().decode(Self.self,from:data),
               [value.taps,value.swipes,value.words,value.corrections,value.undos,value.stalls,value.launches].allSatisfy({(0...1000000000).contains($0)}),
               (0...10000000).contains(value.worst),value.keys.count<=27 else { return nil }
+        if let r=value.routes {
+            guard (0...1000000).contains(r.total), (0...1e12).contains(r.milliseconds),
+                  [r.neural,r.sparse,r.empty,r.fast,r.dense,r.protected,r.uncertain,r.attempted].allSatisfy({(0...r.total).contains($0)}) else {return nil}
+        }
         let ids=Set(LayoutSpec.loadBundled().keys(for:.letters).map(\.id))
         guard Set(value.keys.keys).isSubset(of:ids) else {return nil}
         for cloud in Array(value.keys.values)+[value.letters] {
