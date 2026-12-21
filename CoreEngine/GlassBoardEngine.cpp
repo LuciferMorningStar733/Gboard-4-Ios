@@ -1,4 +1,10 @@
 #include "SwipeNet.hpp"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#include <os/proc.h>
+#endif
+#endif
 #include "GlassBoardEngine.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
@@ -115,6 +121,12 @@ void Engine::init_key_centers() {
 
 void Engine::init_bigrams() {
     bigrams_["while"]["testing"]=2.7f;
+    bigrams_["screen"]["recording"]=2.2f;
+    bigrams_["typing"]["test"]=1.6f;
+    bigrams_["keyboard"]["lag"]=1.6f;
+    bigrams_["input"]["lag"]=1.6f;
+    bigrams_["my"]["team"]=1.6f;
+    bigrams_["our"]["team"]=1.6f;
     bigrams_["apk"]["and"]=2.8f;
     bigrams_["ipa"]["and"]=2.8f;
     bigrams_["itna"]["drama"]=2.3f;
@@ -354,12 +366,6 @@ void Engine::add_word_internal(const std::string& word, float freq, bool is_prop
     e.log_freq = std::log10(freq + 1.0f);
     e.is_proper = is_proper;
     if(lower.size()>=2 && lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos) {
-        int row=26;
-        for(char c:lower){
-            ++letters_[row][c-'a'];
-            ++letters_[row][26];
-            row=c-'a';
-        }
         swipe_buckets_[(lower.front()-'a')*26+(lower.back()-'a')].push_back(idx);
     }
     lower_to_idx_[lower] = idx;
@@ -421,8 +427,9 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
     swipe_extras_.clear();
     for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
     indexMapping_.reset();
-    auto net=std::make_shared<swipekb::SwipeNet>();
-    network_=net->load(path.substr(0,path.find_last_of("/\\")+1)+"swipe-model.bin") ? net : nullptr;
+    modelPath_=path.substr(0,path.find_last_of("/\\")+1)+"swipe-model.bin";
+    network_.reset();
+    modelMissing_=false;
     map_index(path.substr(0,path.find_last_of("/\\")+1)+"deletes.gbidx");
     finalize_index();
     return loaded > 0;
@@ -1043,7 +1050,25 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     return results;
 }
 
-std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out) const {
+// Swipe and trim operations share the worker queue. Tap ranking never
+// touches the neural model. Load lazily, with hysteresis after pressure.
+void Engine::trim_memory(){network_.reset();}
+bool Engine::prepare_network() const {
+    if(modelPath_.empty() || modelMissing_)return false;
+#if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+    auto freeBytes=os_proc_available_memory();
+    if(freeBytes < 20u*1024*1024){network_.reset();return false;}
+    if(!network_ && freeBytes < 28u*1024*1024)return false;
+#endif
+    if(!network_){
+        auto net=std::make_shared<swipekb::SwipeNet>();
+        if(!net->load(modelPath_)){modelMissing_=true;return false;}
+        network_=std::move(net);
+    }
+    return true;
+}
+
+std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out, const double* times, float canvasAspect) const {
     std::vector<Candidate> results;
     if (!swipe_enabled_ || raw_points.size() < 3 || duration_ms < 60.0 || max_out == 0) return results;
 
@@ -1273,21 +1298,37 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     });
     // A CTC beam can nominate words even outside both endpoint buckets.
     // Use the current letter rows, not the toolbar or number-row area.
-    // Sparse corner-only strokes lack the motion samples needed by the GRU.
-    if(network_ && raw_points.size()>=14 && raw_points.size()<=2048 &&
-       raw_points.size()>21.f*path_len && path_len>0.32f) {
+    // Let short, quick gestures use the encoder while preserving slow
+    // corner-only input and deliberate zigzags. Keep trusted local spellings.
+    const bool dense=raw_points.size()>=14 && raw_points.size()>21.f*path_len && path_len>.32f;
+    // A few widely spaced corners do not provide motion evidence. For
+    // untimed traces require either a short burst or ~45 samples/second.
+    const bool motion=times || duration_ms<=300 || (raw_points.size()-1)*1000.0>=45*duration_ms;
+    const bool fast=motion && duration_ms<=420 && raw_points.size()>=7 && path_len>.25f &&
+                    raw_points.size()>6.5f*path_len;
+    const auto leader=hits.empty()?std::string{}:to_lower_ascii(hits.front().word);
+    static const std::unordered_set<std::string> chat={"dayum","bruh","btw","lmao","lmfao","omg","idk","ngl","tbh","wtf","smh","lol","fr","rn","wyd","wbu","rofl","iykyk","imo","nvm","afk","yaar","bhai","haan","brb","gtg","fyi","pls","thx","omw","ikr","ttyl","wdym"};
+    const bool personal=pinned_words_.count(leader) || accepted_counts_.count(leader);
+    const bool local=!leader.empty() && (chat.count(leader) || custom_.count(leader) || !lower_to_idx_.count(leader) ||
+        lexicon_[lower_to_idx_.at(leader)].is_proper);
+    const float separation=hits.size()>1 ? hits.front().score-hits[1].score : (hits.empty()?0.f:2.f);
+    if((dense || (fast && !local && separation<.85f)) && !personal && raw_points.size()<=2048 && prepare_network()) {
         swipekb::SwipeLayout layout;
         float top=1,bottom=0;
         for(auto k:centers_) {top=std::min(top,k.y);bottom=std::max(bottom,k.y);}
         float pitch=std::max(.04f,(bottom-top)/2);
         auto y=[&](float v){return ((v-top)/pitch+.5f)/3;};
         for(int i=0;i<26;i++)layout.alphabet[i]={centers_[i].x,y(centers_[i].y),.05f,1.f/6};
+        float aspect=canvasAspect>0 ? std::clamp(3*pitch*canvasAspect,.18f,.52f) : .30f;
+        bool timed=times && times[0]==0 && times[raw_points.size()-1]>0;
+        if(timed)for(size_t i=1;i<raw_points.size();++i)
+            if(!std::isfinite(times[i]) || times[i]<times[i-1] || times[i]>duration_ms+1){timed=false;break;}
         std::vector<swipekb::SwipePoint> trace;
         for(size_t i=0;i<raw_points.size();++i)
-            trace.push_back({raw_points[i].x,y(raw_points[i].y),duration_ms*i/(raw_points.size()-1)});
+            trace.push_back({raw_points[i].x,y(raw_points[i].y),timed ? times[i] : duration_ms*i/(raw_points.size()-1)});
         swipekb::SwipeInput input;
         std::vector<float> out;
-        if(network_->buildInput(trace,layout,.30f,input) && network_->forward(input,out)){
+        if(network_->buildInput(trace,layout,aspect,input) && network_->forward(input,out)){
             struct State {std::string w;float score;int last;};
             std::vector<State> beam{{"",0,0}},next;
             for(int t=0;t<input.steps;t++){
@@ -1327,11 +1368,18 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 float anchor=hits.empty()?0:hits.front().score;
                 float best=neural.front().score;
 
-                if(best>=beam.front().score-5){
-                    for(auto& h:hits)h.score=anchor+.44f*(h.score-anchor)-1.55f;
+                auto rival=std::find_if(neural.begin(),neural.end(),[&](const auto& n){return n.word!=neural.front().word;});
+                float gap=rival==neural.end()?1.5f:best-rival->score;
+                const float strength=dense ? 1.55f : std::clamp(.24f+.37f*gap,.24f,1.28f);
+                if(best>=beam.front().score-(dense?5.f:2.5f)){
+                    for(auto& h:hits)h.score=anchor+.44f*(h.score-anchor)-strength;
                     for(auto& n:neural){
-                        float bias=0;
-                        for(auto& h:hits)if(h.word==n.word){bias=std::max(-1.2f,h.score-anchor+1.55f)+.55f;break;}
+                        float bias=dense ? 0.f : -1.1f;
+                        for(auto& h:hits)if(h.word==n.word){
+                            const float shape=h.score-anchor+strength;
+                            bias=dense ? std::max(-1.2f,shape)+.55f : 1.6f*shape+.20f;
+                            break;
+                        }
                         hits.push_back({n.word,anchor+.65f*(n.score-best)+bias});
                     }
                     std::sort(hits.begin(),hits.end(),better);
@@ -1339,61 +1387,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             }
         }
     }
-    // Open vocabulary. Simplify the polyline in key-pitch units and decode
-    // the bends with a small character model. No full-word lookup is needed.
-    if(raw_points.size()<=8 && path_len>0.32f) {
-        std::vector<size_t> bends{0,raw_points.size()-1};
-        for(size_t k=1;k<bends.size() && bends.size()<28;) {
-            auto a=raw_points[bends[k-1]],b=raw_points[bends[k]];
-            float dx=b.x-a.x,dy=(b.y-a.y)*0.61f;
-            float far=0.055f;
-            size_t split=0;
-            for(size_t i=bends[k-1]+1;i<bends[k];++i){
-                auto p=raw_points[i];
-                float t=std::clamp(((p.x-a.x)*dx+(p.y-a.y)*0.61f*dy)/
-                                    std::max(0.000001f,dx*dx+dy*dy),0.f,1.f);
-                float d=metric(p,{a.x+dx*t,a.y+(b.y-a.y)*t});
-                if(d>far) {far=d;split=i;}
-            }
-            if(split) bends.insert(bends.begin()+k,split);
-            else ++k;
-        }
-        struct Beam {std::string text;float cost,error;};
-        std::vector<Beam> beam{{"",0,0}};
-        for(auto i:bends){
-            std::vector<Beam> next;
-            for(char c='a';c<='z';++c){
-                float d=metric(raw_points[i],key_centers_.at(c));
-                if(d>0.089f) continue;
-                for(const auto& h:beam){
-                    if(!h.text.empty() && h.text.back()==c) continue;
-                    auto row=h.text.empty()?26:h.text.back()-'a';
-                    float probability=(letters_[row][c-'a']+1.f)/(letters_[row][26]+26.f);
-                    float weight=d*d*620.f-0.18f*std::log(probability);
-                    next.push_back({h.text+c,h.cost+weight,h.error+d});
-                }
-            }
-            std::sort(next.begin(),next.end(),[](const Beam& a,const Beam& b){
-                return a.cost==b.cost ? a.text<b.text : a.cost<b.cost;
-            });
-            if(next.size()>12) next.resize(12);
-            beam.swap(next);
-        }
-        if(bends.size()>=4 && !beam.empty()){
-            auto& best=beam.front();
-            float err=best.error/bends.size();
-            if(err<0.004f && !lower_to_idx_.count(best.text) && !custom_.count(best.text)
-                && !everyday_.count(best.text)){
-                // A clean, well-separated trace can win. Rounded ambiguous
-                // spellings are alternatives, never forced over a strong match.
-                size_t slot=err<0.012f ? 0 : 2;
-                float score=slot<hits.size()?hits[slot].score+0.001f:-4.f;
-                if(slot==0 && !hits.empty() && hits.front().score>1.45f) slot=2;
-                if(slot==2) score=hits.size()>2?std::min(hits[1].score-0.001f,hits[2].score+0.001f):-4.f;
-                hits.insert(hits.begin()+std::min(slot,hits.size()),{best.text,score});
-            }
-        }
-    }
+    // Keep real dictionary, learned and pinned alternatives only.
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
         std::string display=hits[i].word;
         const auto lower=to_lower_ascii(display);
@@ -1457,11 +1451,16 @@ size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,c
     return n;
 }
 size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
+    return gb_engine_decode_timed(engine,points,point_count,duration_ms,nullptr,0,prev_word,out_candidates,max_out);
+}
+void gb_engine_trim_memory(GBEngineHandle* engine){if(engine)engine->impl.trim_memory();}
+size_t gb_engine_decode_timed(GBEngineHandle* engine,const GBPoint* points,size_t point_count,double duration_ms,
+        const double* times,float aspect,const char* prev_word,GBCandidate* out_candidates,size_t max_out){
     if (!engine || !points || point_count == 0 || !out_candidates || max_out == 0) return 0;
     std::vector<glassboard::Point2D> pts;
     pts.reserve(point_count);
     for (size_t i = 0; i < point_count; ++i) pts.push_back({points[i].x, points[i].y});
-    auto res = engine->impl.decode_swipe(pts, duration_ms, prev_word ? prev_word : "", max_out);
+    auto res = engine->impl.decode_swipe(pts, duration_ms, prev_word ? prev_word : "", max_out,times,aspect);
     size_t n = std::min(res.size(), max_out);
     for (size_t i = 0; i < n; ++i) {
         std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
@@ -1491,3 +1490,4 @@ extern "C" void gb_engine_set_centers(GBEngineHandle* engine,const GBPoint* poin
     for(size_t i=0;i<26;++i) centers[i]={points[i].x,points[i].y};
     engine->impl.set_centers(centers);
 }
+

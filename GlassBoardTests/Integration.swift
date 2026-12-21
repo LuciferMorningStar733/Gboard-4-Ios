@@ -1713,3 +1713,52 @@ extension Integration {
         XCTAssertTrue(board.testSuggestions.isEmpty)
     }
 }
+
+extension Integration {
+    @MainActor func testDeleteKeepsLiveCandidates() throws {
+        let name=UUID().uuidString
+        let store=try XCTUnwrap(UserDefaults(suiteName:name))
+        defer {store.removePersistentDomain(forName:name)}
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(store)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String) throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+        }
+        for ch in "definetel" {try tap("char_"+String(ch))}
+        let center=try XCTUnwrap(board.testStrip.dropFirst().first)
+        for _ in 0..<5 {
+            try tap("backspace")
+            XCTAssertEqual(board.testStrip.count,3)
+            XCTAssertTrue(board.testStrip.dropFirst().first === center)
+            XCTAssertTrue(board.testSuggestions.contains{$0.word==doc.text})
+        }
+        XCTAssertEqual(doc.text,"defi")
+    }
+
+    @MainActor func testSingleResourceBundleAndTimedSwipe() throws {
+        let root=try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let plugin=root.appendingPathComponent("GlassBoardKeyboard.appex")
+        XCTAssertFalse(FileManager.default.fileExists(atPath:Bundle.main.bundleURL.appendingPathComponent("swipe-model.bin").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:plugin.appendingPathComponent("swipe-model.bin").path))
+        let engine=OfflineEngineWrapper()
+        XCTAssertEqual(engine.suggestSync(token:"",prevWord:"thank").first?.word,"you")
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        let route=try "screen".map { ch in try XCTUnwrap(keys.first{$0.id=="char_"+String(ch)}) }
+        var points=[CGPoint](), times=[Double]()
+        for (a,b) in zip(route,route.dropFirst()) {
+            for i in 0..<12 {
+                let t=CGFloat(i)/12
+                points.append(CGPoint(x:a.cx+(b.cx-a.cx)*t,y:a.cy+(b.cy-a.cy)*t))
+                times.append(Double(times.count)*5.0)
+            }
+        }
+        let first=engine.decodeSwipeSync(points:points,durationMs:300,times:times,aspect:0.62)
+        XCTAssertFalse(first.isEmpty)
+        engine.trimMemory()
+        let second=engine.decodeSwipeSync(points:points,durationMs:300,times:times,aspect:0.62)
+        XCTAssertEqual(first.map{$0.word},second.map{$0.word})
+    }
+}

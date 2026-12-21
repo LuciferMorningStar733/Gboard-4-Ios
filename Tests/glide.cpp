@@ -93,8 +93,8 @@ int main(){
     auto guess=e.decode_swipe(turns,500,"");
     for(auto& g:guess) if(g.word==word){novel++;break;}
  }
- std::cout<<"Unseen zigzags in top three "<<novel<<"/8"<<std::endl;
- assert(novel>=5);
+ std::cout<<"Unlearned raw zigzags leaked into top three "<<novel<<"/8"<<std::endl;
+ assert(novel==0);
  e.add_personal_word("zunbex",true);
  std::vector<Point2D> custom;
  for(char c:std::string("zunbex")) custom.push_back(point(c));

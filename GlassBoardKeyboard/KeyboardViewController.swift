@@ -29,6 +29,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         pressureFallback = true
+        engine.trimMemory()
         guard isViewLoaded, canvasView != nil else { return }
         refreshMaterial()
         canvasView.releaseGlassPlane()
@@ -91,7 +92,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // a second gesture or a space arrives before the worker returns.
     private enum FollowingInput {
         case tap(KeySpec, CGPoint?, TapPoint?)
-        case glide([CGPoint], Double)
+        case glide([CGPoint], Double, [Double], Float)
         case accent(KeySpec, String)
         case repeatDelete
     }
@@ -116,7 +117,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             if enqueue(event) {continue}
             switch event {
             case let .tap(key,contact,tap): applyKey(key,contact:contact,tap:tap)
-            case let .glide(points,ms): canvasDidCommitSwipe(points:points,durationMs:ms)
+            case let .glide(points,ms,times,aspect): canvasDidCommitSwipe(points:points,durationMs:ms,times:times,aspect:aspect)
             case let .accent(key,accent): canvasDidLongPressKey(key,accent:accent)
             case .repeatDelete: canvasDidRequestRepeatBackspace()
             }
@@ -730,6 +731,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let o=profile.value.options
         let resting=o.quiet != true && suggestions.isEmpty && !o.showBar && currentToken.isEmpty
         let pad=canvasView.page == .numpad && activeDrawer == .none
+        // Never expose an empty strip or stale tap target during a refresh.
+        if suggestions.isEmpty && !currentToken.isEmpty && o.suggestions && !pad &&
+            !showingSelection && proseField && inputProxy.isSecureTextEntry != true &&
+            activeDrawer == .none && stamp != nil {
+            suggestions=[SuggestionItem(word:currentToken,score:0,autoApply:false)]
+        }
         let typing = !pad && !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
         // Repeated host notifications and non-letter keys should not tear
         // down the idle stack while a second finger is already touching it.
@@ -1179,8 +1186,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
+        canvasDidCommitSwipe(points:points,durationMs:durationMs,times:[],aspect:0)
+    }
+    public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float) {
         guard floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
-        if enqueue(.glide(points,durationMs)) {return}
+        if enqueue(.glide(points,durationMs,times,aspect)) {return}
         let start = cursor()
         // The previous swipe is already in the proxy, even without trailing space.
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
@@ -1196,7 +1206,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         pendingGlide=(ticket,document,start)
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
-            let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8)
+            let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8,times:times,aspect:aspect)
             let ranked = decoded.map { item -> SuggestionItem in
                 let boost:Float = learned.contains(item.word) ? 0.45 : 0
                 let word:String
@@ -1280,14 +1290,31 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         let continuing = stamp != nil && stamp == cursor() && !currentToken.isEmpty
         let revision = generation
+        let beforeDelete=cursor()
+        sendingLiteral=true
         inputProxy.deleteBackward()
+        sendingLiteral=false
         // Changing the host selection may synchronously invalidate our token.
         guard revision == generation else { return }
-        if continuing, !currentToken.isEmpty {
+        if continuing, !currentToken.isEmpty, let old=beforeDelete {
             currentToken.removeLast()
-            if currentToken.isEmpty {resetEditing();resumeSuggestions()}
-            else {refreshSuggestionsAsync(expected:cursor())}
-        } else { resetEditing();resumeSuggestions() }
+            if !currentToken.isEmpty {
+                let live=cursor()
+                let shortened=CursorStamp(id:old.id,before:String(old.before.dropLast()),after:old.after)
+                if live==old || live==nil {
+                    // The host may still be returning the pre-delete text.
+                    pendingEcho=old
+                    refreshSuggestionsAsync(expected:shortened)
+                } else if live?.id==old.id && live?.after==old.after && live?.before.hasSuffix(shortened.before)==true {
+                    pendingEcho=nil
+                    refreshSuggestionsAsync(expected:live)
+                } else {resetEditing();resumeSuggestions()}
+                return
+            }
+        }
+        resetEditing(keepStrip:true)
+        resumeSuggestions()
+        if suggestions.isEmpty {rebuildToolbar()}
     }
 
     // Early releases counted repeated mistakes as learned vocabulary.
@@ -1563,12 +1590,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 }
                 // A two-letter English prefix is not sufficient evidence
                 // to displace the primary completion with an unrelated place.
-                let localContext=MixedWords.pairs[prev.lowercased()] != nil || MixedWords.roman.contains(prev.lowercased())
+                let localContext=MixedWords.telugu.contains(prev.lowercased()) || MixedWords.roman.contains(prev.lowercased())
                 if !localContext && lookup.count<=2 {
                     ranked.removeAll { item in
                         let key=item.word.lowercased()
                         return key != lookup.lowercased() && (MixedWords.telugu.contains(key) ||
-                            (MixedWords.keep.contains(key) && item.word.first?.isUppercase==true && !titleCase))
+                            MixedWords.regionalPlaces.contains(key))
                             && !self.profile.value.pins.contains(item.word)
                     }
                 }

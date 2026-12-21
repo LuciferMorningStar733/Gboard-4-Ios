@@ -10,6 +10,7 @@ enum MixedWords {
     static let words=groups.joined(separator:" ").split(separator:" ").map(String.init)
     // Fuzzy names stay manual. Only unique, single extra letters qualify for repair.
     private static let places=words.filter{$0.first?.isUppercase==true}
+    static let regionalPlaces=Set(places.map{$0.lowercased()})
     static func extraLetterPlace(_ token:String)->String? {
         guard (9...22).contains(token.count), Profile.allowed(token) else {return nil}
         let key=token.lowercased()

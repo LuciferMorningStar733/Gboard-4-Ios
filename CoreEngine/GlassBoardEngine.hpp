@@ -48,20 +48,25 @@ public:
     void record_acceptance(const std::string& word);
 
     std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3, const std::vector<Point2D>& taps = {}) const;
-    std::vector<Candidate> decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word = "", size_t max_out = 3) const;
+    std::vector<Candidate> decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word = "", size_t max_out = 3,
+        const double* times=nullptr, float canvasAspect=0) const;
+    void trim_memory();
 
     static bool is_protected_token(const std::string& token);
     static std::string to_lower_ascii(const std::string& s);
 
 private:
-    std::shared_ptr<swipekb::SwipeNet> network_;
+    std::string modelPath_;
+    mutable std::shared_ptr<swipekb::SwipeNet> network_;
+    mutable bool modelMissing_=false;
+    bool prepare_network() const;
     bool autocorrect_enabled_ = true;
     bool swipe_enabled_ = true;
     bool learning_enabled_ = true;
 
     std::unordered_map<char, Point2D> key_centers_;
     std::vector<LexiconEntry> lexicon_;
-    std::array<std::array<unsigned,27>,27> letters_{};
+
     // Only the start/end buckets near the gesture need full path scoring.
     std::array<std::vector<uint32_t>,26*26> swipe_buckets_;
     std::unordered_set<std::string> everyday_;
@@ -106,3 +111,4 @@ private:
 };
 
 } // namespace glassboard
+

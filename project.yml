@@ -24,20 +24,6 @@ targets:
         excludes: [Info.plist]
       - path: Shared
         excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt]
-      - path: Shared/swipe-model.bin
-        buildPhase: resources
-      - path: Shared/NOTICE.md
-        buildPhase: resources
-      - path: Shared/Swipe-MIT.txt
-        buildPhase: resources
-      - path: Shared/FUTO-SWIPE-DATA-LICENSE.txt
-        buildPhase: resources
-      - path: Shared/deletes.gbidx
-        buildPhase: resources
-      - path: Shared/dialogue.tsv
-        buildPhase: resources
-      - path: Shared/lexicon_en_in.tsv
-        buildPhase: resources
       - path: CoreEngine
         excludes:
           - benchmark_and_tests.cpp

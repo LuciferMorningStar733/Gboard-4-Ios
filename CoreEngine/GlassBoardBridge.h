@@ -54,6 +54,9 @@ size_t gb_engine_decode_swipe(
     size_t max_out
 );
 
+void gb_engine_trim_memory(GBEngineHandle*);
+size_t gb_engine_decode_timed(GBEngineHandle*,const GBPoint*,size_t,double,const double*,float,const char*,GBCandidate*,size_t);
+
 bool gb_engine_is_protected_token(const char* token);
 
 #ifdef __cplusplus

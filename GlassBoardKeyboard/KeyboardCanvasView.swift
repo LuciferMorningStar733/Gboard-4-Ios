@@ -3,11 +3,18 @@ import UIKit
 public protocol KeyboardCanvasDelegate: AnyObject {
     func canvasDidTapKey(_ key: KeySpec)
     func canvasDidCommitSwipe(points: [CGPoint], durationMs: Double)
+    func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float)
     func canvasDidLongPressKey(_ key: KeySpec, accent: String)
     func canvasDidRequestRepeatBackspace()
     func canvasDeleteDrag(_ count:Int, commit:Bool)
     func canvasCursorBegan()
     func canvasCursorMoved(columns:Int,lines:Int)
+}
+
+public extension KeyboardCanvasDelegate {
+    func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float) {
+        canvasDidCommitSwipe(points:points,durationMs:durationMs)
+    }
 }
 
 // UIKit can recycle a finished touch while an earlier finger is still down.
@@ -238,7 +245,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     private var spec: LayoutSpec { didSet { leftKeys=nil; setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
-    private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], burst:Bool)] = [:]
+    private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], times:[Double], burst:Bool)] = [:]
     private var backspaceTimer: Timer?
     private var swipeTrail: [CGPoint] = []
     private var popupKey: KeySpec?
@@ -300,7 +307,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     #if DEBUG
     func simulateSpaceDown(_ id:ObjectIdentifier,at point:CGPoint,key:KeySpec) {
-        activeTouches[id] = (key,point,0,[],false)
+        activeTouches[id] = (key,point,0,[],[],false)
         armSpace(id,at:point)
     }
     #endif
@@ -375,7 +382,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             guard let key = calibrated(pt) else { continue }
             let id = ObjectIdentifier(touch)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
-            activeTouches[id] = (key, pt, touch.timestamp, [norm], beginsInBurst(at:touch.timestamp))
+            activeTouches[id] = (key, pt, touch.timestamp, [norm], [0], beginsInBurst(at:touch.timestamp))
             if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
             pulse()
             sequence.begin(id)
@@ -422,9 +429,14 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 let pt = sample.location(in:self)
                 let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
                 if entry.path.count >= 384 {
+                    entry.times = stride(from:0,to:entry.times.count,by:2).map { entry.times[$0] }
                     entry.path = stride(from:0,to:entry.path.count,by:2).map { entry.path[$0] }
                 }
-                if norm != entry.path.last { entry.path.append(norm) }
+                let ms=(sample.timestamp-entry.startTime)*1000
+                if norm != entry.path.last && ms >= (entry.times.last ?? 0) {
+                    entry.path.append(norm)
+                    entry.times.append(ms)
+                }
             }
             if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
                 if !swipeTrail.isEmpty {
@@ -472,20 +484,26 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let moved = hypot(endPt.x - entry.start.x, endPt.y - entry.start.y)
 
             let end = CGPoint(x:endPt.x/max(bounds.width,1),y:endPt.y/max(bounds.height,1))
-            var samples=entry.path
+            var samples=entry.path, elapsed=entry.times
             if !multi,entry.key.id.hasPrefix("char_"),let tail=event?.coalescedTouches(for:touch) {
                 for sample in tail where sample.timestamp < touch.timestamp && samples.count<384 {
                     let pt=sample.location(in:self)
                     let norm=CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
-                    if samples.last != norm { samples.append(norm) }
+                    let ms=(sample.timestamp-entry.startTime)*1000
+                    if samples.last != norm && ms >= (elapsed.last ?? 0) {
+                        samples.append(norm)
+                        elapsed.append(ms)
+                    }
                 }
             }
-            if samples.last != end {samples.append(end)}
+            if samples.last != end {samples.append(end);elapsed.append(durationMs)}
+            let times=elapsed
+            let aspect=Float(bounds.height/max(1,bounds.width))
             let path=samples
             sequence.finish(id) { [weak self] in
                 guard let self else { return }
                 if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
-                    self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs)
+                    self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs,times:times,aspect:aspect)
                 } else if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
                     self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
                 } else if durationMs >= self.options.hold*1000, moved < 18, !multi {

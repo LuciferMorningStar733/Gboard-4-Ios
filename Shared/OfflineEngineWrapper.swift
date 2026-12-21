@@ -75,7 +75,19 @@ public final class OfflineEngineWrapper {
                 return path
             }
         }
+        // The app and hosted tests share the embedded extension's immutable data.
+        if let root=Bundle.main.builtInPlugInsURL {
+            let url=root.appendingPathComponent("GlassBoardKeyboard.appex").appendingPathComponent("lexicon_en_in.tsv")
+            if FileManager.default.fileExists(atPath:url.path) {return url.path}
+        }
         return nil
+    }
+
+    func trimMemory() {
+        queue.async { [weak self] in
+            guard let h=self?.handle else {return}
+            gb_engine_trim_memory(h)
+        }
     }
 
     deinit {
@@ -224,13 +236,16 @@ public final class OfflineEngineWrapper {
         }
     }
 
-    public func decodeSwipeSync(points: [CGPoint], durationMs: Double, prevWord: String = "", maxOut: Int = 3) -> [SuggestionItem] {
+    public func decodeSwipeSync(points: [CGPoint], durationMs: Double, prevWord: String = "", maxOut: Int = 3, times:[Double]=[], aspect:Float=0) -> [SuggestionItem] {
         queue.sync {
             guard let h = handle, !points.isEmpty else { return [] }
             let gbPts = points.map { GBPoint(x: Float($0.x), y: Float($0.y)) }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let count = gbPts.withUnsafeBufferPointer { ptr in
-                gb_engine_decode_swipe(h, ptr.baseAddress, ptr.count, durationMs, prevWord, &buffer, maxOut)
+                times.withUnsafeBufferPointer { clock in
+                    gb_engine_decode_timed(h,ptr.baseAddress,ptr.count,durationMs,
+                        clock.count==ptr.count ? clock.baseAddress : nil,aspect,prevWord,&buffer,maxOut)
+                }
             }
             return (0..<count).map { idx in
                 var c = buffer[idx]
