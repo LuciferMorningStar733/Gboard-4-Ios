@@ -14,7 +14,7 @@ if [[ "$(uname -s)" == Darwin ]]; then flags+=(-framework Accelerate); fi
 printf 'Synapse index placeholder\n' > Shared/deletes.gbidx
 "$cxx" "${flags[@]}" Tests/build_index.cpp "$tmp/engine.a" -o "$tmp/index"
 "$tmp/index"
-for src in CoreEngine/benchmark_and_tests.cpp Tests/check.cpp Tests/blind.cpp Tests/validation.cpp Tests/glide.cpp Tests/bursts.cpp; do
+for src in CoreEngine/benchmark_and_tests.cpp Tests/check.cpp Tests/blind.cpp Tests/validation.cpp Tests/glide.cpp Tests/bursts.cpp Tests/network.cpp Tests/signature.cpp; do
   "$cxx" "${flags[@]}" "$src" "$tmp/engine.a" -o "$tmp/test"
   python3 - "$tmp/test" <<'PY'
 import sys,resource,subprocess

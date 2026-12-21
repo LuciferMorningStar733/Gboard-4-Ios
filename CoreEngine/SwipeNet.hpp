@@ -18,6 +18,11 @@
 #include <Accelerate/Accelerate.h>
 #endif
 #include <cstdint>
+#include <memory>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <string>
 #include <vector>
 
@@ -65,8 +70,10 @@ public:
     bool forward(const SwipeInput &in, std::vector<float> &logProbs) const;
 
 private:
+    bool parse(const uint8_t*,size_t,bool);
+    std::shared_ptr<void> backing_;
     struct Conv { int cin, cout; std::vector<float> w /* [k][cin][cout] */, b; };
-    struct Dir { std::vector<float> wih /* [in][3H] */, whh /* [H][3H] */, bih, bhh; };
+    struct Dir { const float *input=nullptr,*recurrent=nullptr; std::vector<float> wih /* [in][3H] */, whh /* [H][3H] */, bih, bhh; };
     int steps_ = 0, kernel_ = 0, hidden_ = 0, layers_ = 0, pointer_ = 0;
     size_t params_ = 0;
     std::vector<Conv> convs_;
@@ -102,7 +109,11 @@ float halfToFloat(uint16_t h) {
 }
 
 struct Reader {
-    const std::vector<uint8_t> &b;
+    struct Bytes {
+        const uint8_t* p;size_t n;
+        size_t size()const{return n;}
+        const uint8_t* data()const{return p;}
+    } b;
     size_t pos = 0;
     bool half = false, ok = true;
     uint32_t u32() {
@@ -133,6 +144,16 @@ std::vector<float> transpose(const std::vector<float> &m, size_t rows, size_t co
 // WHY our own exp/tanh/sigmoid: libm calls do not vectorise, and the gates + pointer head evaluate ~60k of them per
 // swipe. exp(x) = 2^n * e^r with n = round(x / ln2), |r| <= ln2/2, e^r by a degree-6 Taylor polynomial (error ~1e-7,
 // far below the 2e-4 tolerance against PyTorch). Plain float arithmetic, so the compiler can use SIMD.
+// Independent accumulators allow SIMD without globally enabling fast math.
+inline float mappedDot(const float* x,const float* y,int n){
+    float lanes[16]={};
+    int i=0;
+    for(;i+16<=n;i+=16)for(int j=0;j<16;++j)lanes[j]+=x[i+j]*y[i+j];
+    float sum=0;
+    for(float v:lanes)sum+=v;
+    for(;i<n;++i)sum+=x[i]*y[i];
+    return sum;
+}
 inline float fastExp(float x) {
     x = x < -87.f ? -87.f : (x > 87.f ? 87.f : x);
     const float t = x * 1.44269504089f;
@@ -167,12 +188,27 @@ inline float fastTanh(float x) { return 1.f - 2.f / (fastExp(2.f * x) + 1.f); }
 }
 
 inline bool SwipeNet::load(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    return loadBytes(std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    int fd=open(path.c_str(),O_RDONLY);
+    if(fd<0)return false;
+    struct stat st{};
+    if(fstat(fd,&st) || st.st_size<44 || st.st_size>32*1024*1024){close(fd);return false;}
+    size_t n=st.st_size;
+    void *ptr=mmap(nullptr,n,PROT_READ,MAP_PRIVATE,fd,0);
+    close(fd);
+    if(ptr==MAP_FAILED)return false;
+    std::shared_ptr<void> file(ptr,[n](void* p){munmap(p,n);});
+    if(!parse(static_cast<const uint8_t*>(ptr),n,true))return false;
+    backing_=std::move(file);
+    return true;
 }
 
 inline bool SwipeNet::loadBytes(const std::vector<uint8_t> &bytes) {
+    return parse(bytes.data(),bytes.size(),false);
+}
+
+inline bool SwipeNet::parse(const uint8_t* ptr,size_t n,bool mapped) {
+    Reader::Bytes bytes{ptr,n};
+    backing_.reset();
     steps_ = 0; convs_.clear(); dirs_.clear(); params_ = 0;
     if (bytes.size() < 24 || std::memcmp(bytes.data(), "SKNN", 4) != 0) return false;
     Reader r{bytes, 4};
@@ -208,11 +244,20 @@ inline bool SwipeNet::loadBytes(const std::vector<uint8_t> &bytes) {
     for (uint32_t l = 0; l < layers; ++l) {
         for (int d = 0; d < 2; ++d) {
             Dir dir;
-            auto wih = r.tensor(3 * H * in), whh = r.tensor(3 * H * H);
-            dir.bih = r.tensor(3 * H); dir.bhh = r.tensor(3 * H);
-            if (!r.ok) return false;
-            dir.wih = transpose(wih, 3 * H, in); dir.whh = transpose(whh, 3 * H, H);
-            params += wih.size() + whh.size() + dir.bih.size() + dir.bhh.size();
+            const size_t count=3*H*(in+H);
+            if(mapped && !r.half){
+                if(r.pos+count*sizeof(float)>n)return false;
+                dir.input=reinterpret_cast<const float*>(ptr+r.pos);
+                dir.recurrent=dir.input+3*H*in;
+                r.pos+=count*sizeof(float);
+            }else{
+                auto wih=r.tensor(3*H*in),whh=r.tensor(3*H*H);
+                if(!r.ok)return false;
+                dir.wih=transpose(wih,3*H,in);dir.whh=transpose(whh,3*H,H);
+            }
+            dir.bih=r.tensor(3*H);dir.bhh=r.tensor(3*H);
+            if(!r.ok)return false;
+            params+=count+6*H;
             dirs.push_back(std::move(dir));
         }
         in = uint32_t(2 * H);
@@ -265,7 +310,7 @@ inline bool SwipeNet::buildInput(const std::vector<SwipePoint> &trace, const Swi
         float *f = &out.feats[size_t(j) * kInFeatures];
         f[0] = float(px[j] / u); f[1] = float(py[j] / (u * aspect));
         f[2] = float(dx); f[3] = float(dy);
-        f[4] = float(std::log1p(std::max(dt, 0.0)) / 4.0);
+        f[4] = float(std::log1p(std::clamp(dt, 0.0, 500.0)) / 4.0);
         f[5] = L >= 1e-6 ? float(double(j) / (T - 1)) : 0.f;
         f[6] = float(std::hypot(dx, dy) / 2.0);
         f[7] = float(glob);
@@ -322,21 +367,31 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
                 float *g = &gi[size_t(t) * 3 * H];
                 std::memcpy(g, dir.bih.data(), sizeof(float) * 3 * H);
 #if !defined(__APPLE__)
-                gemvAccum(g, 3 * H, &cur[size_t(t) * ch], ch, dir.wih.data());
+                if(dir.input){
+                    for(int i=0;i<3*H;++i){
+                        const auto *x=cur.data()+t*ch,*w=dir.input+i*ch;
+                        g[i]+=mappedDot(x,w,ch);
+                    }
+                }else gemvAccum(g, 3 * H, &cur[size_t(t) * ch], ch, dir.wih.data());
 #endif
             }
 #if defined(__APPLE__)
-            cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,T,3*H,ch,1.f,
-                cur.data(),ch,dir.wih.data(),3*H,1.f,gi.data(),3*H);
+            cblas_sgemm(CblasRowMajor,CblasNoTrans,dir.input?CblasTrans:CblasNoTrans,T,3*H,ch,1.f,
+                cur.data(),ch,dir.input?dir.input:dir.wih.data(),dir.input?ch:3*H,1.f,gi.data(),3*H);
 #endif
             std::fill(h.begin(), h.end(), 0.f);
             for (int s = 0; s < T; ++s) {
                 const int t = d == 0 ? s : T - 1 - s;
                 std::memcpy(gh.data(), dir.bhh.data(), sizeof(float) * 3 * H);
 #if defined(__APPLE__)
-                cblas_sgemv(CblasRowMajor,CblasTrans,H,3*H,1.f,dir.whh.data(),3*H,h.data(),1,1.f,gh.data(),1);
+                if(dir.recurrent)cblas_sgemv(CblasRowMajor,CblasNoTrans,3*H,H,1.f,dir.recurrent,H,h.data(),1,1.f,gh.data(),1);
+                else cblas_sgemv(CblasRowMajor,CblasTrans,H,3*H,1.f,dir.whh.data(),3*H,h.data(),1,1.f,gh.data(),1);
 #else
-                gemvAccum(gh.data(), 3 * H, h.data(), H, dir.whh.data());
+                if(dir.recurrent){
+                    for(int i=0;i<3*H;++i){
+                        gh[i]+=mappedDot(h.data(),dir.recurrent+i*H,H);
+                    }
+                }else gemvAccum(gh.data(), 3 * H, h.data(), H, dir.whh.data());
 #endif
                 const float *g = &gi[size_t(t) * 3 * H];
                 float *dst = &out[size_t(t) * 2 * H + size_t(d) * H];
@@ -354,10 +409,19 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
     // ---- pointer head: every step scores every key from where the finger is relative to that key
     logProbs.assign(size_t(T) * (K + 1), 0.f);
     std::vector<float> a(P), ab(P);
+#if defined(__APPLE__)
+    std::vector<float> projections(size_t(T)*P),values(P);
+    cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,T,P,2*H,1.f,cur.data(),2*H,
+                A_.data(),P,0.f,projections.data(),P);
+#endif
     for (int t = 0; t < T; ++t) {
         const float *z = &cur[size_t(t) * 2 * H];
         std::memcpy(a.data(), Ab_.data(), sizeof(float) * P);
+#if defined(__APPLE__)
+        vDSP_vadd(projections.data()+t*P,1,Ab_.data(),1,a.data(),1,P);
+#else
         gemvAccum(a.data(), P, z, 2 * H, A_.data());
+#endif
         float *row = &logProbs[size_t(t) * (K + 1)];
         float bl = blankB_[0];
         for (int i = 0; i < 2 * H; ++i) bl += z[i] * blankW_[i];
@@ -369,8 +433,14 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
             const float *kk = &in.keys[size_t(k) * 4];
             const float f0 = px - kk[0], f1 = py - kk[1], f2 = kk[2], f3 = kk[3];
             float acc = 0.f;
+#if defined(__APPLE__)
+            for(int p=0;p<P;++p)values[p]=ab[p]+f0*B0[p]+f1*B1[p]+f2*B2[p]+f3*B3[p];
+            vvtanhf(values.data(),values.data(),&P);
+            vDSP_dotpr(values.data(),1,w_.data(),1,&acc,P);
+#else
             for (int p = 0; p < P; ++p)   // vectorises: independent lanes, one tanh each
                 acc += w_[p] * fastTanh(ab[p] + f0 * B0[p] + f1 * B1[p] + f2 * B2[p] + f3 * B3[p]);
+#endif
             row[1 + k] = acc + wb_[0];
         }
         float mx = row[0];

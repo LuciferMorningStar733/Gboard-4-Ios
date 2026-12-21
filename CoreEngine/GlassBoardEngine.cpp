@@ -123,6 +123,11 @@ void Engine::init_bigrams() {
     bigrams_["no"]["lag"]=2.7f;
     bigrams_["definitely"]["don't"]=2.7f;
     bigrams_["the"]["team"]=2.6f;
+    // Conversational collocations, independent of misspellings.
+    bigrams_["most"]={{"common",2.f},{"important",1.6f},{"likely",1.5f}};
+    bigrams_["this"]={{"whole",1.7f},{"time",1.5f},{"week",1.4f}};
+    bigrams_["my"]={{"screen",1.8f},{"phone",1.7f},{"keyboard",1.6f},{"team",1.6f}};
+    bigrams_["that"]={{"major",1.4f},{"was",1.6f},{"is",1.6f}};
     bigrams_["while"]["testing"]=2.7f;
     bigrams_["screen"]["recording"]=2.2f;
     bigrams_["typing"]["test"]=1.6f;
@@ -1200,7 +1205,17 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     // A long, smooth gesture typically has a more precise start than end.
     // Compare rounded corners using a soft penalty, allowing overshoot on lift.
     const bool continuous=raw_points.size()>=14 && raw_points.size()>24.f*path_len;
-    float reach=continuous ? .154f : .13f;
+    const bool glide=times && raw_points.size()>=7 && duration_ms<850 && path_len>.38f;
+    float reach=glide ? .185f : continuous ? .154f : .13f;
+    // Back off to one preceding token when the trigram is unseen.
+    auto sequencePrior=[&](const std::string& word){
+        if(prev_lower.empty())return 0.f;
+        float bonus=prior(prior1,prev_lower+" "+word);
+        if(context!=prev_lower)bonus+=prior(prior2,context+" "+word);
+        auto b=bigrams_.find(prev_lower);
+        if(b!=bigrams_.end() && b->second.count(word))bonus+=.30f*b->second.at(word);
+        return std::min(1.5f,bonus+.35f*Conversation::shared().bonus(context,prev_lower,word));
+    };
     enum class Tier { core, extended, rare, personal };
     auto tier=[&](const std::string& w){
         if(custom_.count(w)||pinned_words_.count(w)||(learning_enabled_ && accepted_counts_.count(w)))return Tier::personal;
@@ -1214,7 +1229,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         auto t=tier(w);
         if(t==Tier::personal)return .25f;
         if(t==Tier::core)return w.size()==2 ? .33f : .18f;
-        if(t==Tier::rare)return -2.2f;
+        if(t==Tier::rare)return -.26f;
         return 0.f;
     };
     auto scoreWord=[&](const std::string& word,const std::string& lower,float freq,bool proper,float ds,float de){
@@ -1231,7 +1246,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 float x=loc[k].x-ideal[j].x, y=(loc[k].y-ideal[j].y)*0.61f;
                 best=std::min(best,std::sqrt(x*x+y*y)+0.009f*std::abs(j-k));
             }
-            locDist+=0.45f*direct+0.55f*best;
+            locDist+=(glide?.33f:.45f)*direct+(glide?.67f:.55f)*best;
             if (locDist>24.f*0.185f) return; // nonnegative remaining costs
 
         }
@@ -1286,6 +1301,12 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         if(ds>0.13f) continue;
         for(char last='a';last<='z';++last) {
             float de=metric(end_pt,key_centers_.at(last));
+            if(glide && de>.052f){
+                // A short overshoot on release must not dominate the last bend.
+                auto p=key_centers_.at(last);
+                auto a=raw_points[raw_points.size()-2];
+                de=std::min(de,.038f+metric(a,p)+.22f*metric(a,end_pt));
+            }
             if(de>reach) continue;
             for(auto idx:swipe_buckets_[(first-'a')*26+(last-'a')]) {
                 const auto& e=lexicon_[idx];
@@ -1441,7 +1462,15 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             if(!std::isfinite(times[i]) || times[i]<times[i-1] || times[i]>duration_ms+1){timed=false;break;}
         std::vector<swipekb::SwipePoint> trace;
         for(size_t i=0;i<raw_points.size();++i)
-            trace.push_back({raw_points[i].x,y(raw_points[i].y),timed ? times[i] : duration_ms*i/(raw_points.size()-1)});
+        {
+            auto q=raw_points[i];
+            if(timed && glide && i>0 && i+1<raw_points.size()){
+                auto a=raw_points[i-1],b=raw_points[i+1];
+                float f=std::min(.12f,.009f/(.001f+metric(a,q)+metric(q,b)));
+                q.x+=f*(a.x+b.x-2*q.x);q.y+=f*(a.y+b.y-2*q.y);
+            }
+            trace.push_back({q.x,y(q.y),timed ? times[i] : duration_ms*i/(raw_points.size()-1)});
+        }
         swipekb::SwipeInput input;
         std::vector<float> out;
         if(network_->buildInput(trace,layout,aspect,input) && network_->forward(input,out)){
@@ -1472,7 +1501,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 beam.clear();
                 for(auto& n:next){
                     if(std::none_of(beam.begin(),beam.end(),[&](const State& s){return s.last==n.last && s.w==n.w;}))beam.push_back(n);
-                    if(beam.size()==32)break;
+                    if(beam.size()==(glide && separation<.45f ? 48u : 32u))break;
                 }
             }
             std::vector<SwipeHit> neural;
@@ -1481,7 +1510,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 if(b.w.size()<2 || it==lower_to_idx_.end())continue;
                 const auto& e=lexicon_[it->second];
                 float priorScore=std::clamp(e.log_freq-3.2f,0.f,1.7f)+.7f*everyday_.count(b.w);
-                float score=b.score+conversationBias(b.w)+.95f*priorScore+prior(prior1,prev_lower+" "+b.w);
+                float score=b.score+conversationBias(b.w)+.95f*priorScore+sequencePrior(b.w);
                 neural.push_back({e.word,score});
             }
             // One continuous visit can represent both letters. Recover
@@ -1498,7 +1527,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                     const auto& e=lexicon_[id->second];
                     if(e.log_freq>=4.f || everyday_.count(full)){
                         float boost=std::clamp(e.log_freq-3.2f,0.f,1.7f)+.7f*everyday_.count(full);
-                        neural.push_back({hits[i].word,b.score+.95f*boost+conversationBias(full)+prior(prior1,prev_lower+" "+full)});
+                        neural.push_back({hits[i].word,b.score+.95f*boost+conversationBias(full)+sequencePrior(full)});
                     }
                     break;
                 }
@@ -1526,6 +1555,35 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 }
             }
         }
+    }
+    // Keep uncommon terms among alternatives, but require a larger lead
+    // for them to displace a common word. User choices take precedence.
+    if(!hits.empty() && tier(to_lower_ascii(hits.front().word))==Tier::rare){
+        float best=hits.front().score;
+        for(auto& h:hits){
+            auto w=to_lower_ascii(h.word);
+            auto t=tier(w);
+            if(t==Tier::rare || best-h.score>.38f)continue;
+            // Demote the tail only for first place, retaining it in alternatives.
+            h.score=best+.01f;
+            std::sort(hits.begin(),hits.end(),better);
+            break;
+        }
+    }
+    // Plural subject + auxiliary is strong evidence when a compact
+    // stroke is shared by two spellings with the same collapsed letters.
+    if(times && !hits.empty() && prev_lower.size()>3 && prev_lower.back()=='s' &&
+       prev_lower[prev_lower.size()-2]!='s'){
+        auto collapsed=[](std::string word){
+            word.erase(std::unique(word.begin(),word.end()),word.end());return word;
+        };
+        const auto path=collapsed(to_lower_ascii(hits.front().word));
+        for(auto& h:hits){
+            const auto w=to_lower_ascii(h.word);
+            if((w=="are" || w=="were" || w=="have" || w=="do") && collapsed(w)==path &&
+               tier(to_lower_ascii(hits.front().word))!=Tier::personal)h.score+=1.4f;
+        }
+        std::sort(hits.begin(),hits.end(),better);
     }
     // Keep real dictionary, learned and pinned alternatives only.
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {

@@ -665,9 +665,18 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             ctx.setLineWidth(4.0)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
-            ctx.move(to: swipeTrail[0])
-            for pt in swipeTrail.dropFirst() { ctx.addLine(to: pt) }
-            ctx.strokePath()
+            var last=swipeTrail[0]
+            for i in 1..<swipeTrail.count {
+                let a=swipeTrail[i-1],b=swipeTrail[i]
+                let end=i==swipeTrail.count-1 ? b:CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2)
+                let speed=min(1,hypot(b.x-a.x,b.y-a.y)/40)
+                let taper=min(1,CGFloat(i)/6)
+                ctx.setLineWidth(1.2+taper*(3.2-speed))
+                ctx.move(to:last)
+                ctx.addQuadCurve(to:end,control:a)
+                ctx.strokePath()
+                last=end
+            }
             ctx.restoreGState()
         }
     }
