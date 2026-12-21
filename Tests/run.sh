@@ -3,15 +3,19 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cxx=${CXX:-c++}
-flags=(-ICoreEngine -Wall -Wextra -std=c++17 -O2)
+flags=(-IVendor/include -IVendor/lib -ICoreEngine -Wall -Wextra -std=c++17 -O2)
 "$cxx" "${flags[@]}" -c CoreEngine/GlassBoardEngine.cpp -o "$tmp/engine.o"
+for src in $(find Vendor/lib -name '*.cc'); do
+  "$cxx" "${flags[@]}" -c "$src" -o "$tmp/$(basename "$src").o"
+done
+ar rcs "$tmp/engine.a" "$tmp"/*.o
 if [[ "$(uname -s)" == Darwin ]]; then flags+=(-framework Accelerate); fi
 # Never regenerate from a previously mapped index.
 printf 'Synapse index placeholder\n' > Shared/deletes.gbidx
-"$cxx" "${flags[@]}" "$tmp/engine.o" Tests/build_index.cpp -o "$tmp/index"
+"$cxx" "${flags[@]}" Tests/build_index.cpp "$tmp/engine.a" -o "$tmp/index"
 "$tmp/index"
 for src in CoreEngine/benchmark_and_tests.cpp Tests/check.cpp Tests/blind.cpp Tests/validation.cpp Tests/glide.cpp Tests/bursts.cpp; do
-  "$cxx" "${flags[@]}" "$tmp/engine.o" "$src" -o "$tmp/test"
+  "$cxx" "${flags[@]}" "$src" "$tmp/engine.a" -o "$tmp/test"
   python3 - "$tmp/test" <<'PY'
 import sys,resource,subprocess
 subprocess.run([sys.argv[1]],check=True)

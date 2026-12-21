@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <marisa.h>
 #include <memory>
 #include <cstdint>
 #include <string>
@@ -65,7 +66,20 @@ private:
     bool learning_enabled_ = true;
 
     std::unordered_map<char, Point2D> key_centers_;
-    std::vector<LexiconEntry> lexicon_;
+    struct Packed {uint32_t offset; float freq; uint16_t length; uint8_t proper, reserved;};
+    struct Vocabulary : std::vector<LexiconEntry> {
+        const Packed *records=nullptr;
+        const char *strings=nullptr;
+        size_t count=0;
+        size_t size()const{return records?count:std::vector<LexiconEntry>::size();}
+        LexiconEntry operator[](size_t i)const{
+            if(!records)return at(i);
+            auto r=records[i];
+            auto p=strings+r.offset;
+            return {{p,r.length},{p+r.length,r.length},r.freq,bool(r.proper)};
+        }
+    } lexicon_;
+    uint64_t resourceTag_=0;
 
     // Only the start/end buckets near the gesture need full path scoring.
     std::array<std::vector<uint32_t>,26*26> swipe_buckets_;
@@ -73,7 +87,30 @@ private:
     std::vector<std::string> swipe_extras_;
     std::unordered_map<std::string,std::string> swipe_forms_;
     void init_swipe_vocabulary();
-    std::unordered_map<std::string, uint32_t> lower_to_idx_;
+    // During seed import, IDs are mutable. Once mapped, release the hash table.
+    struct Lookup {
+        std::unordered_map<std::string,uint32_t> staging;
+        marisa::Trie trie;
+        const uint32_t* ids=nullptr;
+        struct Result {
+            uint32_t second;
+            const Result* operator->()const{return this;}
+            bool operator==(Result b)const{return second==b.second;}
+            bool operator!=(Result b)const{return second!=b.second;}
+        };
+        Result end()const{return {UINT32_MAX};}
+        Result find(const std::string& w)const{
+            if(!ids){
+                auto i=staging.find(w);
+                return i==staging.end()?end():Result{i->second};
+            }
+            marisa::Agent a;
+            a.set_query(w.data(),w.size());
+            return trie.lookup(a)?Result{ids[a.key().id()]}:end();
+        }
+        bool count(const std::string& w)const{return find(w)!=end();}
+        uint32_t at(const std::string& w)const{return find(w).second;}
+    } lower_to_idx_;
     // SymSpell-style 1-delete hash index for O(1) candidate lookup over 75k+ words
     std::shared_ptr<void> indexMapping_;
     const uint64_t *single_=nullptr, *dual_=nullptr;

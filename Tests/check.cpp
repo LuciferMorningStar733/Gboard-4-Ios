@@ -17,7 +17,7 @@ int main(){
      assert(!items.empty() && items.front().word==sample[2] && items.front().auto_apply);
    }
  }
- for(auto pair:vector<pair<string,string>>{{"inconsiatency","inconsistency"},{"immediatly","immediately"},{"enviroment","environment"}}){
+ for(auto pair:vector<pair<string,string>>{{"insoncistency","inconsistency"},{"inconsiatency","inconsistency"},{"immediatly","immediately"},{"enviroment","environment"}}){
    auto choices=e.suggest(pair.first);
    assert(!choices.empty() && choices.front().word==pair.second);
  }

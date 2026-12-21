@@ -51,13 +51,14 @@ int main(){
  for(auto p:std::vector<Point2D>{{85,61},{56,56},{32,56},{31,67},{53,67},{84,60},{118,49},{145,32},{155,28},{169,39},{178,39},{187,21},{216,91}})
     chatTrace.push_back({p.x/280.f,(p.y+47.f)/222.f});
  assert(e.decode_swipe(chatTrace,1200,"").at(0).word=="dayum");
+ for(auto rare:{"oogeneses","ares","sven"})assert(!e.suggest(rare).at(0).auto_apply);
  auto exact=[&](std::string word){
    std::vector<Point2D> pts;
    for(char c:word)pts.push_back(point(c));
    if(pts.size()==2)pts.insert(pts.begin()+1,{(pts.front().x+pts.back().x)/2,(pts.front().y+pts.back().y)/2});
    return e.decode_swipe(pts,103,"",3).at(0).word;
  };
- for(std::string w:{"vaise","waise","apps","dayum","idk","ngl","tbh","lol","lmao","bruh","fr","wyd","wbu","yaar","bhai","to","in","of","we","the","and"})
+ for(std::string w:{"major","breakthrough","finally","offenders","are","whole","sentence","most","common","screen","wapas","vaise","waise","apps","dayum","idk","ngl","tbh","lol","lmao","bruh","fr","wyd","wbu","yaar","bhai","to","in","of","we","the","and"})
     assert(exact(w)==w);
  assert(exact("wasnt")=="wasn't" && exact("isnt")=="isn't" && exact("youre")=="you're");
  assert(exact("shoudnt")=="shouldn't" && exact("shouldnt")=="shouldn't");

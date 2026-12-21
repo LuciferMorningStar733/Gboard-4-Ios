@@ -1336,23 +1336,38 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // Early releases counted repeated mistakes as learned vocabulary.
     // Do not delete user data. Only rescue reviewed, unambiguous slips,
     // with pins, explicit rejections and approved fixes taking precedence.
-    private static let commonSlips = [
-        "tge":"the","thw":"the","yiu":"you","woth":"with","thst":"that",
-        "rihht":"right","rigjt":"right","aftrr":"after","manully":"manually",
-        "becauae":"because","shoukd":"should","coukd":"could","woukd":"would",
-        "thibk":"think","wprking":"working","sometging":"something","alreafy":"already",
-        "abkut":"about","beforr":"before","sentwnce":"sentence","messagr":"message"
-    ]
+    // A small canonical vocabulary keeps cold-start corrections available
+    // before the main index opens. Ambiguous neighbour paths stay literal.
+    private static let coldWords = Set("the you with that right after manually because should could would think working something already about before sentence message receive friend this and thanks tomorrow keyboard definitely".split(separator:" ").map(String.init))
+    private static let coldGeometry: [Character:CGPoint] = {
+        var points=[Character:CGPoint]()
+        for (y,row) in ["qwertyuiop","asdfghjkl","zxcvbnm"].enumerated() {
+            for (x,c) in row.enumerated(){ points[c]=CGPoint(x:CGFloat(x)+CGFloat([0.0,0.5,1.5][y]),y:CGFloat(y)) }
+        }
+        return points
+    }()
+    private static func coldCorrection(_ token:String)->String? {
+        guard token.count>=3,token.count<=12,!coldWords.contains(token) else {return nil}
+        let input=Array(token)
+        var matches=[String]()
+        for word in coldWords where word.count==input.count {
+            let target=Array(word)
+            let diff=input.indices.filter{input[$0] != target[$0]}
+            if diff.count==2, diff[1]==diff[0]+1, input[diff[0]]==target[diff[1]],input[diff[1]]==target[diff[0]] {return word}
+            guard diff.count==1,let i=diff.first,i>0,let a=coldGeometry[input[i]],let b=coldGeometry[target[i]] else {continue}
+            // Require an interior error for short words to protect real words.
+            if i+1<input.count && hypot(a.x-b.x,a.y-b.y)<1.16 && (input.count>=5 || input.count==3 && !"aeiou".contains(input[i]) && !"aeiou".contains(target[i])) { matches.append(word) }
+        }
+        return matches.count==1 ? matches.first:nil
+    }
     private func permitsCorrection(_ typed:String,_ lookup:String)->Bool {
         let p=profile.value
         guard p.rejected[lookup]==nil,p.rejected[typed]==nil,
               !p.pins.contains(typed),!p.pins.contains(lookup) else {return false}
-        return Self.commonSlips[lookup] != nil || p.approvedFixes?[lookup] != nil ||
+        return Self.coldCorrection(lookup) != nil || p.approvedFixes?[lookup] != nil ||
             ((p.words[lookup] ?? 0)<3 && (p.words[typed] ?? 0)<3)
     }
     private static let immediateCorrections = [
-        "teh":"the", "recieve":"receive", "freind":"friend", "becuase":"because",
-        "thsi":"this", "adn":"and", "wiht":"with", "taht":"that", "thnaks":"thanks", "tomorow":"tomorrow", "keybaord":"keyboard",
         "dont":"don't", "cant":"can't", "im":"I'm", "youre":"you're",
         "isnt":"isn't", "arent":"aren't", "doesnt":"doesn't", "wasnt":"wasn't",
         "werent":"weren't", "havent":"haven't", "hasnt":"hasn't", "hadnt":"hadn't",
@@ -1401,7 +1416,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // Handle a missing 'l' or an adjacent swap in a modal verb before
     // restoring the apostrophe. Ambiguous or repeated forms stay literal.
     private static func instant(_ token:String)->String? {
-        if let slip=commonSlips[token] {return slip}
+        if let slip=coldCorrection(token) {return slip}
         if let match=immediateCorrections[token] ?? droppedDoubles[token] ?? rolledEndings[token] {return match}
         guard token.count>=6,token.count<=8,
               token.hasSuffix("nt") || token.hasSuffix("ve"),
@@ -1437,7 +1452,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
         if token.first?.isUppercase==true,token.dropFirst().allSatisfy({$0.isLowercase}),
-           token.lowercased()=="definetely",permitsCorrection(token,token.lowercased()) {return "Definitely"}
+           permitsCorrection(token,token.lowercased()), token.count>=8,
+           let top=engine.boundaryCandidate(token:token.lowercased(),previous:previous),top.autoApply {
+            return top.word.prefix(1).uppercased()+String(top.word.dropFirst())
+        }
         if !autoInitial && token.contains(where:{$0.isUppercase}) {return nil}
         if p.options.mixed != false,let place=MixedWords.extraLetterPlace(lookup) {return place}
         if p.options.mixed != false && MixedWords.preserves(lookup,after:previous) {return nil}
@@ -1490,7 +1508,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let word=word.isEmpty ? prior : word
         let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
         let learned=profile.value.next(word).filter {
-            Self.commonSlips[$0]==nil || profile.value.pins.contains($0) || profile.value.rejected[$0] != nil
+            Self.coldCorrection($0)==nil || profile.value.pins.contains($0) || profile.value.rejected[$0] != nil
         }
         let mixed=profile.value.options.mixed != false ? MixedWords.candidates(word,"") : []
         let previous=history.lowercased().split(separator:" ").dropLast().last.map(String.init) ?? ""

@@ -6,6 +6,7 @@ options:
   xcodeVersion: "26.3"
 settings:
   base:
+    HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/include $(SRCROOT)/Vendor/lib"
     OTHER_LDFLAGS: "$(inherited) -framework Accelerate"
     SWIFT_VERSION: "5.0"
     CLANG_CXX_LANGUAGE_STANDARD: "c++17"
@@ -25,6 +26,7 @@ targets:
         excludes: [Info.plist]
       - path: Shared
         excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt]
+      - path: Vendor/lib
       - path: CoreEngine
         excludes:
           - benchmark_and_tests.cpp
@@ -55,12 +57,15 @@ targets:
         buildPhase: resources
       - path: Shared/FUTO-SWIPE-DATA-LICENSE.txt
         buildPhase: resources
+      - path: Vendor/COPYING.md
+        buildPhase: resources
       - path: Shared/deletes.gbidx
         buildPhase: resources
       - path: Shared/dialogue.tsv
         buildPhase: resources
       - path: Shared/lexicon_en_in.tsv
         buildPhase: resources
+      - path: Vendor/lib
       - path: CoreEngine
         excludes:
           - benchmark_and_tests.cpp
