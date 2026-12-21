@@ -5,7 +5,8 @@
 #include <stddef.h>
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
-extern NSUUID * _Nullable GBReadDocumentID(id _Nullable object);
+typedef struct { unsigned char bytes[16]; bool valid; } GBDocumentIdentity;
+extern GBDocumentIdentity GBReadDocumentID(id _Nullable object);
 #endif
 
 #ifdef __cplusplus

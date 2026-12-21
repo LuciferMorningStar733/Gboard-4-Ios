@@ -7,12 +7,14 @@ struct SelectionSnapshot:Equatable {
     let after:String?
     let revision:Int
     @MainActor init?(_ proxy:UITextDocumentProxy,revision:Int) {
+        guard let identity=KeyboardViewController.safeID(proxy) else {return nil}
         guard let selected=proxy.selectedText,!selected.isEmpty,selected.utf8.count<=24000 else {return nil}
-        document=proxy.documentIdentifier
+        document=identity
         before=proxy.documentContextBeforeInput.map{String($0.suffix(64))}
         after=proxy.documentContextAfterInput.map{String($0.prefix(64))}
         text=selected
         self.revision=revision
+        guard KeyboardViewController.safeID(proxy)==identity else {return nil}
     }
 }
 

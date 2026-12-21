@@ -18,6 +18,10 @@ jobs:
           xcode-version: '26.3'
       - name: Prepare project
         run: |
+          if grep -nE '\.documentIdentifier([^[:alnum:]_]|$)' GlassBoardKeyboard/*.swift Shared/*.swift; then
+            echo "Read proxy identities through safeID only"
+            exit 1
+          fi
           xcodebuild -version
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen --version
@@ -31,8 +35,11 @@ jobs:
         run: |
           xcodebuild -project GlassBoard.xcodeproj -scheme GlassBoard -configuration Release \
             -destination 'generic/platform=iOS' -sdk iphoneos -archivePath build/GlassBoard.xcarchive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
+            DEBUG_INFORMATION_FORMAT=dwarf-with-dsym CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
           cd build
+          symbols=GlassBoard.xcarchive/dSYMs/GlassBoardKeyboard.appex.dSYM
+          xcrun dwarfdump --uuid "$symbols"
+          ditto -c -k --keepParent "$symbols" KeyboardSymbols.zip
           mkdir Payload
           ditto GlassBoard.xcarchive/Products/Applications/GlassBoard.app Payload/GlassBoard.app
           python3 ../Tests/verify.py
@@ -47,6 +54,11 @@ jobs:
             build/*.sha256
             build/commit.txt
             build/native.log
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Synapse-debug-symbols
+          path: build/KeyboardSymbols.zip
           if-no-files-found: error
       - name: Create iPhone 14 Plus and run hosted XCTests
         run: |

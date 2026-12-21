@@ -8,13 +8,15 @@ struct WritingOrigin:Equatable {
     let left:String?
     let right:String?
     @MainActor init?(_ proxy:UITextDocumentProxy,revision:Int) {
+        guard let identity=KeyboardViewController.safeID(proxy) else {return nil}
         guard proxy.selectedText?.isEmpty != false,proxy.isSecureTextEntry != true else {return nil}
         let before=proxy.documentContextBeforeInput, after=proxy.documentContextAfterInput
         guard before != nil || after != nil || !proxy.hasText else {return nil}
-        id=proxy.documentIdentifier
+        id=identity
         self.revision=revision
         left=before.map{String($0.suffix(96))}
         right=after.map{String($0.prefix(64))}
+        guard KeyboardViewController.safeID(proxy)==identity else {return nil}
     }
 }
 

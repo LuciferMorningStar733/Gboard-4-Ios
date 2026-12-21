@@ -12,7 +12,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
     #endif
-    static func safeID(_ proxy: AnyObject?) -> UUID? { GBReadDocumentID(proxy) }
+    static func safeID(_ proxy: AnyObject?) -> UUID? {
+        let result = GBReadDocumentID(proxy)
+        guard result.valid else { return nil }
+        return UUID(uuid: result.bytes)
+    }
     private var documentID: UUID? { Self.safeID(inputProxy) }
     private var inputProxy: UITextDocumentProxy {
         #if DEBUG
@@ -164,11 +168,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var floating:UIViewController?
     private var draft:(any LocalDraft)?
     private var showingSelection=false
+    private var leaving=false
+    private var handlingChange=false
+    private var readyForChanges:Bool {
+        !leaving && canvasView != nil && toolbarContainer != nil
+    }
     private var visible=false
     private var watching=false
     private var feedbackDocument:UUID?
 
     public override func viewWillAppear(_ animated:Bool){
+        leaving=false
         super.viewWillAppear(animated)
         profile.reload()
         applyProfile()
@@ -190,6 +200,16 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if clipboard.captureSystemPasteboardOnTap(hasFullAccess:true) != nil {
             NotificationCenter.default.post(name:.init("gbHistoryUpdated"),object:nil)
         }
+    }
+
+    private func resetOnDocumentChange() {
+        guard visible else {return}
+        let current=documentID
+        guard feedbackDocument != current else {return}
+        feedbackDocument=current
+        canvasView.suspendFeedback()
+        resetEditing()
+        if visible && !leaving {canvasView.resumeFeedback()}
     }
 
     private func selectionState(){
@@ -373,6 +393,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func refreshMaterial() {
+        guard readyForChanges else {return}
         cachedToolPage=nil
         let p=profile.value
         let amount = !pressureFallback && p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
@@ -538,13 +559,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         contextRevision &+= 1
+        guard readyForChanges, !handlingChange else {return}
+        handlingChange=true
+        defer {handlingChange=false}
         if draft != nil {dismissFloating()}
+        resetOnDocumentChange()
         selectionState()
-        guard canvasView != nil else { return }
-        if visible && feedbackDocument != documentID {
-            feedbackDocument=documentID
-            canvasView.resumeFeedback()
-        }
+
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
         observeContext()
         if visible { resumeSuggestions() }
@@ -554,13 +575,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func selectionDidChange(_ textInput:UITextInput?) {
         super.selectionDidChange(textInput)
         contextRevision &+= 1
+        guard readyForChanges, !handlingChange else {return}
+        handlingChange=true
+        defer {handlingChange=false}
         if draft != nil {dismissFloating()}
+        resetOnDocumentChange()
         selectionState()
         if let p=pendingPeriod,p.stamp != cursor(){pendingPeriod=nil}
         if canvasView != nil { observeContext(); if visible { resumeSuggestions() } }
     }
 
     public override func viewWillDisappear(_ animated:Bool) {
+        leaving=true
         super.viewWillDisappear(animated)
         visible=false
         feedbackDocument=nil
@@ -718,6 +744,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         UIView.performWithoutAnimation { renderCandidates() }
     }
     private func renderCandidates() {
+        guard candidateButtons.count == 3 else {return}
         let style=effectiveTheme
         let o=profile.value.options
         let correcting = !manualOnly && automatic?.autoApply==true && profile.value.correct && !isSwipeResult && permitsCorrection(currentToken,autoInitial ? currentToken.lowercased() : currentToken)
@@ -746,6 +773,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     @objc private func hideKeyboardNow() { dismissKeyboard() }
     private func rebuildToolbar() {
+        guard readyForChanges else {return}
         guard floating==nil, resizeBar==nil else {return}
         showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
         let o=profile.value.options

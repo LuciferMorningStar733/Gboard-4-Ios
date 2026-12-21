@@ -1776,7 +1776,24 @@ extension Integration {
 private final class TransientIdentity: NSObject {
     @objc var documentIdentifier: NSUUID?
 }
+private final class MalformedIdentity: NSObject {
+    @objc var documentIdentifier: NSString { "invalid" }
+}
 final class IdentityTests: XCTestCase {
+    @MainActor func testInvalidProxyDoesNotBridge() {
+        XCTAssertNil(KeyboardViewController.safeID(NSObject()))
+        XCTAssertNil(KeyboardViewController.safeID(MalformedIdentity()))
+    }
+    @MainActor func testRepeatedIdentityLossPreservesEveryByte() throws {
+        let proxy=TransientIdentity()
+        let id=try XCTUnwrap(UUID(uuidString:"01234567-89AB-CDEF-FEDC-BA9876543210"))
+        for _ in 0..<100 {
+            proxy.documentIdentifier=id as NSUUID
+            XCTAssertEqual(KeyboardViewController.safeID(proxy),id)
+            proxy.documentIdentifier=nil
+            XCTAssertNil(KeyboardViewController.safeID(proxy))
+        }
+    }
     @MainActor func testTransientAndEmptyProxy() {
         let proxy=TransientIdentity()
         XCTAssertNil(KeyboardViewController.safeID(proxy))

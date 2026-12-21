@@ -1,9 +1,15 @@
 #import <UIKit/UIKit.h>
+#import "../CoreEngine/GlassBoardBridge.h"
 
-// Some transient proxies violate the Swift nonnull contract. Test nil in
-// Objective-C before Swift has an opportunity to bridge NSUUID to UUID.
-NSUUID * _Nullable GBReadDocumentID(id _Nullable object) {
-    if (![object respondsToSelector:@selector(documentIdentifier)]) return nil;
-    NSUUID *identifier = [(id<UITextDocumentProxy>)object documentIdentifier];
-    return [identifier isKindOfClass:NSUUID.class] ? identifier : nil;
+// Keep even the valid path out of Swift's nonoptional NSUUID bridge.
+// Transient hosts may return nil despite UITextDocumentProxy's contract.
+GBDocumentIdentity GBReadDocumentID(id _Nullable object) {
+    GBDocumentIdentity result = {0};
+    if (![object respondsToSelector:@selector(documentIdentifier)]) return result;
+    id value = [(id<UITextDocumentProxy>)object documentIdentifier];
+    if ([value isKindOfClass:NSUUID.class]) {
+        [(NSUUID *)value getUUIDBytes:result.bytes];
+        result.valid = true;
+    }
+    return result;
 }
