@@ -58,6 +58,7 @@ size_t gb_engine_decode_swipe(
     size_t max_out
 );
 
+float gb_pair_confidence(const char* phrase);
 unsigned gb_last_route(void);
 void gb_engine_trim_memory(GBEngineHandle*);
 size_t gb_engine_decode_timed(GBEngineHandle*,const GBPoint*,size_t,double,const double*,float,const char*,GBCandidate*,size_t);

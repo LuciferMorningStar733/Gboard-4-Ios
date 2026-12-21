@@ -42,6 +42,8 @@ struct Controls:View {
             case .typing:
                 Toggle("Autocorrect",isOn:$profile.value.correct)
                 Toggle("Revert autocorrect on Backspace",isOn:opt.undo)
+                Toggle("Recheck the last swipe",isOn:flag(\.revisit,false))
+                Text("For consecutive swipes only. Backspace restores the first word. Requires autocorrect, learning and undo.").font(.caption)
                 Toggle("Quick period • double space",isOn:opt.period)
                 Toggle("Auto capitalize sentences",isOn:opt.capitalize)
                 Toggle("English + Hinglish + Roman Telugu",isOn:flag(\.mixed,true))

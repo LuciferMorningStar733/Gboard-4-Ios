@@ -126,6 +126,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private var isSwipeResult = false
+    private var swipeRevision:(original:String,replacement:String)?
     private var swipeInsertion = ""
 
     private func cursor() -> CursorStamp? {
@@ -354,6 +355,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         suggestions = []
         isSwipeResult = false
         swipeInsertion = ""
+        swipeRevision=nil
         if keepStrip && !swipeStrip && candidateButtons.count==3 {
             // Keep layout and constraints, invalidate every old button now.
             updateCandidates()
@@ -1274,9 +1276,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 let prefix = needsGap ? " " : ""
                 let word = top.word
                 self.count { $0.swipes+=1; $0.words+=1 }
+                var revision:(original:String,replacement:String)?
+                if self.canLearn, self.isSwipeResult, self.swipeRevision==nil,
+                   let opening=start, self.stamp==opening, opening.permits(self.currentToken),
+                   opening.after?.isEmpty != false, prefix==" ",
+                   let replacement=SwipeReview.pick(self.currentToken,self.suggestions,next:word,profile:self.profile.value),
+                   self.cursor()==opening {
+                    let old=self.currentToken
+                    guard self.exchangeSwipe(old,for:replacement,at:opening) else {
+                        self.resetEditing()
+                        return
+                    }
+                    revision=(old,replacement)
+                }
                 self.inputProxy.insertText(prefix + word)
                 if shift == 1 { self.canvasView.shiftState = 0 }
                 self.resetEditing()
+                self.swipeRevision=revision
                 self.currentToken = word
                 self.stamp = self.cursor()
                 self.isSwipeResult = true
@@ -1296,7 +1312,27 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return live
     }
 
+    private func exchangeSwipe(_ old:String,for new:String,at anchor:CursorStamp)->Bool {
+        guard anchor.permits(old),anchor==cursor(), old.count<=57 else {return false}
+        for _ in old {
+            guard documentID==anchor.id, inputProxy.selectedText?.isEmpty != false else {return false}
+            inputProxy.deleteBackward()
+        }
+        guard documentID==anchor.id,inputProxy.selectedText?.isEmpty != false else {return false}
+        inputProxy.insertText(new)
+        return true
+    }
     private func handleBackspace() {
+        if let pair=swipeRevision,let expected=stamp,expected==cursor(),
+           expected.permits(pair.replacement+swipeInsertion) {
+            let inserted=swipeInsertion
+            if exchangeSwipe(pair.replacement+inserted,for:pair.original+inserted,at:expected) {
+                reject(pair.original,pair.replacement)
+                swipeRevision=nil
+                stamp=cursor()
+            } else { resetEditing() }
+            return
+        }
         if isSwipeResult, let expected = stamp, expected == cursor(), !swipeInsertion.isEmpty,
            expected.before.hasSuffix(swipeInsertion), expected.permits(currentToken) {
             let inserted = swipeInsertion

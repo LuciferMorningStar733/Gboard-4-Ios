@@ -27,6 +27,7 @@ struct Options: Codable,Equatable {
     var deleteDrag:Bool?
     var quiet:Bool?
     var mixed:Bool?
+    var revisit:Bool?
     var numberRow=true, period=false, capitalize=false, undo=true, popup=true, click=false
     var hints=false, alternate=false, trackpad=true, trail=true, quickEmoji=false
     var leftMenu=true, showBar=true, suggestions=true, alwaysAI=true, highlight=true

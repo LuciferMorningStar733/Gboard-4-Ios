@@ -8,6 +8,7 @@
 #include "GlassBoardEngine.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
+#include "Context12.hpp"
 #include "NextWords.hpp"
 #include "Bigram.hpp"
 #include "GlassBoardBridge.h"
@@ -1577,6 +1578,19 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             }
         }
     }
+    // Fuse context once per final candidate, including geometric-only results.
+    if(!prev_lower.empty() && !hits.empty()){
+        const float ceiling=hits.front().score;
+        for(auto& h:hits){
+            if(ceiling-h.score>1.8f)continue;
+            auto w=to_lower_ascii(h.word);
+            if(tier(w)==Tier::personal)continue;
+            float pair=instinct::confidence(prev_lower+" "+w);
+            float triple=context!=prev_lower ? instinct::confidence(context+" "+w):0.f;
+            h.score+=.52f*pair+.86f*triple;
+        }
+        std::sort(hits.begin(),hits.end(),better);
+    }
     // Keep uncommon terms among alternatives, but require a larger lead
     // for them to displace a common word. User choices take precedence.
     if(!hits.empty() && tier(to_lower_ascii(hits.front().word))==Tier::rare){
@@ -1671,6 +1685,10 @@ size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,c
 }
 size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
     return gb_engine_decode_timed(engine,points,point_count,duration_ms,nullptr,0,prev_word,out_candidates,max_out);
+}
+float gb_pair_confidence(const char* phrase){
+    if(!phrase)return 0.f;
+    return std::max(instinct::confidence(phrase), glassboard::prior(prior1,phrase));
 }
 unsigned gb_last_route(void){return glassboard::routeFlags;}
 void gb_engine_trim_memory(GBEngineHandle* engine){if(engine)engine->impl.trim_memory();}
