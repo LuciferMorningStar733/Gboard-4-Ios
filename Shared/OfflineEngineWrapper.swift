@@ -6,6 +6,8 @@ public struct SuggestionItem: Equatable, Identifiable {
     public let word: String
     public let score: Float
     public let autoApply: Bool
+    // Only an explicit tap may replace more than the current token.
+    var replacesSuffix:String? = nil
 }
 
 public struct UndoRecord: Equatable {
@@ -15,7 +17,7 @@ public struct UndoRecord: Equatable {
     public let contextFingerprint: String
 }
 
-/// Thread-safe Swift wrapper around the C++17 76k-word SymSpell + SHARK2 engine.
+/// Thread-safe Swift wrapper around the C++17 offline typing engine.
 /// Automatically loads bundled `lexicon_en_in.tsv` (English + en-IN + Hinglish + Techie + Slang).
 public final class OfflineEngineWrapper {
     private var handle: OpaquePointer?
@@ -33,30 +35,26 @@ public final class OfflineEngineWrapper {
         latest &+= 1
         revisionLock.unlock()
     }
-    private final class BoundaryResult: @unchecked Sendable {
-        let ready = DispatchSemaphore(value:0)
-        var item: SuggestionItem?
-    }
-    // Never queue the main thread behind cold dictionary load or template rebuilds.
+    // The native suggest/decode methods are const. Let a completed token
+    // read the engine concurrently with a gesture, but never with a mutation.
+    // A pending profile or layout change invalidates any previous ranking.
+    private let mutationGate = NSLock()
     func boundaryCandidate(token:String,previous:String,points:[CGPoint]=[]) -> SuggestionItem? {
-        guard preparation.wait(timeout:.now()) == .success else { return nil }
-        // An immediate separator supersedes any queued partial-word work.
+        guard !token.isEmpty, token.utf8.count<=28,
+              preparation.wait(timeout:.now()) == .success else {return nil}
         revisionLock.lock()
         latest &+= 1
         let cached=readyItem
         readyItem=nil
         revisionLock.unlock()
-        if let saved=cached, saved.0==token, saved.1==previous, saved.2==points { return saved.3 }
-        let result = BoundaryResult()
-        let deadline = DispatchTime.now() + .milliseconds(2)
-        queue.async { [weak self] in
-            defer { result.ready.signal() }
-            guard DispatchTime.now() < deadline else { return }
-            result.item = self?.suggestOnQueue(token:token,prevWord:previous,maxOut:1,points:points).first
+        if let saved=cached, saved.0==token, saved.1==previous, saved.2==points {
+            return saved.3.autoApply ? saved.3 : nil
         }
-        // No late document edits. Timeout leaves the original spelling intact.
-        guard result.ready.wait(timeout:deadline) == .success else { return nil }
-        return result.item
+        guard mutationGate.try() else {return nil}
+        defer {mutationGate.unlock()}
+        guard preparation.wait(timeout:.now()) == .success else {return nil}
+        let first=rankReadOnly(token:token,prevWord:previous,maxOut:1,points:points).first
+        return first?.autoApply == true ? first : nil
     }
 
     public init(lexiconPath: String? = nil) {
@@ -88,6 +86,8 @@ public final class OfflineEngineWrapper {
         invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_clear_personal_words(h)
             gb_engine_set_flags(h,true,true,true)
             if profile.options.mixed != false {
@@ -104,48 +104,60 @@ public final class OfflineEngineWrapper {
 
     public func setFlags(autocorrect: Bool, swipe: Bool, learning: Bool) {
         invalidateRanking()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_set_flags(h, autocorrect, swipe, learning)
         }
     }
 
     public func addPersonalWord(_ word: String, pinned: Bool = false) {
         invalidateRanking()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_add_personal_word(h, word, pinned)
         }
     }
 
     public func removePersonalWord(_ word: String) {
         invalidateRanking()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_remove_personal_word(h, word)
         }
     }
 
     public func clearPersonalWords() {
         invalidateRanking()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_clear_personal_words(h)
         }
     }
 
     public func recordRejection(typed: String, rejectedCorrection: String) {
         invalidateRanking()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_record_rejection(h, typed, rejectedCorrection)
         }
     }
 
     public func recordAcceptance(_ word: String) {
         invalidateRanking()
-        queue.async { [weak self] in
+        queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_record_acceptance(h, word)
         }
     }
@@ -155,10 +167,10 @@ public final class OfflineEngineWrapper {
     }
 
     public func suggestSync(token: String, prevWord: String = "", maxOut: Int = 3) -> [SuggestionItem] {
-        queue.sync { suggestOnQueue(token:token, prevWord:prevWord, maxOut:maxOut) }
+        queue.sync { rankReadOnly(token:token, prevWord:prevWord, maxOut:maxOut) }
     }
 
-    private func suggestOnQueue(token:String, prevWord:String, maxOut:Int, points:[CGPoint]=[]) -> [SuggestionItem] {
+    private func rankReadOnly(token:String, prevWord:String, maxOut:Int, points:[CGPoint]=[]) -> [SuggestionItem] {
             guard let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let samples = points.map { GBPoint(x:Float($0.x),y:Float($0.y)) }
@@ -180,7 +192,7 @@ public final class OfflineEngineWrapper {
     }
     #endif
 
-    public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], completion: @escaping ([SuggestionItem]) -> Void) {
+    public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], joinLeft:String? = nil, completion: @escaping ([SuggestionItem]) -> Void) {
         revisionLock.lock()
         latest &+= 1
         readyItem=nil
@@ -193,7 +205,16 @@ public final class OfflineEngineWrapper {
             let current = self.latest == ticket
             self.revisionLock.unlock()
             guard current else { return }
-            let items = self.suggestOnQueue(token: token, prevWord: prevWord, maxOut: 3, points:points)
+            var items = self.rankReadOnly(token: token, prevWord: prevWord, maxOut: 3, points:points)
+            if let left=joinLeft, !token.isEmpty, left.count>=2, token.count>=2 {
+                let span=left+" "+token
+                if var joined=self.rankReadOnly(token:span,prevWord:"",maxOut:1).first,
+                   !joined.autoApply, joined.word != span, !joined.word.contains(" "),
+                   !items.contains(where:{$0.word==joined.word}) {
+                    joined.replacesSuffix=span
+                    items.append(joined)
+                }
+            }
             self.revisionLock.lock()
             if self.latest==ticket, !token.isEmpty, let first=items.first {
                 self.readyItem=(token,prevWord,points,first)
@@ -231,6 +252,8 @@ extension OfflineEngineWrapper {
         guard points.count == 26 else { return }
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             points.withUnsafeBufferPointer { gb_engine_set_centers(h,$0.baseAddress,$0.count) }
         }
     }

@@ -23,16 +23,16 @@ int main(int argc,char** argv){
     a=e.decode_swipe(pts,stod(w),p);w=t;
    }else a=e.suggest(t,p);
    w=e.to_lower_ascii(w);
-   if(!swipe&&w==t)clean++;
+   if(!swipe&&w==e.to_lower_ascii(t))clean++;
    bool ok=false;
    for(auto& c:a)if(e.to_lower_ascii(c.word)==w)ok=true;
    top3+=ok;
-   string best=a.empty()?t:e.to_lower_ascii(a[0].word);
+   string best=a.empty()?(swipe ? string{} : t):e.to_lower_ascii(a[0].word);
    if(!swipe){
     if(a.empty()||!a[0].auto_apply)best=t;
-    if(best!=t){changed++;if(t==w)errors++;}
+    if(best!=t){changed++;if(e.to_lower_ascii(t)==w)errors++;}
    }
-   first+=best==w;n++;
+   first+=e.to_lower_ascii(best)==w;n++;
   }
   cout<<argv[k]<<" top1/committed "<<first<<"/"<<n<<" top3 "<<top3<<" edits "<<changed<<" cleanErrors "<<errors<<"/"<<clean<<endl;
  }

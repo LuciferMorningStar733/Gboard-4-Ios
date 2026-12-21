@@ -6,6 +6,7 @@ enum MixedWords {
         "nenu nuvvu meeru manam naaku neeku ikkada ekkada ela unnaru unnava undi unnanu emaindi entha em chestunnav chestunna bagunnara bagunnanu baagundi vastunna vasthunna vastava veldam cheppu cheppandi raava sare kada avunu kaadu ledu andi anna akka thammudu bava repu ivala inka aina enduku chala ippudu kavali tinava tinnava podam raa vaddhu kaluddam chuddam",
         "Ameerpet Sanathnagar Hyderabad Balanagar Kondapur Kukatpally Gachibowli Madhapur Secunderabad Begumpet Miyapur biryani dosa tiffin metro office meeting call lunch dinner tonight tomorrow"
     ]
+    static let telugu=Set(groups[1].split(separator:" ").map(String.init))
     static let words=groups.joined(separator:" ").split(separator:" ").map(String.init)
     // Nearby Indian names remain suggestion-only, including mixed case.
     private static let places=words.filter{$0.first?.isUppercase==true}

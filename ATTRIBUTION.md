@@ -19,3 +19,11 @@ Tests/train.cjs counts one-, two- and three-word sequences from seven public dom
 ### Synapse 2.0.2 conversational frequencies
 
 Shared/dialogue.tsv is separate from the unmodified seed. Adapted from Hermit Dave’s FrequencyWords, English OpenSubtitles 2018 counts, https://github.com/hermitdave/FrequencyWords/blob/master/content/2018/en/en_50k.txt . The adapted data is licensed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ . Filtered by count (at least 1200), spelling, length and contraction handling. Weights are round(1650 × (count/1200)^0.53), capped at 50000. These are subtitle frequencies and may overrepresent names or scripted dialogue.
+
+### Synapse 2.0.4 dictionary extension
+
+The second section of Shared/dialogue.tsv also includes 7,297 lower-frequency word forms from Hermit Dave’s English 2018 FrequencyWords list, adapted under the same CC BY-SA 4.0 terms above. Tests/extend_dialogue.py filters for an existing root and an observed spelling. It does not synthesize unobserved suffixes. The seed file is unchanged.
+
+### Synapse Beta 5 contextual completions
+
+CoreEngine/NextWords.hpp contains filtered, quantised continuation counts derived from the user roles in the initial portions of Taskmaster-1 (TM-1-2019/woz-dialogs.json and self-dialogs.json), by Bill Byrne, Karthik Krishnamoorthi, Chinnadhurai Sankar, Arvind Neelakantan, Amit Dubey, Kyu-Young Kim and Andy Cedilnik, Google LLC. Source https://github.com/google-research-datasets/Taskmaster/tree/master/TM-1-2019 under Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/ . Tests/build_next.py documents filtering and the validation split. The table contains hashed contexts and frequent successor words. Conversation.hpp adds manually written English and Hinglish examples. No raw dialogue, human evaluation traces or device data are embedded in the build.

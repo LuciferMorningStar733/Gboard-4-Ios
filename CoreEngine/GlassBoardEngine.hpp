@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <memory>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -31,6 +32,8 @@ struct LexiconEntry {
 class Engine {
 public:
     Engine();
+    bool export_index(const std::string& path) const;
+    bool mapped_index() const {return bool(indexMapping_);}
     bool load_lexicon_tsv(const std::string& path);
     void load_builtin_defaults();
     size_t vocabulary_size() const { return lexicon_.size(); }
@@ -65,10 +68,15 @@ private:
     void init_swipe_vocabulary();
     std::unordered_map<std::string, uint32_t> lower_to_idx_;
     // SymSpell-style 1-delete hash index for O(1) candidate lookup over 75k+ words
-    std::vector<std::pair<uint32_t,uint32_t>> delete_index_;
+    std::shared_ptr<void> indexMapping_;
+    const uint64_t *single_=nullptr, *dual_=nullptr;
+    size_t singleCount_=0, dualCount_=0;
+    bool map_index(const std::string& path);
+    uint64_t vocabulary_tag() const;
+    std::vector<uint64_t> delete_index_;
     std::unordered_map<std::string,std::string> custom_;
     std::vector<uint32_t> alphabetical_;
-    std::vector<std::pair<uint32_t,uint32_t>> second_deletes_;
+    std::vector<uint64_t> second_deletes_;
     std::vector<uint32_t> frequent_;
     std::array<std::vector<uint32_t>,26> completions_;
     void finalize_index();

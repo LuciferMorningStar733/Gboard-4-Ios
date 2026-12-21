@@ -9,9 +9,27 @@ using namespace std;
 int main(){
  Engine e;
  assert(e.load_lexicon_tsv("Shared/lexicon_en_in.tsv") && e.vocabulary_size()>=75000);
- for (auto literal : {"talking","things","friends","years","happened","looking","wanted"}) {
+ for (auto literal : {"laptops","alerts","authors","featured","profiles","announcements","editors","talking","things","friends","years","happened","looking","wanted"}) {
    auto suggestions=e.suggest(literal);
    assert(!suggestions.empty() && suggestions.front().word==literal && !suggestions.front().auto_apply);
+ }
+ for(auto sample:vector<pair<string,string>>{{"let me","know"},{"on my","way"},{"thank","you"}}){
+   auto options=e.suggest("",sample.first);
+   assert(!options.empty() && options.front().word==sample.second && !options.front().auto_apply);
+ }
+ auto joined=e.suggest("perf wct");
+ assert(!joined.empty() && joined.front().word=="perfect" && !joined.front().auto_apply);
+ assert(e.suggest("good morning").empty());
+ // Two edge contacts in one word, then the very same letters centred.
+ // The centred version must not be forcibly rewritten.
+ for(float mix:{0.f,.44f}){
+   // f,d,e,o,s intended as f,e,e,l,s. Use actual staggered row centres.
+   vector<Point2D> samples={{.4016f,.571f},{.3034f-.049f*mix,.571f-.162f*mix},{.2544f,.409f},
+            {.8436f+.049f*mix,.409f+.162f*mix},{.2052f,.571f}};
+   auto result=e.suggest("fdeos","",3,samples);
+   assert(!result.empty());
+   if(mix==0)assert(!result.front().auto_apply);
+   else assert(result.front().auto_apply && result.front().word=="feels");
  }
  // Same typed string, different evidence at the W/E boundary.
  vector<Point2D> taps={{.4014f,.733f},{.8436f,.409f},{.3526f,.409f},{.3526f,.409f},

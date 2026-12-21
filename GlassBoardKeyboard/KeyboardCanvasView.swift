@@ -46,14 +46,16 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var canClick=false
     public var enableInputClicksWhenVisible:Bool { canClick && options.click }
 
+    private var leftKeys:Set<String>?
     private func learnedBias(_ key:KeySpec)->CGPoint {
         guard options.adapt, key.id.hasPrefix("char_") else {return .zero}
-        let left=Set(spec.keys(for:.letters).filter{$0.cx<0.5}.map{$0.id})
+        if leftKeys==nil {leftKeys=Set(spec.keys(for:.letters).filter{$0.cx<0.5}.map{$0.id})}
+        guard let left=leftKeys else {return .zero}
         return Metrics.shared.value.correction(for:key.id,left:key.cx<0.5,leftKeys:left)
     }
     func calibrated(_ point:CGPoint) -> KeySpec? {
-        guard let key=keyAt(point:point), page == .letters, options.adapt,
-              key.kind=="char" || key.id=="space" else { return keyAt(point:point) }
+        guard let key=keyAt(point:point) else {return nil}
+        guard page == .letters, options.adapt, key.kind=="char" else {return key}
         let r=key.rect(in:bounds)
         // Never redirect a solid hit, or turn a visible spacebar hit into
         // a letter. Restrict adaptation to the edge of a letter key.
@@ -234,7 +236,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var theme: KeyboardTheme = .graphite { didSet { if oldValue != theme { setNeedsLayout() } } }
     var glassStrength: Double = 0.7 { didSet { if oldValue != glassStrength { setNeedsLayout() } } }
 
-    private var spec: LayoutSpec { didSet { setNeedsLayout() } }
+    private var spec: LayoutSpec { didSet { leftKeys=nil; setNeedsLayout() } }
     func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
     private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], burst:Bool)] = [:]
     private var backspaceTimer: Timer?

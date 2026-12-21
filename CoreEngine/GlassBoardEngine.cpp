@@ -1,12 +1,19 @@
 #include "GlassBoardEngine.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
+#include "NextWords.hpp"
 #include "GlassBoardBridge.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#if defined(__APPLE__) || defined(__linux__)
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <sstream>
 
 #ifdef SYNAPSE_TRAIN
@@ -42,9 +49,9 @@ Engine::Engine() {
     cache_geometry();
     init_bigrams();
     init_contractions_and_splits();
-    lexicon_.reserve(84000);
-    lower_to_idx_.reserve(84000);
-    delete_index_.reserve(710000);
+    lexicon_.reserve(90000);
+    lower_to_idx_.reserve(90000);
+
     load_builtin_defaults();
     init_swipe_vocabulary();
     finalize_index();
@@ -233,7 +240,59 @@ static uint32_t fingerprint(const std::string& key) {
     for (unsigned char c:key) hash=(hash^c)*16777619u;
     return hash;
 }
+// The signed app resources contain ordered, packed (fingerprint, word ID)
+// arrays. They stay file-backed. Missing or mismatched assets use the same
+// in-memory generator, which is also the native reference implementation.
+static constexpr uint64_t format=0x534e504944580001ULL;
+uint64_t Engine::vocabulary_tag() const {
+    uint64_t tag=1469598103934665603ULL;
+    for(const auto& e:lexicon_){
+        tag=(tag^fingerprint(e.lower))*1099511628211ULL;
+        tag=(tag^(e.is_proper?1u:0u)^(e.log_freq>=3.9f?2u:0u)^(everyday_.count(e.lower)?4u:0u))*1099511628211ULL;
+    }
+    return tag;
+}
+bool Engine::export_index(const std::string& path) const {
+    if(indexMapping_ || delete_index_.empty())return false;
+    const uint64_t header[]={format,vocabulary_tag(),delete_index_.size(),second_deletes_.size()};
+    std::ofstream f(path,std::ios::binary|std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(header),sizeof(header));
+    for(auto v:{&delete_index_,&second_deletes_})
+        f.write(reinterpret_cast<const char*>(v->data()),v->size()*sizeof(uint64_t));
+    f.close();
+    return bool(f);
+}
+bool Engine::map_index(const std::string& path) {
+#if defined(__APPLE__) || defined(__linux__)
+    int fd=open(path.c_str(),O_RDONLY);
+    if(fd<0)return false;
+    struct stat st{};
+    if(fstat(fd,&st)!=0 || st.st_size<32 || st.st_size>32*1024*1024 || st.st_size%8){
+        close(fd);return false;
+    }
+    size_t size=static_cast<size_t>(st.st_size);
+    void* addr=mmap(nullptr,size,PROT_READ,MAP_PRIVATE,fd,0);
+    close(fd);
+    if(addr==MAP_FAILED)return false;
+    std::shared_ptr<void> mapping(addr,[size](void* p){munmap(p,size);});
+    auto data=static_cast<const uint64_t*>(addr);
+    if(data[0]!=format || data[1]!=vocabulary_tag() || data[2]==0 ||
+       data[2]>size/8-4 || data[3]!=size/8-4-data[2])return false;
+    single_=data+4;singleCount_=data[2];
+    dual_=single_+singleCount_;dualCount_=data[3];
+    indexMapping_=std::move(mapping);
+    return true;
+#else
+    (void)path;
+    return false;
+#endif
+}
 void Engine::finalize_index() {
+    delete_index_.clear();
+    if(!indexMapping_){
+        if(lexicon_.size()>50000)delete_index_.reserve(725000);
+        for(uint32_t i=0;i<lexicon_.size();++i)index_word_deletes(i,lexicon_[i].lower);
+    }
     std::sort(delete_index_.begin(),delete_index_.end());
     frequent_.clear();
     for(auto& bucket:completions_) bucket.clear();
@@ -247,12 +306,12 @@ void Engine::finalize_index() {
            w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos) continue;
         frequent_.push_back(i);
         if(w.size()>=5) completions_[w.front()-'a'].push_back(i);
-        if(w.size()<6 || w.size()>16)continue;
+        if(indexMapping_ || w.size()<6 || w.size()>16)continue;
         for(size_t j=0;j<w.size();++j){
             auto d=w; d.erase(j,1);
             for(size_t k=j;k<d.size();++k){
                 auto dd=d; dd.erase(k,1);
-                second_deletes_.emplace_back(fingerprint(dd),i);
+                second_deletes_.push_back((uint64_t(fingerprint(dd))<<32)|i);
             }
         }
     }
@@ -269,7 +328,7 @@ void Engine::index_word_deletes(uint32_t idx, const std::string& lower) {
     // 1-delete keys (plus adjacent-swap canonical key)
     for (size_t i = 0; i < lower.size(); ++i) {
         std::string del = lower.substr(0, i) + lower.substr(i + 1);
-        delete_index_.emplace_back(fingerprint(del),idx);
+        delete_index_.push_back((uint64_t(fingerprint(del))<<32)|idx);
     }
 }
 
@@ -297,7 +356,7 @@ void Engine::add_word_internal(const std::string& word, float freq, bool is_prop
     }
     lower_to_idx_[lower] = idx;
     lexicon_.push_back(std::move(e));
-    if (index_deletes) index_word_deletes(idx, lower);
+    (void)index_deletes; // built once in finalize_index after resource validation
 }
 
 bool Engine::load_lexicon_tsv(const std::string& path) {
@@ -352,6 +411,8 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
     }
     swipe_extras_.clear();
     for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
+    indexMapping_.reset();
+    map_index(path.substr(0,path.find_last_of("/\\")+1)+"deletes.gbidx");
     finalize_index();
     return loaded > 0;
 }
@@ -468,19 +529,58 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         if(prev_word.empty())return results;
         const auto history=to_lower_ascii(prev_word);
         const auto last=history.substr(history.find_last_of(' ')+1);
+        // Enumerate only observed continuations; never scan the dictionary
+        // behind a space or rank the whole vocabulary from a single prefix.
+        auto offer=[&](const std::string& w,float score){
+            if(w==last || w.empty())return;
+            std::string display=w=="i" ? "I" : w;
+            if(display.rfind("i'",0)==0)display[0]='I';
+            for(auto& item:results)if(item.word==display){item.score+=score;return;}
+            results.push_back({display,score,false});
+        };
+        auto lookup=[&](const std::string& context,bool pair){
+            auto key=fingerprint(context);
+            auto end=std::end(dialogue::next);
+            auto it=std::lower_bound(std::begin(dialogue::next),end,key,
+                [](const auto& a,uint32_t b){return a.key<b;});
+            for(;it!=end && it->key==key;++it)
+                offer(it->word,(pair?0.34f:0.08f)+(pair?2.45f:1.16f)*it->score/255.f);
+            Conversation::shared().each(context,[&](const auto& w,float p){
+                offer(w,(pair?1.25f:0.25f)+(pair?3.f:1.4f)*p);
+            });
+        };
+        lookup(last,false);
+        if(history!=last)lookup(history,true);
         auto pair=bigrams_.find(last);
-        for(auto id:frequent_){
-            const auto& e=lexicon_[id];
-            if(e.lower==last || e.lower.size()<2)continue;
-            float score=Conversation::shared().bonus(history,last,e.lower)+prior(prior1,last+" "+e.lower);
-            if(last!=history)score+=1.35f*prior(prior2,history+" "+e.lower);
-            if(pair!=bigrams_.end() && pair->second.count(e.lower))score+=pair->second.at(e.lower);
-            if(score>0) results.push_back({e.word,score+0.08f*e.log_freq,false});
-        }
+        if(pair!=bigrams_.end()) for(const auto& item:pair->second)
+            if(item.second>0.65f)offer(item.first,item.second*.7f);
         std::sort(results.begin(),results.end(),[](const auto& a,const auto& b){
             return a.score==b.score ? a.word<b.word : a.score>b.score;
         });
         if(results.size()>max_out)results.resize(max_out);
+        return results;
+    }
+
+    // Explicit two-part query. Never automatically delete across a space.
+    // Only use the joined spelling when at least one part is unknown.
+    auto gap=token.find(' ');
+    if(gap!=std::string::npos && gap>=2 && token.size()>=gap+3 && token.size()<=19){
+        auto left=token.substr(0,gap),right=token.substr(gap+1);
+        if(!is_protected_token(left) && !is_protected_token(right) &&
+           (!lower_to_idx_.count(left)||!lower_to_idx_.count(right)) &&
+           !personal_words_.count(left) && !personal_words_.count(right) &&
+           !rejected_pairs_.count(left) && !rejected_pairs_.count(right)){
+            auto joined=left+right;
+            auto options=suggest(joined,prev_word,3);
+            for(auto& item:options){
+                auto w=to_lower_ascii(item.word);
+                if(w.size()!=joined.size() || w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos)continue;
+                if(w!=joined && (!item.auto_apply || weighted_edit_distance(joined,w)>0.65f))continue;
+                if(w.compare(0,left.size(),left)!=0 && w.compare(left.size(),right.size(),right)!=0)continue;
+                results.push_back({item.word,item.score,false});
+                break;
+            }
+        }
         return results;
     }
 
@@ -556,19 +656,27 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     if (!keep && lower=="abd" && !prev_lower.empty() && max_out>1)
         return {{token,10,false},{"and",4,false}};
     bool valid=keep || lower_to_idx_.count(lower);
+    if(valid && max_out==1)return {{token,10,false}};
     if(valid) results.push_back({token,10,false});
     std::unordered_set<uint32_t> cand_ids;
+    auto lookupDelete=[&](const std::string& key,const uint64_t *start,size_t count){
+        if(!count)return;
+        uint64_t prefix=uint64_t(fingerprint(key))<<32;
+        const auto *end=start+count;
+        for(auto p=std::lower_bound(start,end,prefix);p!=end && (*p>>32)==(prefix>>32);++p){
+            uint32_t id=uint32_t(*p);
+            if(id<lexicon_.size())cand_ids.insert(id);
+        }
+    };
     auto collect=[&](const std::string& key){
-        auto hash=fingerprint(key);
-        auto it=std::lower_bound(delete_index_.begin(),delete_index_.end(),std::make_pair(hash,0u));
-        for(;it!=delete_index_.end() && it->first==hash;++it) cand_ids.insert(it->second);
+        if(indexMapping_)lookupDelete(key,single_,singleCount_);
+        else lookupDelete(key,delete_index_.data(),delete_index_.size());
     };
     if (!valid && lower.size()>1) {
     if(lower.size()>=6 && lower.size()<=16){
         auto second=[&](const std::string& k){
-            auto hash=fingerprint(k);
-            auto it=std::lower_bound(second_deletes_.begin(),second_deletes_.end(),std::make_pair(hash,0u));
-            for(;it!=second_deletes_.end() && it->first==hash;++it)cand_ids.insert(it->second);
+            if(indexMapping_)lookupDelete(k,dual_,dualCount_);
+            else lookupDelete(k,second_deletes_.data(),second_deletes_.size());
         };
         second(lower);
         for(size_t j=0;j<lower.size();++j){
@@ -708,6 +816,23 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         }
     }
 
+    // Score apostrophe-free variants with the same key distances as
+    // ordinary candidates. Keep valid spellings and proper names intact.
+    if(!valid && lower.size()>=4 && lower.size()<=9) {
+        for(const auto& form:contractions_){
+            auto& plain=form.first;
+            if(plain.size()<4 || std::abs(int(plain.size())-int(lower.size()))>1)continue;
+            if(plain.front()!=lower.front() && plain.back()!=lower.back())continue;
+            float d=weighted_edit_distance(lower,plain);
+            bool negative=plain.size()>=5 && plain.compare(plain.size()-2,2,"nt")==0;
+            bool omission=negative && plain.size()==lower.size()+1 &&
+                          lower.compare(lower.size()-2,2,"nt")==0 && plain.front()==lower.front();
+            if(d>0.63f && !(omission && d<=0.86f))continue;
+            bool safe=(negative || plain.size()>=6) && (omission || d<=0.63f);
+            scored.push_back({form.second,to_lower_ascii(form.second),safe ? d : 2.f,
+                              (safe?4.8f:3.4f)-d*2.85f+contextual(plain)});
+        }
+    }
     for (const auto& pair:custom_) {
         bool prefix=pair.first.find(lower)==0;
         if(!prefix && (pair.first.size()!=lower.size() || pair.first.front()!=lower.front())) continue;
@@ -732,14 +857,18 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if(!lower_to_idx_.count(left) || !lower_to_idx_.count(right))continue;
             const auto& a=lexicon_[lower_to_idx_.at(left)];
             const auto& b=lexicon_[lower_to_idx_.at(right)];
-            if(a.is_proper || b.is_proper || (a.log_freq<3.5f && !everyday_.count(left)) ||
-                (b.log_freq<3.5f && !everyday_.count(right)))continue;
+            if(a.is_proper || b.is_proper)continue;
+            bool bothCommon=(a.log_freq>=3.5f || everyday_.count(left)) &&
+                            (b.log_freq>=3.5f || everyday_.count(right));
+            if(!bothCommon && (left.size()<3 || right.size()<3))continue;
             auto phrase=left+" "+right;
             auto bi=bigrams_.find(left);
             bool familiar=bi!=bigrams_.end() && bi->second.count(right);
             float evidence=prior(prior1,phrase);
-            scored.push_back({phrase,phrase,(familiar || evidence>=0.48f) ? 0.6f : 2.f,
-                1.7f+1.6f*evidence+(familiar ? 2.f : 0.f)+contextual(left)});
+            float link=Conversation::shared().bonus(left,left,right);
+            bool strong=bothCommon && (familiar || evidence>=0.48f || link>=0.4f);
+            scored.push_back({phrase,phrase,strong ? 0.6f : 2.f,
+                (bothCommon?1.7f:0.52f)+1.6f*evidence+link+(familiar ? 2.f : 0.f)+contextual(left)});
         }
     }
     // A missing space and a keyboard slip can occur in the same gesture.
@@ -812,6 +941,23 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                     (leader.score>=3.85f || (leader.score>=3.3f && margin>=1.45f && leader.lower.back()==lower.back()) || (bigrams_.count(prev_lower) &&
                      bigrams_.at(prev_lower).count(leader.lower)))) auto_ok=true;
             }
+            // Multiple distinct near-edge taps need mutually consistent
+            // physical evidence. Reject centre strikes and distant contacts.
+            if(spatial && lower.size()>=4 && leader.lower.size()==lower.size() &&
+               leader.dist>0.88f && leader.dist<=1.75f && leader.score>1.22f &&
+               margin>=1.05f && lower_to_idx_.count(leader.lower)) {
+                const auto& candidate=lexicon_[lower_to_idx_.at(leader.lower)];
+                int misses=0;
+                float total=0,worst=0;
+                for(size_t k=0;k<lower.size();++k)if(lower[k]!=leader.lower[k]){
+                    float delta=distance2(k,leader.lower[k])-distance2(k,lower[k]);
+                    total+=delta;
+                    worst=std::max(delta,worst);
+                    ++misses;
+                }
+                if(!candidate.is_proper && (candidate.log_freq>=3.75f || everyday_.count(leader.lower)) &&
+                   misses>=2 && misses<=3 && worst<0.51f && total<0.32f*misses)auto_ok=true;
+            }
             if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= (lower.size()>=6 ? 0.96f : 1.45f) && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
                 auto_ok = true;
             }
@@ -827,6 +973,15 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if(odds>3.f && leader.dist<=0.86f && lower.size()>=6 && margin>=0.75f && leader.score>0.45f &&
                (spatial || everyday_.count(leader.lower)))auto_ok=true;
 #endif
+            // A rare dictionary neighbour is not enough to force a repair
+            // when a much more common alternative is close behind.
+            if(auto_ok && scored.size()>1 && margin<1.18f && !everyday_.count(leader.lower)) {
+                auto a=lower_to_idx_.find(leader.lower);
+                auto b=lower_to_idx_.find(scored[1].lower);
+                if(a!=lower_to_idx_.end() && b!=lower_to_idx_.end() &&
+                   lexicon_[a->second].log_freq<3.3f &&
+                   lexicon_[b->second].log_freq>4.25f)auto_ok=false;
+            }
         }
         if(std::any_of(results.begin(),results.end(),[&](const auto& c){return c.word==scored[i].word;})) continue;
         results.push_back({scored[i].word, scored[i].score, auto_ok});
@@ -864,8 +1019,12 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         const float x=a.x-b.x,y=0.61f*(a.y-b.y);
         return std::sqrt(x*x+y*y);
     };
+    // A long, smooth gesture typically has a more precise start than end.
+    // Compare rounded corners using a soft penalty, allowing overshoot on lift.
+    const bool continuous=raw_points.size()>=14 && raw_points.size()>24.f*path_len;
+    float reach=continuous ? .154f : .13f;
     auto scoreWord=[&](const std::string& word,const std::string& lower,float freq,bool proper,float ds,float de){
-        if(ds>0.13f || de>0.13f) return;
+        if(ds>0.13f || de>reach) return;
         std::array<Point2D,24> ideal;
         if(!build_swipe_template(lower,ideal)) return;
         float locDist=0, shapeDist=0;
@@ -891,6 +1050,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         const bool common=everyday_.count(lower) && (freq>3.21f || locDist<0.078f);
         const bool known=personal_words_.count(lower);
         float score=-15*locDist-3.4f*shapeDist-6.0f*(ds+de);
+        if(continuous) score-=105.f*ds*ds+18.f*de*de-2.f*de;
         // Avoid letting frequency override an exact trace.
         if(locDist<0.014f && ds+de<0.034f) score+=0.9f;
         const float language=prior(prior0,lower);
@@ -905,6 +1065,9 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             score+=prior(prior1,prev_lower+" "+lower);
             if(context!=prev_lower) score+=prior(prior2,context+" "+lower);
         }
+        // Low-count inflections can be valid without being likely enough
+        // to displace a near-identical high-frequency trace.
+        if(!common && !known && freq<3.18f) score-=std::min(0.38f,3.18f-freq);
         if(!common && proper && freq<4 && !known && language<0.4f) score-=0.66f;
         if(known) {
             score+=pinned_words_.count(lower) ? 0.85f : 0.55f;
@@ -928,7 +1091,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         if(ds>0.13f) continue;
         for(char last='a';last<='z';++last) {
             float de=metric(end_pt,key_centers_.at(last));
-            if(de>0.13f) continue;
+            if(de>reach) continue;
             for(auto idx:swipe_buckets_[(first-'a')*26+(last-'a')]) {
                 const auto& e=lexicon_[idx];
                 scoreWord(e.word,e.lower,e.log_freq,e.is_proper,ds,de);
@@ -1011,6 +1174,11 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             progress=where;
             keys++;
         }
+        if(continuous) {
+            // Prefer paths that actually pass through the intended letters.
+            // Saturate the penalty for a single cut corner or a lift overshoot.
+            hits[n].score-=std::min(1.25f,11.f*misses/keys+4.0f*worst);
+        }
         float scatter=0,biasX=0,biasY=0;
         for(int k=0;k<24;k++){
             float x=loc[k].x-ideal[k].x, y=(loc[k].y-ideal[k].y)*0.61f;
@@ -1033,6 +1201,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         // Preserve the existing chat prior for very short traces, whose
         // geometry alone is often ambiguous (especially doubled letters).
         float strength=std::clamp((actual-0.42f)*0.76f,0.f,0.56f);
+        // The learned head was fit on sparse turns. Dense, continuous
+        // tracks carry different timing and rounding statistics.
+        const float density=raw_points.size()/(actual+0.15f);
+        strength*=std::clamp((30.f-density)/12.f,0.f,1.f);
         hits[n].score+=strength*std::clamp(evidence,-6.f,5.f);
 #endif
         hits[n].score+=12.f*std::max(0.f,0.14f-prev[24]/24.f);

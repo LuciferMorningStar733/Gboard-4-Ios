@@ -1,0 +1,1 @@
+Synapse index placeholder. Tests/run.sh creates the native read-only index before archive. Standalone builds use the dynamic fallback.

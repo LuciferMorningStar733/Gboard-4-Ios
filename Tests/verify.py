@@ -13,7 +13,8 @@ for folder in [app,ext]:
  assert any(line.upper().split()==['PLATFORM','IOS'] for line in platform.splitlines()),platform
  assert (folder/'layout_spec.json').is_file()
  assert len((folder/'lexicon_en_in.tsv').read_text().splitlines())>=75002
- assert len((folder/'dialogue.tsv').read_text().splitlines())>=15000
+ assert len((folder/'dialogue.tsv').read_text().splitlines())>=22500
+ assert (folder/"deletes.gbidx").stat().st_size>5000000
  if folder==app: parent=d['CFBundleIdentifier']
  else:
   assert d['CFBundleIdentifier'].startswith(parent+'.')

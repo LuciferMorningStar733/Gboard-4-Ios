@@ -109,6 +109,9 @@ final class Integration: XCTestCase {
         worker.holdWorkerForTest(gate)
         let start=CACurrentMediaTime()
         XCTAssertNil(worker.boundaryCandidate(token:"typing",previous:""))
+        // The background worker remains blocked. A completed typo still
+        // receives its correction from the independent read-only path.
+        XCTAssertEqual(worker.boundaryCandidate(token:"recieve",previous:"did")?.word,"receive")
         XCTAssertLessThan(CACurrentMediaTime()-start,0.15)
     }
 
@@ -1593,5 +1596,33 @@ extension Integration {
         board.waitForTestEngine()
         try await Task.sleep(nanoseconds:80_000_000)
         XCTAssertEqual(doc.text,"different field")
+    }
+}
+
+extension Integration {
+    @MainActor func testManualJoinAndUndo() async throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let board=KeyboardViewController(), doc=Document()
+        doc.text="a perf "
+        board.testProxy=doc
+        board.useTestDefaults(defaults)
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for letter in "wct" {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="char_"+String(letter)}))
+        }
+        for _ in 0..<200 {
+            if board.testSuggestions.contains(where:{$0.replacesSuffix != nil}) {break}
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        XCTAssertEqual(doc.text,"a perf wct")
+        let fix=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="perfect"})
+        fix.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"a perfect ")
+        board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="backspace"}))
+        XCTAssertEqual(doc.text,"a perf wct ")
     }
 }

@@ -23,7 +23,9 @@ targets:
       - path: GlassBoardKeyboard
         excludes: [Info.plist]
       - path: Shared
-        excludes: [lexicon_en_in.tsv, dialogue.tsv]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx]
+      - path: Shared/deletes.gbidx
+        buildPhase: resources
       - path: Shared/dialogue.tsv
         buildPhase: resources
       - path: Shared/lexicon_en_in.tsv
@@ -49,7 +51,9 @@ targets:
     sources:
       - path: GlassBoardKeyboard
       - path: Shared
-        excludes: [lexicon_en_in.tsv, dialogue.tsv]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx]
+      - path: Shared/deletes.gbidx
+        buildPhase: resources
       - path: Shared/dialogue.tsv
         buildPhase: resources
       - path: Shared/lexicon_en_in.tsv

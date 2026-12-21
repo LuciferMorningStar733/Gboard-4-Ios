@@ -326,7 +326,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasView.canClick=hasFullAccess
         startMonitor()
     }
-    private func resetEditing() {
+    private func resetEditing(keepStrip:Bool=false) {
         cancelGlide()
         manualOnly=false
         restoredChoice=nil
@@ -346,7 +346,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         suggestions = []
         isSwipeResult = false
         swipeInsertion = ""
-        rebuildToolbar()
+        if keepStrip && !swipeStrip && candidateButtons.count==3 {
+            // Keep layout and constraints, invalidate every old button now.
+            updateCandidates()
+        } else {rebuildToolbar()}
     }
     private var applied:Profile?
     private var effectiveTheme:KeyboardTheme {
@@ -707,7 +710,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             if button.currentTitle != word {button.setTitle(word,for:.normal)}
             button.setTitleColor(highlighted ? tint : style.ink,for:.normal)
             button.accessibilityLabel=word
-            button.accessibilityHint=highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
+            button.accessibilityHint=item?.replacesSuffix != nil ? "Join the previous two parts" : highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
         }
     }
     private func rebuildToolbar() {
@@ -1360,15 +1363,21 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func predictNext(_ word:String) {
         guard profile.value.options.suggestions,proseField,let expected=cursor(),expected.before.hasSuffix(" ") else {return}
         let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
-        let local=profile.value.next(word).filter {
+        let learned=profile.value.next(word).filter {
             Self.commonSlips[$0]==nil || profile.value.pins.contains($0) || profile.value.rejected[$0] != nil
-        } + (profile.value.options.mixed != false ? MixedWords.candidates(word,"") : [])
+        }
+        let mixed=profile.value.options.mixed != false ? MixedWords.candidates(word,"") : []
+        let previous=history.lowercased().split(separator:" ").dropLast().last.map(String.init) ?? ""
+        let localFirst=MixedWords.roman.contains(previous) || MixedWords.roman.contains(word.lowercased()) ||
+            MixedWords.telugu.contains(word.lowercased())
         let ticket=generation
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
             guard let self,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
             var seen=Set<String>()
-            let words=(local+items.map{$0.word}).filter{seen.insert($0.lowercased()).inserted}
-            guard !words.isEmpty else {return}
+            let general=items.map{$0.word}
+            let choices=learned+(localFirst ? mixed+general : general+mixed)
+            let words=choices.filter{seen.insert($0.lowercased()).inserted}
+            guard !words.isEmpty else {self.rebuildToolbar();return}
             self.stamp=expected
             self.suggestions=words.prefix(3).map{SuggestionItem(word:$0,score:1,autoApply:false)}
             self.rebuildToolbar()
@@ -1380,6 +1389,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let prev = previousWordBeforeCurrentToken()
         let expected = stamp
         let safe = !manualOnly && proseField && expected != nil && expected == cursor() && expected?.permits(token) == true
+        let keepStrip=safe && separator==" " && profile.value.options.suggestions && profile.value.shortcuts?[token]==nil
         if safe && !isSwipeResult && !token.isEmpty { count { $0.words+=1 } }
         let shortcut=isSwipeResult ? nil : profile.value.shortcuts?[token]
         if safe, separator != "\n", let expected,
@@ -1388,7 +1398,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let prefix = String(expected.before.dropLast(token.count))
             let result = CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement + separator)
             let alternatives=suggestions.map{$0.word}
-            resetEditing()
+            resetEditing(keepStrip:keepStrip)
             for _ in token { inputProxy.deleteBackward() }
             inputProxy.insertText(replacement + separator)
             priorChoices=alternatives
@@ -1404,7 +1414,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         inputProxy.insertText(separator)
         let evaluated = automatic
-        resetEditing()
+        resetEditing(keepStrip:keepStrip)
         if safe {
             // Do not promote an unevaluated typo just because the worker was late.
             // Repeatedly missing a proposed edit must not turn the slip into
@@ -1438,9 +1448,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         rebuildToolbar()
         let history = expected.before.dropLast(token.count).split(whereSeparator:{ !$0.isLetter }).suffix(2)
         let prev = history.last.map(String.init) ?? ""
-        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts) { [weak self] items in
+        let span=prev+" "+token
+        let leftContext=expected.before.dropLast(span.count)
+        let mayJoin = !manualOnly && !autoInitial && token.count>=2 && prev.count>=2 &&
+            span.count<=19 && expected.before.hasSuffix(span) &&
+            (leftContext.isEmpty || leftContext.last?.isWhitespace==true) &&
+            span.allSatisfy { $0==" " || ($0.isASCII && $0.isLowercase) } &&
+            !MixedWords.preserves(prev,after:"") && !profile.value.pins.contains(prev) &&
+            !profile.value.pins.contains(lookup) && profile.value.rejected[lookup]==nil
+        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,joinLeft:mayJoin ? prev : nil) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
-            var ranked = items.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
+            var ranked = items.filter{$0.replacesSuffix==nil}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
             if let raw = self.profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),
                self.permitsCorrection(token,lookup) {
                 let known=self.present(raw)
@@ -1451,9 +1469,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 if MixedWords.preserves(lookup,after:prev) {
                     ranked.removeAll{$0.autoApply}
                 }
-                if let extra=MixedWords.nearbyPlace(lookup) ?? MixedWords.candidates(prev,lookup).first {
+                // A two-letter English prefix is not sufficient evidence
+                // to displace the primary completion with an unrelated place.
+                let localContext=MixedWords.pairs[prev.lowercased()] != nil || MixedWords.roman.contains(prev.lowercased())
+                let mixedSuggestion=(localContext || lookup.count>=4) ? MixedWords.candidates(prev,lookup).first : nil
+                if let extra=MixedWords.nearbyPlace(lookup) ?? mixedSuggestion {
                     ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
-                    let slot=ranked.first?.autoApply==true ? 1 : 0
+                    let slot=ranked.first?.autoApply==true ? 1 : (localContext || lookup.count>=6 ? 0 : min(1,ranked.count))
                     ranked.insert(SuggestionItem(word:self.present(extra),score:2,autoApply:false),at:slot)
                 }
             }
@@ -1477,6 +1499,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 list.removeAll { $0.word == next }
                 list.insert(SuggestionItem(word:next,score:10,autoApply:false),at:0)
             }
+            if mayJoin,let joined=items.first(where:{$0.replacesSuffix==span}) {
+                // Keep the single-word decision and the literal, plus a
+                // separately tagged, manual repair for an accidental space.
+                list=Array(list.prefix(2))
+                list.append(joined)
+            }
             self.suggestions = Array(list.prefix(3))
             self.rebuildToolbar()
         }
@@ -1490,7 +1518,21 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
               currentToken.isEmpty || expected.permits(currentToken) || (manualOnly && expected.compoundTail(currentToken)) else { resetEditing(); return }
         guard candidateButtons.contains(where:{$0 === sender}) else {return}
-        let chosen = suggestions[sender.tag].word
+        let selection=suggestions[sender.tag]
+        let chosen=selection.word
+        if let suffix=selection.replacesSuffix {
+            guard !isSwipeResult, !manualOnly, !currentToken.isEmpty, proseField,
+                  suffix.hasSuffix(" "+currentToken), expected.before.hasSuffix(suffix),
+                  expected==cursor(), inputProxy.selectedText?.isEmpty != false else {resetEditing();return}
+            let prior=String(expected.before.dropLast(suffix.count))
+            guard prior.isEmpty || prior.last?.isWhitespace==true else {resetEditing();return}
+            resetEditing()
+            for _ in suffix {inputProxy.deleteBackward()}
+            inputProxy.insertText(chosen+" ")
+            undoStamp=CursorStamp(id:expected.id,before:prior,after:expected.after).appending(chosen+" ")
+            lastAutoUndo=UndoRecord(originalTyped:suffix,appliedWord:chosen,trailingSeparator:" ",contextFingerprint:currentContextFingerprint())
+            return
+        }
         if let undo=restoredChoice {
             let suffix=undo.originalTyped+undo.trailingSeparator
             guard expected.before.hasSuffix(suffix),expected==cursor() else {resetEditing();return}
