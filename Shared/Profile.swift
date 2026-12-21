@@ -100,7 +100,15 @@ final class LocalProfile: ObservableObject {
         copy.shortcuts=nil
         return copy
     }
+    private static let sizeKey = "synapse.height.v1"
+    private struct SavedSize: Codable {
+        let preset: HeightPreset
+        let fine: Double
+    }
+    private var reloading = false
     func reload() {
+        reloading = true
+        defer { reloading = false }
         var next = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? value
         if let file, let data=try? Data(contentsOf:file),
            var saved=try? JSONDecoder().decode(Profile.self,from:data) {
@@ -113,10 +121,22 @@ final class LocalProfile: ObservableObject {
             saved.shortcuts=next.shortcuts
             next=saved
         }
+        // A second controller can save an older appearance while learning.
+        // Only a size edit updates the independent height preference.
+        if let data=store.data(forKey:Self.sizeKey),
+           let size=try? JSONDecoder().decode(SavedSize.self,from:data),
+           (224...344).contains(Double(size.preset.baseHeightPt)+size.fine) {
+            next.preset=size.preset
+            next.fine=size.fine
+        }
         if next != value { value=next }
     }
     @Published var value: Profile {
         didSet {
+            if !reloading, oldValue.preset != value.preset || oldValue.fine != value.fine,
+               let data=try? JSONEncoder().encode(SavedSize(preset:value.preset,fine:value.fine)) {
+                store.set(data,forKey:Self.sizeKey)
+            }
             if let file, Self.appearance(oldValue) != Self.appearance(value),
                let data=try? JSONEncoder().encode(Self.appearance(value)) {
                 try? data.write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])

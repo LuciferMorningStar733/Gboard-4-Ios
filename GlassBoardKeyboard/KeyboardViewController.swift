@@ -313,6 +313,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     public override func viewDidAppear(_ animated:Bool) {
         super.viewDidAppear(animated)
+        updateHeightConstraint()
         if profile.value.options.diagnostics { metrics.value.launches+=1; metrics.schedule() }
         visible=true
         feedbackDocument=inputProxy.documentIdentifier
@@ -440,6 +441,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        (view as? UIInputView)?.allowsSelfSizing = true
 
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -544,17 +546,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         feedbackDocument=nil
         canvasView?.suspendFeedback()
         gemini.cancelInFlight()
-        if resizeBar != nil { cancelResize() }
+        if resizeBar != nil { saveResize() }
         dismissFloating()
         monitor?.invalidate(); metrics.save()
         closeDrawer()
         resetEditing()
     }
 
+    public override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        if resizeBar == nil, heightConstraint != nil { updateHeightConstraint() }
+    }
+
     private func updateHeightConstraint() {
-        let isLandscape = traitCollection.verticalSizeClass == .compact || view.bounds.width > 600
+        let isLandscape = traitCollection.verticalSizeClass == .compact || (traitCollection.verticalSizeClass == .unspecified && view.bounds.width > 600)
         let targetH = layoutSpec.resolvedHeight(preset: activePreset, fineOffsetPt: fineHeightOffset, isLandscape: isLandscape)
         if let c = heightConstraint {
+            if !c.isActive { c.isActive = true }
             if c.constant != targetH { c.constant = targetH }
             if resizeBar != nil { updateResizeLabel() }
         } else {
@@ -870,26 +878,56 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
 
+    private var preferredColumn:Int?
     public func canvasCursorBegan() {
+        preferredColumn=nil
         resetEditing()
     }
 
+    // The proxy exposes local text but no host line rectangles. Estimate
+    // word wrapping at body size, keeping offsets in whole Characters.
     public func canvasCursorMoved(columns:Int,lines:Int) {
         guard draft==nil else {return}
-        var offset = columns
-        // The proxy exposes text, not the host's visual line fragments.
-        // Only cross explicit newlines, using the available local column.
-        if lines != 0, let before = inputProxy.documentContextBeforeInput,
-           let after = inputProxy.documentContextAfterInput {
-            let left = String(before.suffix(1024))
-            let rows = (left + String(after.prefix(1024))).components(separatedBy:"\n")
-            let prefix = left.components(separatedBy:"\n")
-            let row = prefix.count-1
-            let target = max(0,min(rows.count-1,row+lines))
-            if row != target {
-                let start = rows.prefix(target).reduce(0) { $0+$1.count+1 }
-                offset += start + min(prefix.last?.count ?? 0,rows[target].count) - left.count
+        var offset=columns
+        if lines == 0 { preferredColumn=nil }
+        else {
+            let left=Array((inputProxy.documentContextBeforeInput ?? "").suffix(768))
+            let right=Array((inputProxy.documentContextAfterInput ?? "").prefix(768))
+            let text=left+right
+            let font=UIFont.preferredFont(forTextStyle:.body)
+            let width=max(120,view.bounds.width-48)
+            let capacity=max(8,Int(width/(font.pointSize*0.5)))
+            var rows=[Range<Int>]()
+            var start=0
+            while start < text.count {
+                var end=start, split=start, units=0
+                while end<text.count && !text[end].isNewline {
+                    let cost=text[end].isASCII ? 1 : 2
+                    if units+cost>capacity {break}
+                    units+=cost
+                    end+=1
+                    if text[end-1].isWhitespace {split=end}
+                }
+                if end<text.count && text[end].isNewline {
+                    rows.append(start..<end)
+                    start=end+1
+                } else {
+                    if end<text.count && split>start {end=split}
+                    rows.append(start..<end)
+                    start=end
+                }
             }
+            if text.isEmpty || text.last?.isNewline == true {rows.append(start..<start)}
+            let row=rows.lastIndex(where:{$0.lowerBound<=left.count}) ?? 0
+            let target=max(0,min(rows.count-1,row+lines))
+            if row != target {
+                let desired=max(0,(preferredColumn ?? (left.count-rows[row].lowerBound))+columns)
+                preferredColumn=desired
+                let dest=rows[target]
+                let wrapped=dest.upperBound<text.count && !text[dest.upperBound].isNewline
+                let last=max(0,dest.count-(wrapped ? 1 : 0))
+                offset=dest.lowerBound+min(desired,last)-left.count
+            } else if columns != 0 {preferredColumn=nil}
         }
         if offset != 0 { inputProxy.adjustTextPosition(byCharacterOffset:offset) }
     }
@@ -1573,7 +1611,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var dragOrigin:CGFloat=0
     private var dragHeight:CGFloat=0
     private var landscapeResize:Bool {
-        traitCollection.verticalSizeClass == .compact || view.bounds.width > 600
+        traitCollection.verticalSizeClass == .compact || (traitCollection.verticalSizeClass == .unspecified && view.bounds.width > 600)
     }
 
     private func beginResize() {

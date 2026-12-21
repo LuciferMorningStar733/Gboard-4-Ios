@@ -332,10 +332,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         guard cursorTouch != nil else { return }
         let pitch=CGFloat(options.cursorStep ?? 6)
         let dx = Int((p.x-cursorAnchor.x)/pitch)
-        let dy = Int((p.y-cursorAnchor.y)/32)
+        let dy = Int((p.y-cursorAnchor.y)/20)
         if dx != 0 || dy != 0 {
             cursorAnchor.x += CGFloat(dx)*pitch
-            cursorAnchor.y += CGFloat(dy)*32
+            cursorAnchor.y += CGFloat(dy)*20
             delegate?.canvasCursorMoved(columns:dx,lines:dy)
         }
         let edge = p.x <= 12 ? -1 : (p.x >= bounds.width-12 ? 1 : 0)
@@ -609,7 +609,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let palette = KeycapPalette.resolved(theme:theme,strength:glassStrength)
         if cursorTouch != nil {
-            let hint = "↔  Move cursor" as NSString
+            let hint = "✥  Drag in any direction" as NSString
             let attrs:[NSAttributedString.Key:Any] = [.font:UIFont.systemFont(ofSize:17,weight:.semibold),.foregroundColor:palette.labelColor]
             let size = hint.size(withAttributes:attrs)
             hint.draw(at:CGPoint(x:bounds.midX-size.width/2,y:bounds.height*0.48),withAttributes:attrs)

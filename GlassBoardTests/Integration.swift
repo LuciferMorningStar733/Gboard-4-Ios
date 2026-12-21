@@ -1626,3 +1626,48 @@ extension Integration {
         XCTAssertEqual(doc.text,"a perf wct ")
     }
 }
+
+extension Integration {
+    @MainActor func testDismissResizeAndStaleController() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let stale=LocalProfile(defaults)
+        let board=KeyboardViewController()
+        board.useTestDefaults(defaults)
+        board.testProxy=Document()
+        board.loadViewIfNeeded()
+        board.view.frame=CGRect(x:0,y:0,width:428,height:248)
+        board.selectForTest(.height)
+        board.resize(to:320)
+        board.viewWillDisappear(false)
+        stale.value.options.radius=13
+        board.viewWillAppear(false)
+        let saved=LocalProfile(defaults).value
+        XCTAssertEqual(saved.preset.baseHeightPt+saved.fine,320)
+        XCTAssertTrue(board.view.constraints.contains{$0.firstAttribute == .height && $0.constant == 320 && $0.isActive})
+    }
+
+    @MainActor func testWrappedDiagonalAndPreferredColumn() {
+        let board=KeyboardViewController(), doc=Document()
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.view.frame=CGRect(x:0,y:0,width:428,height:248)
+        let full=String(repeating:"alpha beta gamma ",count:15)+"abc"
+        doc.text=full
+        board.canvasCursorBegan()
+        board.canvasCursorMoved(columns:0,lines:-1)
+        XCTAssertLessThan(doc.text.count,full.count)
+        board.canvasCursorMoved(columns:0,lines:1)
+        XCTAssertEqual(doc.text,full)
+        doc.text="abcdef\nx\nabc"
+        doc.right="def"
+        board.canvasCursorBegan()
+        board.canvasCursorMoved(columns:1,lines:-1)
+        XCTAssertEqual(doc.text,"abcdef\nx")
+        board.canvasCursorMoved(columns:0,lines:-1)
+        XCTAssertEqual(doc.text,"abcd")
+        board.canvasCursorMoved(columns:-2,lines:2)
+        XCTAssertEqual(doc.text,"abcdef\nx\nab")
+    }
+}
