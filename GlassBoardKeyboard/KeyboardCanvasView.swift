@@ -265,6 +265,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     public init(spec: LayoutSpec) {
         self.spec = spec
         super.init(frame: .zero)
+        layer.drawsAsynchronously=false
+        layer.shouldRasterize=false
+        contentMode = .redraw
+        layer.addSublayer(pressOverlay)
         addSubview(feedback)
         feedback.owner = self
         feedback.isOpaque = false
@@ -332,6 +336,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         popupKey = nil
         swipeTrail.removeAll()
         for cap in caps { cap.alpha = 0.18 }
+        pressOverlay.isHidden=true
+        setNeedsDisplay()
         feedback.setNeedsDisplay()
     }
 
@@ -370,6 +376,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         edgeTimer = nil
         edgeDirection = 0
         for cap in caps { cap.alpha = 1 }
+        setNeedsDisplay()
         feedback.setNeedsDisplay()
         return true
     }
@@ -562,38 +569,21 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     private var caps: [KeycapView] = []
     private let feedback = FeedbackOverlay()
 
-    private var materialPlane:UIVisualEffectView?
-    var usesSystemGlass:Bool {
-        if #available(iOS 26.0, *) {
-            return !suspended && theme.isGlass && options.finish != .drawn && glassStrength>0 &&
-                !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled &&
-                options.allowsGlass(ProcessInfo.processInfo.thermalState)
-        }
-        return false
+    // GlassSurfaceBackdrop in the controller is the only glass surface.
+    private let pressOverlay = CALayer()
+    var usesSystemGlass:Bool { false }
+    func releaseGlassPlane() {
+        pressOverlay.isHidden=true
+        setNeedsDisplay()
     }
 
-    func releaseGlassPlane() {
-        materialPlane?.removeFromSuperview()
-        materialPlane=nil
-        setNeedsLayout()
+    public override func draw(_ rect:CGRect) {
+        guard !suspended,let ctx=UIGraphicsGetCurrentContext() else {return}
+        for cap in caps where !cap.isHidden { cap.drawPill(in:ctx) }
     }
     private func layoutCaps() {
         let keys = spec.keys(for:page)
         let palette = KeycapPalette.resolved(theme:theme,strength:glassStrength)
-        let systemGlass = usesSystemGlass
-        if #available(iOS 26.0, *),systemGlass {
-            let plane = materialPlane as? GlassKeyPlane ?? GlassKeyPlane()
-            if plane.superview == nil {
-                insertSubview(plane,at:0)
-                materialPlane=plane
-            }
-            plane.frame=bounds
-            plane.sync(keys:keys,toolbarHeight:bounds.height*spec.toolbarHeightRatio,
-                       theme:theme,options:options,amount:CGFloat(glassStrength))
-        } else {
-            materialPlane?.removeFromSuperview()
-            materialPlane=nil
-        }
         while caps.count < keys.count {
             let cap = KeycapView(frame:.zero)
             caps.append(cap)
@@ -607,19 +597,30 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 cap.frame = k.rect(in:bounds)
                 let shine = theme.isGlass && !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
                 cap.options=options
-                cap.finish(amount:shine ? CGFloat(glassStrength) : 0,light:theme.isLight,systemGlass:systemGlass)
+                cap.finish(amount:shine ? CGFloat(glassStrength) : 0,light:theme.isLight)
                 cap.configure(k,display:displayLabel(for:k),shift:shiftState,palette:palette)
             }
+            setNeedsDisplay()
             feedback.frame = bounds
             refreshFeedback()
         }
     }
 
     private func refreshFeedback() {
-        let active = Set(activeTouches.values.map { $0.key.id })
+        let active=activeTouches.values.max { $0.startTime < $1.startTime }?.key.id
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pressOverlay.isHidden=true
         for cap in caps where !cap.isHidden {
-            cap.pressed = active.contains(cap.keyID)
+            cap.pressed = cap.keyID == active
+            if cap.pressed && cap.alpha == 1 && !suspended {
+                pressOverlay.frame=cap.frame
+                pressOverlay.cornerRadius=cap.layer.cornerRadius
+                pressOverlay.backgroundColor=cap.highlight.cgColor
+                pressOverlay.isHidden=false
+            }
         }
+        CATransaction.commit()
         feedback.setNeedsDisplay()
     }
 
@@ -717,39 +718,39 @@ final class KeycapView: UIView {
     let title = UILabel()
     let icon = UIImageView()
     private var base = UIColor.clear
-    private var highlight = UIColor.clear
-    private let sheen = CAGradientLayer()
+    private(set) var highlight = UIColor.clear
     private var lightCap = false
-    private var glass:CGFloat = 0
-    func finish(amount:CGFloat, light:Bool,systemGlass:Bool) {
-        glass = systemGlass ? amount : 0
-        if systemGlass {
-            lightCap=light
-            sheen.isHidden=true
-            layer.shadowOpacity=0
-            return
+    private var shine:CGFloat = 0
+    private var edgeColor = UIColor.clear
+    func finish(amount:CGFloat, light:Bool) {
+        lightCap=light
+        shine=amount
+    }
+    func drawPill(in ctx:CGContext) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setAlpha(alpha)
+        let path=UIBezierPath(roundedRect:frame.insetBy(dx:0.3,dy:0.3),cornerRadius:layer.cornerRadius)
+        base.setFill()
+        path.fill()
+        if options.edge || UIAccessibility.isDarkerSystemColorsEnabled {
+            edgeColor.setStroke()
+            path.lineWidth=0.55
+            path.stroke()
         }
-        lightCap = light
-        sheen.isHidden = amount == 0
-        sheen.frame = bounds
-        sheen.startPoint=CGPoint(x:0.32,y:0)
-        sheen.endPoint=CGPoint(x:0.68,y:1)
-        sheen.cornerCurve = .continuous
-        layer.cornerCurve = .continuous
-        sheen.colors = [UIColor.white.withAlphaComponent(amount * (light ? 0.82 : 0.21)).cgColor,
-                        UIColor.white.withAlphaComponent(amount * (light ? 0.21 : 0.035)).cgColor,
-                        UIColor.white.withAlphaComponent(0).cgColor,
-                        UIColor.white.withAlphaComponent(amount * (light ? 0.46 : 0.085)).cgColor]
-        sheen.locations = [0,0.12,0.78,1]
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowRadius = 1.9
-        layer.shadowOffset = CGSize(width:0,height:0.75)
-        layer.shadowOpacity = options.finish == .clear ? 0 : Float(amount) * (light ? 0.12 : 0.24)
+        if shine>0,let gradient=CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),
+            colors:[UIColor.white.withAlphaComponent(shine*(lightCap ? 0.46 : 0.18)).cgColor,
+                    UIColor.white.withAlphaComponent(0).cgColor,
+                    UIColor.white.withAlphaComponent(shine*(lightCap ? 0.22 : 0.07)).cgColor] as CFArray,
+            locations:[0,0.35,1]){
+            path.addClip()
+            ctx.drawLinearGradient(gradient,start:CGPoint(x:frame.midX,y:frame.minY),
+                                   end:CGPoint(x:frame.midX,y:frame.maxY),options:[])
+        }
     }
     var pressed = false {
         didSet {
             guard oldValue != pressed else { return }
-            backgroundColor = pressed ? highlight : base
             layer.removeAnimation(forKey:"keyDepth")
             guard options.animations, !UIAccessibility.isReduceMotionEnabled else { return }
             let animation = CABasicAnimation(keyPath:"transform.scale")
@@ -767,9 +768,6 @@ final class KeycapView: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         layer.cornerCurve = .continuous
-        layer.borderWidth = 0.55
-        sheen.cornerCurve = .continuous
-        layer.addSublayer(sheen)
         title.textAlignment = .center
         title.contentMode = .redraw
         title.layer.needsDisplayOnBoundsChange = true
@@ -792,15 +790,12 @@ final class KeycapView: UIView {
         let pill = key.kind == "pill_modifier" || key.kind == "action"
         let primary=key.id=="return_action" && display != "↵" && !options.custom
         layer.cornerRadius = pill ? min(w,h)/2 : min(CGFloat(options.radius),min(w,h)/2)
-        sheen.cornerRadius = layer.cornerRadius
-        layer.shadowPath = UIBezierPath(roundedRect:bounds,cornerRadius:layer.cornerRadius).cgPath
-        layer.borderColor = palette.rimHighlight.cgColor
+        edgeColor = palette.rimHighlight
         switch key.kind {
         case "action": base = palette.actionFill
         case "modifier","pill_modifier","rail_op": base = palette.modifierFill
         default: base = palette.regularFill
         }
-        layer.borderWidth = options.edge || UIAccessibility.isDarkerSystemColorsEnabled ? 0.55 : 0
         hint.text = options.hints ? Options.symbols[key.label] : nil
         hint.font = .systemFont(ofSize:min(10,h*0.27))
         hint.textColor = palette.labelColor.withAlphaComponent(0.68)
@@ -810,25 +805,12 @@ final class KeycapView: UIView {
         } else if options.custom {
             base = UIColor(hue:options.hue,saturation:lightCap ? 0.22 : 0.62,brightness:lightCap ? 1 : 0.36,alpha:1)
         }
-        if !sheen.isHidden && options.finish == .clear {
+        if shine>0 && options.finish == .clear {
             base=base.withAlphaComponent(lightCap ? 0.32 : 0.4)
         }
-        if glass > 0 {
-            // Only the label contrast wash varies. Never lower effect-view alpha.
-            let clear = options.finish == .clear
-            let special = key.kind=="pill_modifier" || key.kind=="modifier" || key.kind=="rail_op"
-            let wash:UIColor
-            if options.custom || options.native {wash=base}
-            else if special {wash = lightCap ? UIColor.systemGray : .black}
-            else if key.kind=="action" {wash = .systemBlue}
-            else {wash = .white}
-            let minimum:CGFloat = options.custom ? 0.32 : (clear ? 0.025 : 0.085)
-            base=wash.withAlphaComponent(1-(1-minimum)*glass)
-            layer.borderWidth=0
-        }
-        if primary { base=UIColor(red:0.055,green:0.37,blue:0.88,alpha:1-0.19*glass) }
+        if primary { base=UIColor(red:0.055,green:0.37,blue:0.88,alpha:1) }
         highlight = primary ? UIColor(red:0.04,green:0.27,blue:0.68,alpha:1) : palette.pressedFill
-        backgroundColor = pressed ? highlight : base
+        backgroundColor = .clear
         let symbol:String?
         switch keyID {
         case "backspace": symbol = "delete.left"

@@ -725,6 +725,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             button.accessibilityHint=item?.replacesSuffix != nil ? "Join the previous two parts" : highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
         }
     }
+    @objc private func hideKeyboardNow() { dismissKeyboard() }
     private func rebuildToolbar() {
         guard floating==nil, resizeBar==nil else {return}
         showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
@@ -768,11 +769,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             stack.backgroundColor = .clear
         }
         toolbarContainer.addSubview(stack)
+        let hide=UIButton(type:.system)
+        hide.translatesAutoresizingMaskIntoConstraints=false
+        hide.setImage(UIImage(systemName:"chevron.down"),for:.normal)
+        hide.tintColor=style.ink
+        hide.accessibilityLabel="Hide keyboard"
+        hide.accessibilityIdentifier="synapse.dismiss"
+        hide.addTarget(self,action:#selector(hideKeyboardNow),for:.touchUpInside)
+        toolbarContainer.addSubview(hide)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: toolbarContainer.topAnchor, constant: 4),
             stack.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -4),
             stack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: -4),
+            stack.trailingAnchor.constraint(equalTo:hide.leadingAnchor),
+            hide.widthAnchor.constraint(equalToConstant:34),
+            hide.trailingAnchor.constraint(equalTo:toolbarContainer.trailingAnchor),
+            hide.topAnchor.constraint(equalTo:toolbarContainer.topAnchor),
+            hide.bottomAnchor.constraint(equalTo:toolbarContainer.bottomAnchor),
         ])
 
         func icon(_ symbol:String,_ action:Selector,_ name:String,_ width:CGFloat) {

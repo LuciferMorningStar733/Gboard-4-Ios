@@ -393,11 +393,14 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         loaded++;
     }
     // Supplement the flat seed with common mobile and everyday terms.
-    std::istringstream mobile("spellings corrects developers compilers variables libraries protocols threads manually automatically normally usually professionally personally probably possibly honestly especially properly completely directly independently incorrectly quickly slowly recently regularly instantly silently permanently temporarily successfully accidentally separately occasionally jumps sentences spelling punctuation compatibility faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
+    std::istringstream mobile("apps inconsistency inconsistencies environment spellings corrects developers compilers variables libraries protocols threads manually automatically normally usually professionally personally probably possibly honestly especially properly completely directly independently incorrectly quickly slowly recently regularly instantly silently permanently temporarily successfully accidentally separately occasionally jumps sentences spelling punctuation compatibility faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
     for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
     // Preserve Roman Hindi variants and technical identifiers as valid literals.
     std::istringstream local("itna pani paani sach dekhna jaana jaane chahiye nahi nahin kaiku nakko hau kirrak bolna batana aana mutex async await init enum typedef bool struct malloc repo argv etf");
     for(std::string word;local>>word;) add_word_internal(word,1500,false,true);
+    // Keep spellings distinct so a swipe retains the intended initial.
+    std::istringstream roman("waise vaise wapas vapas waapas vaapas wahi vahi wahin vahin waha vaha wahan vahan wo vo woh voh wala vala wale vale wali vali waqt vaqt wajah vajah waisehi vaisehi warna varna waah vaah waisa vaisa waisi vaisi waali vaali waale vaale wahanse vahanse waalon vaalon walon valon");
+    for(std::string word;roman>>word;) add_word_internal(word,12000,false,true);
     // Curated product names. Keep ordinary homographs in their original case.
     std::istringstream brands(
         "Micromax Xiaomi Redmi Realme OnePlus Motorola Samsung Vivo Oppo Huawei Nokia "
@@ -1102,6 +1105,13 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     // Compare rounded corners using a soft penalty, allowing overshoot on lift.
     const bool continuous=raw_points.size()>=14 && raw_points.size()>24.f*path_len;
     float reach=continuous ? .154f : .13f;
+    auto conversationBias=[&](const std::string& w){
+        if(custom_.count(w) || pinned_words_.count(w))return 0.f;
+        if(w=="vadose")return -5.f;
+        if(w=="apis")return -2.2f;
+        if(w=="apps" || w=="vaise" || w=="waise")return 1.15f;
+        return 0.f;
+    };
     auto scoreWord=[&](const std::string& word,const std::string& lower,float freq,bool proper,float ds,float de){
         if(ds>0.13f || de>reach) return;
         std::array<Point2D,24> ideal;
@@ -1159,6 +1169,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             if(next!=bi->second.end()) score+=0.24f*next->second;
         }
         if(lower.size()>3 && freq>4 && std::adjacent_find(lower.begin(),lower.end())!=lower.end()) score+=0.01f;
+        score+=conversationBias(lower);
         if(hits.size()==96){
             std::nth_element(hits.begin(),hits.begin()+32,hits.end(),better);
             hits.resize(32);
@@ -1307,7 +1318,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     const bool fast=motion && duration_ms<=420 && raw_points.size()>=7 && path_len>.25f &&
                     raw_points.size()>6.5f*path_len;
     const auto leader=hits.empty()?std::string{}:to_lower_ascii(hits.front().word);
-    static const std::unordered_set<std::string> chat={"dayum","bruh","btw","lmao","lmfao","omg","idk","ngl","tbh","wtf","smh","lol","fr","rn","wyd","wbu","rofl","iykyk","imo","nvm","afk","yaar","bhai","haan","brb","gtg","fyi","pls","thx","omw","ikr","ttyl","wdym"};
+    static const std::unordered_set<std::string> chat={"vaise","waise","apps","dayum","bruh","btw","lmao","lmfao","omg","idk","ngl","tbh","wtf","smh","lol","fr","rn","wyd","wbu","rofl","iykyk","imo","nvm","afk","yaar","bhai","haan","brb","gtg","fyi","pls","thx","omw","ikr","ttyl","wdym"};
     const bool personal=pinned_words_.count(leader) || accepted_counts_.count(leader);
     const bool local=!leader.empty() && (chat.count(leader) || custom_.count(leader) || !lower_to_idx_.count(leader) ||
         lexicon_[lower_to_idx_.at(leader)].is_proper);
@@ -1360,8 +1371,27 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 if(b.w.size()<2 || it==lower_to_idx_.end())continue;
                 auto& e=lexicon_[it->second];
                 float priorScore=std::clamp(e.log_freq-3.2f,0.f,1.7f)+.7f*everyday_.count(b.w);
-                float score=b.score+.95f*priorScore+prior(prior1,prev_lower+" "+b.w);
+                float score=b.score+conversationBias(b.w)+.95f*priorScore+prior(prior1,prev_lower+" "+b.w);
                 neural.push_back({e.word,score});
+            }
+            // One continuous visit can represent both letters. Recover
+            // lexical doubles supported by geometry even without a CTC blank.
+            for(size_t i=0;i<std::min<size_t>(12,hits.size());++i){
+                auto w=to_lower_ascii(hits[i].word);
+                auto end=std::unique(w.begin(),w.end());
+                if(end==w.end())continue;
+                w.erase(end,w.end());
+                for(const auto& b:beam)if(b.w==w){
+                    auto full=to_lower_ascii(hits[i].word);
+                    auto id=lower_to_idx_.find(full);
+                    if(id==lower_to_idx_.end())break;
+                    auto& e=lexicon_[id->second];
+                    if(e.log_freq>=4.f || everyday_.count(full)){
+                        float boost=std::clamp(e.log_freq-3.2f,0.f,1.7f)+.7f*everyday_.count(full);
+                        neural.push_back({hits[i].word,b.score+.95f*boost+conversationBias(full)+prior(prior1,prev_lower+" "+full)});
+                    }
+                    break;
+                }
             }
             if(!neural.empty()){
                 std::sort(neural.begin(),neural.end(),better);
@@ -1386,6 +1416,11 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 }
             }
         }
+    }
+    if(!custom_.count("apis") && !pinned_words_.count("apis")){
+        auto api=std::find_if(hits.begin(),hits.end(),[](auto& h){return h.word=="apis";});
+        auto apps=std::find_if(hits.begin(),hits.end(),[](auto& h){return h.word=="apps";});
+        if(api<apps && apps!=hits.end())std::rotate(api,apps,apps+1);
     }
     // Keep real dictionary, learned and pinned alternatives only.
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {

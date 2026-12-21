@@ -240,6 +240,7 @@ final class Integration: XCTestCase {
         shot("Compact",height:248)
         doc.selectedText="could you help me improve this message"
         board.selectionDidChange(nil)
+        XCTAssertTrue(board.view.subviews.flatMap { $0.subviews }.contains { $0.accessibilityIdentifier == "synapse.dismiss" })
         let tools=board.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UIStackView }.first
         XCTAssertEqual(tools?.arrangedSubviews.compactMap{ ($0 as? UIButton)?.currentTitle }.prefix(3).map{$0},["Enhance","Professional","Geeky 🤓"])
         shot("Enhance",height:248)
@@ -904,7 +905,7 @@ extension Integration {
 }
 
 final class LiquidGlassTests:XCTestCase {
-    @MainActor func testNativeLensesAndGeometry() throws {
+    @MainActor func testUnifiedPillsAndGeometry() throws {
         guard #available(iOS 26.0,*) else {throw XCTSkip("Liquid Glass needs iOS 26")}
         let spec=LayoutSpec.loadBundled()
         let canvas=KeyboardCanvasView(spec:spec)
@@ -912,9 +913,8 @@ final class LiquidGlassTests:XCTestCase {
         canvas.glassStrength=1
         canvas.frame=CGRect(x:0,y:0,width:428,height:248)
         canvas.layoutIfNeeded()
-        let plane=try XCTUnwrap(canvas.subviews.compactMap{$0 as? GlassKeyPlane}.first)
-        XCTAssertTrue(plane.effect is UIGlassContainerEffect)
-        XCTAssertFalse(plane.isUserInteractionEnabled)
+        XCTAssertFalse(canvas.layer.drawsAsynchronously)
+        XCTAssertFalse(canvas.layer.shouldRasterize)
         for finish in [Finish.clear,.frosted] {
             canvas.options.finish=finish
             for page in KeyboardPage.allCases {
@@ -923,24 +923,34 @@ final class LiquidGlassTests:XCTestCase {
                     canvas.frame=CGRect(origin:.zero,size:size)
                     canvas.layoutIfNeeded()
                     let keys=spec.keys(for:page)
-                    XCTAssertEqual(plane.lenses.count,keys.count+1)
-                    for (key,lens) in zip(keys,plane.lenses){
-                        XCTAssertTrue(lens.effect is UIGlassEffect)
+                    XCTAssertFalse(canvas.subviews.contains{$0 is UIVisualEffectView})
+                    let caps=canvas.subviews.compactMap{$0 as? KeycapView}.filter{!$0.isHidden}
+                    XCTAssertEqual(caps.count,keys.count)
+                    let image=UIGraphicsImageRenderer(bounds:canvas.bounds).image { _ in canvas.draw(canvas.bounds) }
+                    let data=try XCTUnwrap(image.cgImage)
+                    for (key,cap) in zip(keys,caps){
                         let frame=key.rect(in:canvas.bounds)
-                        XCTAssertEqual(lens.frame.midX,frame.midX,accuracy:0.01)
-                        XCTAssertEqual(lens.frame.midY,frame.midY,accuracy:0.01)
+                        XCTAssertEqual(cap.frame.midX,frame.midX,accuracy:0.01)
+                        XCTAssertEqual(cap.frame.midY,frame.midY,accuracy:0.01)
                         XCTAssertEqual(canvas.keyAt(point:CGPoint(x:frame.midX,y:frame.midY))?.id,key.id)
+                        var pixel=[UInt8](repeating:0,count:4)
+                        let point=CGRect(x:floor(frame.midX*image.scale),y:floor(frame.midY*image.scale),width:1,height:1)
+                        let sample=try XCTUnwrap(data.cropping(to:point))
+                        pixel.withUnsafeMutableBytes { (buf:UnsafeMutableRawBufferPointer) in
+                            let ctx=CGContext(data:buf.baseAddress,width:1,height:1,bitsPerComponent:8,bytesPerRow:4,
+                                space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+                            ctx?.draw(sample,in:CGRect(x:0,y:0,width:1,height:1))
+                        }
+                        XCTAssertGreaterThan(pixel[3],0,key.id)
                     }
-                    let before=plane.lenses
                     canvas.shiftState=1
                     canvas.layoutIfNeeded()
-                    XCTAssertTrue(zip(before,plane.lenses).allSatisfy{$0.0 === $0.1})
                 }
             }
         }
         canvas.glassStrength=0
         canvas.layoutIfNeeded()
-        XCTAssertNil(plane.superview)
+        XCTAssertFalse(canvas.usesSystemGlass)
         canvas.glassStrength=1
         canvas.options.finish = .drawn
         canvas.layoutIfNeeded()

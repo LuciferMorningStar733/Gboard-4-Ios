@@ -5,6 +5,7 @@ trap 'rm -rf "$tmp"' EXIT
 cxx=${CXX:-c++}
 flags=(-ICoreEngine -Wall -Wextra -std=c++17 -O2)
 "$cxx" "${flags[@]}" -c CoreEngine/GlassBoardEngine.cpp -o "$tmp/engine.o"
+if [[ "$(uname -s)" == Darwin ]]; then flags+=(-framework Accelerate); fi
 # Never regenerate from a previously mapped index.
 printf 'Synapse index placeholder\n' > Shared/deletes.gbidx
 "$cxx" "${flags[@]}" "$tmp/engine.o" Tests/build_index.cpp -o "$tmp/index"

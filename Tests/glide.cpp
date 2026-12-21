@@ -57,7 +57,7 @@ int main(){
    if(pts.size()==2)pts.insert(pts.begin()+1,{(pts.front().x+pts.back().x)/2,(pts.front().y+pts.back().y)/2});
    return e.decode_swipe(pts,103,"",3).at(0).word;
  };
- for(std::string w:{"dayum","idk","ngl","tbh","lol","lmao","bruh","fr","wyd","wbu","yaar","bhai","to","in","of","we","the","and"})
+ for(std::string w:{"vaise","waise","apps","dayum","idk","ngl","tbh","lol","lmao","bruh","fr","wyd","wbu","yaar","bhai","to","in","of","we","the","and"})
     assert(exact(w)==w);
  assert(exact("wasnt")=="wasn't" && exact("isnt")=="isn't" && exact("youre")=="you're");
  assert(exact("shoudnt")=="shouldn't" && exact("shouldnt")=="shouldn't");

@@ -14,6 +14,9 @@
 // in swipe_net.cpp. Input building must match scripts/swipe/swipelib.py:trace_to_input exactly (tested).
 #pragma once
 
+#if defined(__APPLE__)
+#include <Accelerate/Accelerate.h>
+#endif
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -289,13 +292,24 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
         for (int t = 0; t < T; ++t) {
             float *o = &nxt[size_t(t) * c.cout];
             std::memcpy(o, c.b.data(), sizeof(float) * c.cout);
+#if !defined(__APPLE__)
             for (int k = 0; k < kernel_; ++k) {
                 const int tt = t + k - pad;
                 if (tt < 0 || tt >= T) continue;
                 gemvAccum(o, c.cout, &cur[size_t(tt) * c.cin], c.cin, &c.w[size_t(k) * c.cin * c.cout]);
             }
-            for (int co = 0; co < c.cout; ++co) o[co] = std::max(0.f, o[co]);
+#endif
         }
+#if defined(__APPLE__)
+        for(int k=0;k<kernel_;++k){
+            const int delta=k-pad, rows=T-std::abs(delta);
+            if(rows<=0)continue;
+            cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,rows,c.cout,c.cin,1.f,
+                cur.data()+std::max(0,delta)*c.cin,c.cin,c.w.data()+size_t(k)*c.cin*c.cout,c.cout,
+                1.f,nxt.data()+std::max(0,-delta)*c.cout,c.cout);
+        }
+#endif
+        for(auto& v:nxt)v=std::max(0.f,v);
         cur.swap(nxt); ch = c.cout;
     }
     // ---- bidirectional GRU layers
@@ -307,13 +321,23 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
             for (int t = 0; t < T; ++t) {   // input projection for every step at once
                 float *g = &gi[size_t(t) * 3 * H];
                 std::memcpy(g, dir.bih.data(), sizeof(float) * 3 * H);
+#if !defined(__APPLE__)
                 gemvAccum(g, 3 * H, &cur[size_t(t) * ch], ch, dir.wih.data());
+#endif
             }
+#if defined(__APPLE__)
+            cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,T,3*H,ch,1.f,
+                cur.data(),ch,dir.wih.data(),3*H,1.f,gi.data(),3*H);
+#endif
             std::fill(h.begin(), h.end(), 0.f);
             for (int s = 0; s < T; ++s) {
                 const int t = d == 0 ? s : T - 1 - s;
                 std::memcpy(gh.data(), dir.bhh.data(), sizeof(float) * 3 * H);
+#if defined(__APPLE__)
+                cblas_sgemv(CblasRowMajor,CblasTrans,H,3*H,1.f,dir.whh.data(),3*H,h.data(),1,1.f,gh.data(),1);
+#else
                 gemvAccum(gh.data(), 3 * H, h.data(), H, dir.whh.data());
+#endif
                 const float *g = &gi[size_t(t) * 3 * H];
                 float *dst = &out[size_t(t) * 2 * H + size_t(d) * H];
                 for (int j = 0; j < H; ++j) {
@@ -360,3 +384,4 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
 }
 
 }
+
