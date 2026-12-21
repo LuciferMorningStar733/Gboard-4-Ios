@@ -9,6 +9,16 @@ using namespace std;
 int main(){
  Engine e;
  assert(e.load_lexicon_tsv("Shared/lexicon_en_in.tsv") && e.vocabulary_size()>=75000);
+ for(auto sample:vector<vector<string>>{{"while","tssting","testing"},{"apk","abd","and"},{"apk","anf","and"},
+       {"no","lah","lag"},{"the","tweam","team"},{"pipeline","isny","isn't"},{"definitely","dint","don't"},
+       {"you","ahoudnt","shouldn't"},{"a","itnadrama","itna drama"},{"go","definetely","definitely"}}){
+   for(auto limit:{1u,3u}){
+     auto items=e.suggest(sample[1],sample[0],limit);
+     assert(!items.empty() && items.front().word==sample[2] && items.front().auto_apply);
+   }
+ }
+ assert(e.suggest("definetel","go").at(0).word=="definitely");
+ assert(!e.suggest("dint","a").at(0).auto_apply);
  for (auto literal : {"laptops","alerts","authors","featured","profiles","announcements","editors","talking","things","friends","years","happened","looking","wanted"}) {
    auto suggestions=e.suggest(literal);
    assert(!suggestions.empty() && suggestions.front().word==literal && !suggestions.front().auto_apply);

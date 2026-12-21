@@ -1393,7 +1393,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard !manualOnly,p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
               permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
+        if token.first?.isUppercase==true,token.dropFirst().allSatisfy({$0.isLowercase}),
+           token.lowercased()=="definetely",permitsCorrection(token,token.lowercased()) {return "Definitely"}
         if !autoInitial && token.contains(where:{$0.isUppercase}) {return nil}
+        if p.options.mixed != false,let place=MixedWords.extraLetterPlace(lookup) {return place}
         if p.options.mixed != false && MixedWords.preserves(lookup,after:previous) {return nil}
         if let saved=Self.instant(lookup) {return present(saved)}
         let context=stamp?.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ") ?? previous
@@ -1515,7 +1518,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         generation += 1
         let ticket = generation
         let token = currentToken
-        let lookup=autoInitial ? token.lowercased() : token
+        let titleCase=token.first?.isUppercase==true && token.dropFirst().allSatisfy({$0.isLowercase})
+        let lookup=(autoInitial || titleCase) ? token.lowercased() : token
         guard proseField,inputProxy.isSecureTextEntry != true,token.count <= 28, let expected else {resetEditing();return}
         if !expected.permits(token) {
             guard expected.compoundTail(token) else {resetEditing();return}
@@ -1544,6 +1548,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,joinLeft:mayJoin ? prev : nil) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.filter{$0.replacesSuffix==nil}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
+            if titleCase && !self.autoInitial {
+                ranked=ranked.map { SuggestionItem(word:String($0.word.prefix(1)).uppercased()+String($0.word.dropFirst()),score:$0.score,autoApply:false) }
+            }
             if let raw = self.profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),
                self.permitsCorrection(token,lookup) {
                 let known=self.present(raw)
@@ -1557,8 +1564,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 // A two-letter English prefix is not sufficient evidence
                 // to displace the primary completion with an unrelated place.
                 let localContext=MixedWords.pairs[prev.lowercased()] != nil || MixedWords.roman.contains(prev.lowercased())
+                if !localContext && lookup.count<=2 {
+                    ranked.removeAll { item in
+                        let key=item.word.lowercased()
+                        return key != lookup.lowercased() && (MixedWords.telugu.contains(key) ||
+                            (MixedWords.keep.contains(key) && item.word.first?.isUppercase==true && !titleCase))
+                            && !self.profile.value.pins.contains(item.word)
+                    }
+                }
                 let mixedSuggestion=(localContext || lookup.count>=4) ? MixedWords.candidates(prev,lookup).first : nil
-                if let extra=MixedWords.nearbyPlace(lookup) ?? mixedSuggestion {
+                if let place=MixedWords.extraLetterPlace(lookup),self.permitsCorrection(token,lookup) {
+                    ranked.removeAll{$0.word==place}
+                    ranked.insert(SuggestionItem(word:place,score:10,autoApply:self.profile.value.correct && !self.manualOnly),at:0)
+                } else if let extra=MixedWords.nearbyPlace(lookup) ?? mixedSuggestion {
                     ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
                     let slot=ranked.first?.autoApply==true ? 1 : (localContext || lookup.count>=6 ? 0 : min(1,ranked.count))
                     ranked.insert(SuggestionItem(word:self.present(extra),score:2,autoApply:false),at:slot)

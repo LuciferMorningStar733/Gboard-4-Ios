@@ -27,3 +27,11 @@ The second section of Shared/dialogue.tsv also includes 7,297 lower-frequency wo
 ### Synapse Beta 5 contextual completions
 
 CoreEngine/NextWords.hpp contains filtered, quantised continuation counts derived from the user roles in the initial portions of Taskmaster-1 (TM-1-2019/woz-dialogs.json and self-dialogs.json), by Bill Byrne, Karthik Krishnamoorthi, Chinnadhurai Sankar, Arvind Neelakantan, Amit Dubey, Kyu-Young Kim and Andy Cedilnik, Google LLC. Source https://github.com/google-research-datasets/Taskmaster/tree/master/TM-1-2019 under Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/ . Tests/build_next.py documents filtering and the validation split. The table contains hashed contexts and frequent successor words. Conversation.hpp adds manually written English and Hinglish examples. No raw dialogue, human evaluation traces or device data are embedded in the build.
+
+### Synapse 2.0.7 gesture model and context scores
+
+Models trained and released by Destin Moss via youcoded.ai, 2026.
+The MIT swipe-model.bin from https://huggingface.co/youcoded/swipe-typing is bundled unchanged. SHA-256 941272a7017229a73e07d1c0bd766757e739174db3a42fb622c26256b8c46110.
+CoreEngine/SwipeNet.hpp adapts the MIT inference code from https://github.com/itsdestin/swipe-keyboard (engine/src/swipe_net.cpp and engine/include/swipekb/swipe_net.hpp). The layout adapter, C++17 integration and word search use the Synapse keyboard and lexicon. See Shared/NOTICE.md, Shared/Swipe-MIT.txt and Shared/FUTO-SWIPE-DATA-LICENSE.txt, included with the model. No external word lists from that project are included.
+
+CoreEngine/Bigram.hpp is generated from the Taskmaster-1 training fold credited above using Tests/build_kn.py. The counts are discounted and interpolated with continuation probabilities, then filtered, hashed and quantised for use as ranking bonuses.

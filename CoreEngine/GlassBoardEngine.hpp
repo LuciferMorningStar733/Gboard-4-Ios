@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+namespace swipekb {class SwipeNet;}
 namespace glassboard {
 
 struct Point2D {
@@ -53,6 +54,7 @@ public:
     static std::string to_lower_ascii(const std::string& s);
 
 private:
+    std::shared_ptr<swipekb::SwipeNet> network_;
     bool autocorrect_enabled_ = true;
     bool swipe_enabled_ = true;
     bool learning_enabled_ = true;

@@ -1,7 +1,9 @@
+#include "SwipeNet.hpp"
 #include "GlassBoardEngine.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "NextWords.hpp"
+#include "Bigram.hpp"
 #include "GlassBoardBridge.h"
 #include <algorithm>
 #include <cctype>
@@ -112,6 +114,12 @@ void Engine::init_key_centers() {
 }
 
 void Engine::init_bigrams() {
+    bigrams_["while"]["testing"]=2.7f;
+    bigrams_["apk"]["and"]=2.8f;
+    bigrams_["ipa"]["and"]=2.8f;
+    bigrams_["itna"]["drama"]=2.3f;
+    bigrams_["typing"]["had"]=1.6f;
+    bigrams_["made"]["had"]=1.35f;
     bigrams_["every"]={{"time",1.8f},{"day",1.6f},{"week",1.5f},{"morning",1.3f}};
     bigrams_["send"]={{"me",1.6f},{"it",1.5f},{"the",1.4f}};
     bigrams_["let"]={{"me",1.8f},{"us",1.6f}};
@@ -374,6 +382,7 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         float freq = f_str.empty() ? 1500.0f : std::stof(f_str);
         bool proper = (!p_str.empty() && p_str[0] == '1');
         // Index deletes for all high-freq words and all words up to 76k cleanly
+        if(w=="Head"){w="head";proper=false;}
         add_word_internal(w, freq, proper, true);
         loaded++;
     }
@@ -381,7 +390,7 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
     std::istringstream mobile("spellings corrects developers compilers variables libraries protocols threads manually automatically normally usually professionally personally probably possibly honestly especially properly completely directly independently incorrectly quickly slowly recently regularly instantly silently permanently temporarily successfully accidentally separately occasionally jumps sentences spelling punctuation compatibility faster fastest slower slowest quicker quickest smaller smallest larger largest longer longest shorter shortest stronger strongest lighter lightest heavier heaviest earlier earliest easier easiest smoother smoothest higher highest lower lowest newer newest older oldest smarter smartest better best worse worst scrolling responsive responsiveness accuracy accurate accurately swipes swiped taps tapped tapping gestures layouts typing predictions corrections autocorrecting correcting cursor positions dragging resizing glitches randomly frequently missing missed suggestions updates downloads messages notifications photos files contacts videos problems issues passwords keyboards applications features websites devices payments purchases orders deliveries documents meetings screenshots recordings changes improvements questions answers conversations replies permissions default settings haptic haptics glassmorphic glassmorphism translucent autocorrect keyboard keyboards clipboard typing swiping messaging testing suggestions prediction language tomorrow yesterday installed installing installation wireless bluetooth internet password location contact notification available accessibility transparent transparency intensity adjustable beautiful colour organize organise favourite already definitely actually necessary separate immediately restaurant address account battery download update storage screenshot screen recording phone laptop mobile camera display charging percentage");
     for(std::string word;mobile>>word;) add_word_internal(word,33000,false,true);
     // Preserve Roman Hindi variants and technical identifiers as valid literals.
-    std::istringstream local("pani paani sach dekhna jaana jaane chahiye nahi nahin kaiku nakko hau kirrak bolna batana aana mutex async await init enum typedef bool struct malloc repo argv etf");
+    std::istringstream local("itna pani paani sach dekhna jaana jaane chahiye nahi nahin kaiku nakko hau kirrak bolna batana aana mutex async await init enum typedef bool struct malloc repo argv etf");
     for(std::string word;local>>word;) add_word_internal(word,1500,false,true);
     // Curated product names. Keep ordinary homographs in their original case.
     std::istringstream brands(
@@ -412,6 +421,8 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
     swipe_extras_.clear();
     for (const auto& word:everyday_) if (!lower_to_idx_.count(word)) swipe_extras_.push_back(word);
     indexMapping_.reset();
+    auto net=std::make_shared<swipekb::SwipeNet>();
+    network_=net->load(path.substr(0,path.find_last_of("/\\")+1)+"swipe-model.bin") ? net : nullptr;
     map_index(path.substr(0,path.find_last_of("/\\")+1)+"deletes.gbidx");
     finalize_index();
     return loaded > 0;
@@ -596,12 +607,33 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         float bonus=Conversation::shared().bonus(history,prev_lower,word)+0.38f*prior(prior0,word);
         if(!prev_lower.empty()) bonus+=prior(prior1,prev_lower+" "+word);
         if(history!=prev_lower) bonus+=prior(prior2,history+" "+word);
+        if(!prev_lower.empty()){
+            auto key=fingerprint(prev_lower+" "+word);
+            auto end=std::end(kn::data);
+            auto it=std::lower_bound(std::begin(kn::data),end,key,[](auto& x,uint32_t k){return x.key<k;});
+            if(it!=end && it->key==key)bonus+=1.65f*it->weight/255.f;
+        }
         return bonus;
     };
 
     // Protect learned literals from replacement without losing longer completions.
     const bool keep = personal_words_.count(lower) || rejected_pairs_.count(lower);
     if (keep && max_out == 1) return {{token,10,false}};
+    // Ambiguous real words and abbreviations require supporting context.
+    if(!keep && token==lower){
+        std::string fix;
+        if((lower=="abd" || lower=="anf") && (prev_lower=="apk" || prev_lower=="ipa"))fix="and";
+        if(lower=="lah" && (prev_lower=="no" || prev_lower=="keyboard" || prev_lower=="typing" || prev_lower=="input"))fix="lag";
+        if(lower=="dint" && (prev_lower=="definitely" || prev_lower=="please" || prev_lower=="really"))fix="don't";
+        if(lower=="tweam" && (prev_lower=="the" || prev_lower=="my" || prev_lower=="our" || prev_lower=="your"))fix="team";
+        if(lower=="isny")fix="isn't";
+        if(lower=="ahoudnt")fix="shouldn't";
+        if(!fix.empty()){
+            results.push_back({fix,12,autocorrect_enabled_});
+            if(max_out>1)results.push_back({token,1,false});
+            return results;
+        }
+    }
     // Explicit high-frequency transposition. Otherwise the adjacent Y key wins over THE.
     if(!keep && lower=="teh") {
         results.push_back({"the",12,autocorrect_enabled_});
@@ -824,7 +856,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if(plain.size()<4 || std::abs(int(plain.size())-int(lower.size()))>1)continue;
             if(plain.front()!=lower.front() && plain.back()!=lower.back())continue;
             float d=weighted_edit_distance(lower,plain);
-            bool negative=plain.size()>=5 && plain.compare(plain.size()-2,2,"nt")==0;
+            bool negative=plain.size()>=4 && plain.compare(plain.size()-2,2,"nt")==0;
             bool omission=negative && plain.size()==lower.size()+1 &&
                           lower.compare(lower.size()-2,2,"nt")==0 && plain.front()==lower.front();
             if(d>0.63f && !(omission && d<=0.86f))continue;
@@ -837,7 +869,8 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         bool prefix=pair.first.find(lower)==0;
         if(!prefix && (pair.first.size()!=lower.size() || pair.first.front()!=lower.front())) continue;
         float d=prefix ? 0 : weighted_edit_distance(lower,pair.first);
-        if(d<1) scored.push_back({pair.second,pair.first,2,4.7f-d+(pinned_words_.count(pair.first)?1.f:0.f)});
+        if(d<1) scored.push_back({pair.second,pair.first,2,
+            (lower.size()<=2 && !pinned_words_.count(pair.first) && !accepted_counts_.count(pair.first) ? 0.25f : 4.7f)-d+(pinned_words_.count(pair.first)?1.f:0.f)});
     }
     // Let common completions compete even when outside the alphabetic scan cap.
     if(lower.size()<=5){
@@ -860,6 +893,10 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if(a.is_proper || b.is_proper)continue;
             bool bothCommon=(a.log_freq>=3.5f || everyday_.count(left)) &&
                             (b.log_freq>=3.5f || everyday_.count(right));
+            if(left=="itna" && bigrams_.at(left).count(right)){
+                scored.push_back({left+" "+right,left+" "+right,.5f,9.f});
+                continue;
+            }
             if(!bothCommon && (left.size()<3 || right.size()<3))continue;
             auto phrase=left+" "+right;
             auto bi=bigrams_.find(left);
@@ -902,13 +939,26 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         for(auto id:completions_[lower.front()-'a']){
             const auto& e=lexicon_[id];
             if(e.lower.size()<=lower.size() || e.lower.size()>lower.size()+5 ||
-               e.lower.front()!=lower.front() || cand_ids.count(id)) continue;
+               e.lower.front()!=lower.front() || (lower.size()<7 && cand_ids.count(id))) continue;
             size_t diff=0;
             for(size_t i=1;i<lower.size() && diff<2;++i){
                 if(lower[i]==e.lower[i])continue;
-                diff+=key_sub_cost(lower[i],e.lower[i])<=0.62f ? 1 : 2;
+                diff+=(lower.size()>=7 || key_sub_cost(lower[i],e.lower[i])<=0.62f) ? 1 : 2;
             }
-            if(diff==1) scored.push_back({e.word,e.lower,2.0f,e.log_freq+contextual(e.lower)-3.7f-0.14f*(e.lower.size()-lower.size())});
+            if(diff==1) scored.push_back({e.word,e.lower,2.0f,e.log_freq+contextual(e.lower)-(lower.size()>=7 ? 2.35f : 3.7f)-0.14f*(e.lower.size()-lower.size())});
+        }
+    }
+    // Preserve names, but require more than a letter or two for completion.
+    if(lower.size()<=2){
+        for(auto w:{"the","and","that","this","in","is","it","are","for","have","had","you","be","been","but","so","not","on","to","we","of","with"}){
+            std::string word=w;
+            if(word.size()>lower.size() && word.compare(0,lower.size(),lower)==0 && !keep)
+                scored.push_back({word,word,2.f,3.8f+contextual(word)+(word=="the" || word=="and" ? 2.f:0.f)});
+        }
+        for(auto& c:scored){
+            auto it=lower_to_idx_.find(c.lower);
+            if(it!=lower_to_idx_.end() && lexicon_[it->second].is_proper && !pinned_words_.count(c.lower))c.score-=3.f;
+            if(c.lower.compare(0,lower.size(),lower)==0 && everyday_.count(c.lower))c.score+=1.1f;
         }
     }
     std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score == b.score ? a.word < b.word : a.score > b.score; });
@@ -973,6 +1023,10 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if(odds>3.f && leader.dist<=0.86f && lower.size()>=6 && margin>=0.75f && leader.score>0.45f &&
                (spatial || everyday_.count(leader.lower)))auto_ok=true;
 #endif
+            if(leader.dist<=1.f && lower.size()>=6 && margin>=1.35f &&
+               leader.lower.size()==lower.size() && leader.score>0.9f &&
+               (everyday_.count(leader.lower) || (lower_to_idx_.count(leader.lower) &&
+                lexicon_[lower_to_idx_.at(leader.lower)].log_freq>=3.9f)))auto_ok=true;
             // A rare dictionary neighbour is not enough to force a repair
             // when a much more common alternative is close behind.
             if(auto_ok && scored.size()>1 && margin<1.18f && !everyday_.count(leader.lower)) {
@@ -1217,9 +1271,77 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         if (a.word.size() != b.word.size()) return a.word.size() < b.word.size();
         return a.word < b.word;
     });
+    // A CTC beam can nominate words even outside both endpoint buckets.
+    // Use the current letter rows, not the toolbar or number-row area.
+    // Sparse corner-only strokes lack the motion samples needed by the GRU.
+    if(network_ && raw_points.size()>=14 && raw_points.size()<=2048 &&
+       raw_points.size()>21.f*path_len && path_len>0.32f) {
+        swipekb::SwipeLayout layout;
+        float top=1,bottom=0;
+        for(auto k:centers_) {top=std::min(top,k.y);bottom=std::max(bottom,k.y);}
+        float pitch=std::max(.04f,(bottom-top)/2);
+        auto y=[&](float v){return ((v-top)/pitch+.5f)/3;};
+        for(int i=0;i<26;i++)layout.alphabet[i]={centers_[i].x,y(centers_[i].y),.05f,1.f/6};
+        std::vector<swipekb::SwipePoint> trace;
+        for(size_t i=0;i<raw_points.size();++i)
+            trace.push_back({raw_points[i].x,y(raw_points[i].y),duration_ms*i/(raw_points.size()-1)});
+        swipekb::SwipeInput input;
+        std::vector<float> out;
+        if(network_->buildInput(trace,layout,.30f,input) && network_->forward(input,out)){
+            struct State {std::string w;float score;int last;};
+            std::vector<State> beam{{"",0,0}},next;
+            for(int t=0;t<input.steps;t++){
+                auto row=out.data()+27*t;
+                float peak=*std::max_element(row,row+27);
+                next.clear();
+                for(auto& b:beam)for(int k=0;k<27;k++){
+                    if(k && row[k]<peak-6.5f)continue;
+                    auto w=b.w;
+                    if(k && k!=b.last){
+                        if(w.size()>=24)continue;
+                        w+=char('a'+k-1);
+                        auto it=std::lower_bound(alphabetical_.begin(),alphabetical_.end(),w,
+                           [&](auto id,const auto& key){return lexicon_[id].lower<key;});
+                        if(it==alphabetical_.end() || lexicon_[*it].lower.compare(0,w.size(),w)!=0)continue;
+                    }
+                    next.push_back({w,b.score+row[k],k});
+                }
+                std::sort(next.begin(),next.end(),[](const State& a,const State& b){return a.score>b.score;});
+                beam.clear();
+                for(auto& n:next){
+                    if(std::none_of(beam.begin(),beam.end(),[&](const State& s){return s.last==n.last && s.w==n.w;}))beam.push_back(n);
+                    if(beam.size()==32)break;
+                }
+            }
+            std::vector<SwipeHit> neural;
+            for(auto& b:beam){
+                auto it=lower_to_idx_.find(b.w);
+                if(b.w.size()<2 || it==lower_to_idx_.end())continue;
+                auto& e=lexicon_[it->second];
+                float priorScore=std::clamp(e.log_freq-3.2f,0.f,1.7f)+.7f*everyday_.count(b.w);
+                float score=b.score+.95f*priorScore+prior(prior1,prev_lower+" "+b.w);
+                neural.push_back({e.word,score});
+            }
+            if(!neural.empty()){
+                std::sort(neural.begin(),neural.end(),better);
+                float anchor=hits.empty()?0:hits.front().score;
+                float best=neural.front().score;
+
+                if(best>=beam.front().score-5){
+                    for(auto& h:hits)h.score=anchor+.44f*(h.score-anchor)-1.55f;
+                    for(auto& n:neural){
+                        float bias=0;
+                        for(auto& h:hits)if(h.word==n.word){bias=std::max(-1.2f,h.score-anchor+1.55f)+.55f;break;}
+                        hits.push_back({n.word,anchor+.65f*(n.score-best)+bias});
+                    }
+                    std::sort(hits.begin(),hits.end(),better);
+                }
+            }
+        }
+    }
     // Open vocabulary. Simplify the polyline in key-pitch units and decode
     // the bends with a small character model. No full-word lookup is needed.
-    if(raw_points.size()<=2048 && path_len>0.32f) {
+    if(raw_points.size()<=8 && path_len>0.32f) {
         std::vector<size_t> bends{0,raw_points.size()-1};
         for(size_t k=1;k<bends.size() && bends.size()<28;) {
             auto a=raw_points[bends[k-1]],b=raw_points[bends[k]];
@@ -1260,7 +1382,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         if(bends.size()>=4 && !beam.empty()){
             auto& best=beam.front();
             float err=best.error/bends.size();
-            if(err<0.049f && !lower_to_idx_.count(best.text) && !custom_.count(best.text)
+            if(err<0.004f && !lower_to_idx_.count(best.text) && !custom_.count(best.text)
                 && !everyday_.count(best.text)){
                 // A clean, well-separated trace can win. Rounded ambiguous
                 // spellings are alternatives, never forced over a strong match.

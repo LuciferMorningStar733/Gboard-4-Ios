@@ -23,7 +23,15 @@ targets:
       - path: GlassBoardKeyboard
         excludes: [Info.plist]
       - path: Shared
-        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt]
+      - path: Shared/swipe-model.bin
+        buildPhase: resources
+      - path: Shared/NOTICE.md
+        buildPhase: resources
+      - path: Shared/Swipe-MIT.txt
+        buildPhase: resources
+      - path: Shared/FUTO-SWIPE-DATA-LICENSE.txt
+        buildPhase: resources
       - path: Shared/deletes.gbidx
         buildPhase: resources
       - path: Shared/dialogue.tsv
@@ -51,7 +59,15 @@ targets:
     sources:
       - path: GlassBoardKeyboard
       - path: Shared
-        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt]
+      - path: Shared/swipe-model.bin
+        buildPhase: resources
+      - path: Shared/NOTICE.md
+        buildPhase: resources
+      - path: Shared/Swipe-MIT.txt
+        buildPhase: resources
+      - path: Shared/FUTO-SWIPE-DATA-LICENSE.txt
+        buildPhase: resources
       - path: Shared/deletes.gbidx
         buildPhase: resources
       - path: Shared/dialogue.tsv

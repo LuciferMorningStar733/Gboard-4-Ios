@@ -1504,6 +1504,8 @@ extension Integration {
         XCTAssertEqual(MixedWords.nearbyPlace("Amweepey"),"Ameerpet")
         XCTAssertEqual(MixedWords.nearbyPlace("sanatgnagaf"),"Sanathnagar")
         XCTAssertNil(MixedWords.nearbyPlace("Hyderabad"))
+        XCTAssertEqual(MixedWords.extraLetterPlace("sanathanagar"),"Sanathnagar")
+        XCTAssertNil(MixedWords.extraLetterPlace("sanathnagar"))
         let compound=CursorStamp(id:UUID(),before:"a mid-sentwnce",after:"")
         XCTAssertTrue(compound.compoundTail("sentwnce"))
         XCTAssertFalse(compound.permits("sentwnce"))

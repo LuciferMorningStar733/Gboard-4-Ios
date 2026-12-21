@@ -8,8 +8,22 @@ enum MixedWords {
     ]
     static let telugu=Set(groups[1].split(separator:" ").map(String.init))
     static let words=groups.joined(separator:" ").split(separator:" ").map(String.init)
-    // Nearby Indian names remain suggestion-only, including mixed case.
+    // Fuzzy names stay manual. Only unique, single extra letters qualify for repair.
     private static let places=words.filter{$0.first?.isUppercase==true}
+    static func extraLetterPlace(_ token:String)->String? {
+        guard (9...22).contains(token.count), Profile.allowed(token) else {return nil}
+        let key=token.lowercased()
+        let matches=places.filter { name in
+            let target=name.lowercased()
+            guard key.count==target.count+1,key.first==target.first,key.last==target.last else {return false}
+            return key.indices.contains { i in
+                var short=key
+                short.remove(at:i)
+                return short==target
+            }
+        }
+        return matches.count==1 ? matches.first : nil
+    }
     static func nearbyPlace(_ token:String)->String? {
         guard token.count>=6,token.count<=22,Profile.allowed(token) else {return nil}
         let key=token.lowercased()
