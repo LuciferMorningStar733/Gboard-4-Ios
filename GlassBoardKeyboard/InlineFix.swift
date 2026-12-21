@@ -38,7 +38,7 @@ struct InlineFix: View {
     @AppStorage("selectionQuickSendV1") private var quick=false
     @State private var configured = false
     @State private var action="Grammar"
-    @State private var phrase = false
+    @State private var phrase = true
     @State private var running = false
     @State private var ticket = UUID()
     @State private var message = ""
@@ -54,18 +54,19 @@ struct InlineFix: View {
         remember = false
         message = ""
     }
-    private func send(_ sample:String) {
+    private func send(_ sample:String,style:String?=nil) {
+        let selected=style ?? action
         guard access, configured, current() else { message = "Reopen AI Fix at the intended cursor."; return }
         cancel()
         running = true
         service.isEnabled = true
         service.freeTierDisclosureAccepted = true
         let generation = ticket
-        Task { @MainActor in
-            defer { if generation == ticket { running = false } }
+        check = Task { @MainActor in
+            defer { if generation == ticket { running = false; check=nil } }
             do {
                 let request = GeminiFixRequest(snippet:sample,contextFingerprint:generation.uuidString)
-                let preview = try await service.requestFix(request,action:action)
+                let preview = try await service.requestFix(request,target:selected=="Hinglish to English" ? .english : nil,action:selected)
                 guard generation == ticket else { return }
                 if preview.suggested == sample.trimmingCharacters(in:.whitespaces) { message = "No changes suggested."; return }
                 guard current(), preview.original == sample, preview.contextFingerprint == generation.uuidString,
@@ -102,7 +103,7 @@ struct InlineFix: View {
                             Text("Checks Google’s model list without sending any typed text.").font(.caption)
                         }
                         Picker("Edit",selection:$action) {
-                            ForEach(["Grammar","Formal","Casual","Rephrase","Shorten"],id:\.self) { Text($0) }
+                            ForEach(["Grammar","Hinglish to English","Enhance","Professional","Casual","Geeky","Formal","Rephrase","Shorten"],id:\.self) { Text($0) }
                         }.onChange(of:action) { _,_ in cancel() }
                         Picker("Send",selection:$phrase) {
                             Text("Last word").tag(false)
@@ -111,6 +112,15 @@ struct InlineFix: View {
                         if let sample = FixExcerpt.make(stamp,phrase:phrase) {
                             Text("Text to send").font(.caption).foregroundStyle(.secondary)
                             Text(verbatim:sample).font(.body).padding(8).background(.thinMaterial,in:RoundedRectangle(cornerRadius:10))
+                            Text("Send buttons share the displayed excerpt with Google. Avoid private data.").font(.caption)
+                            ScrollView(.horizontal,showsIndicators:false) {
+                                HStack {
+                                    ForEach(["Enhance","Professional","Geeky","Casual"],id:\.self) { style in
+                                        Button("Send · "+style) { send(sample,style:style) }
+                                            .buttonStyle(.bordered).disabled(running || check != nil)
+                                    }
+                                }
+                            }
                             if let result {
                                 Text(verbatim:result.suggested).font(.body.weight(.medium))
                                 if Profile.validFix(sample,result.suggested) {
@@ -122,9 +132,9 @@ struct InlineFix: View {
                                 }.buttonStyle(.borderedProminent)
                             } else {
                                 Text("Google may use free-tier requests and responses for training and human review. Never send secrets or private text.").font(.caption)
-                                Button(running ? "Cancel" : "Fix with Gemini") {
+                                Button(running ? "Cancel" : "Send to Gemini") {
                                     if running { cancel() } else { send(sample) }
-                                }.disabled(check != nil).buttonStyle(.borderedProminent)
+                                }.disabled(check != nil && !running).buttonStyle(.borderedProminent)
                             }
                         } else { Text("Place the cursor after a short, non-sensitive word. Numbers, links and sensitive formats are blocked.") }
                     }

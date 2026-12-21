@@ -60,7 +60,7 @@ struct ManualAI: View {
             Picker("Action",selection:$mode) {
                 if !useDeepL {
                     Text("AI Fix").tag("AI Fix")
-                    if !relay { ForEach(["Formal","Casual","Rephrase","Shorten"],id:\.self){ Text($0) } }
+                    if !relay { ForEach(["Enhance","Professional","Casual","Geeky","Formal","Rephrase","Shorten"],id:\.self){ Text($0) } }
                 }
                 ForEach(TranslateTargetLanguage.allCases) { lang in Text(lang.rawValue).tag(lang.rawValue) }
             }.onChange(of:mode) { _,_ in stop() }

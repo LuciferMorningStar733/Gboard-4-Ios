@@ -409,8 +409,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         updateHeightConstraint()
         resetEditing()
     }
-    private var canLearn:Bool {
-        guard profile.value.learn,proseField,documentID != nil,inputProxy.isSecureTextEntry != true else {return false}
+    private var canLearn:Bool { profile.value.learn && safeProse }
+    private var safeProse:Bool {
+        guard proseField,documentID != nil,inputProxy.isSecureTextEntry != true else {return false}
         let type:UITextContentType?=inputProxy.textContentType ?? nil
         return type != .password && type != .newPassword && type != .oneTimeCode && type != .creditCardNumber
     }
@@ -633,17 +634,20 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let drawerView = KeyboardDrawerView(
             live:{[weak self] language in self?.startLive(language)},
             mode: mode, settings:{[weak self] in self?.openDrawer(.settings)}, selectTool:{ [weak self] in self?.runTool($0) },
-            hasFullAccess: hasFullAccess,
+            hasFullAccess: hasFullAccess && (mode != .fix && mode != .translate || safeProse),
             clipboard: clipboard,
             profile:profile,
             opening:opening,
             applyFix:{ [weak self] preview, remember in
-                guard let self, self.contextRevision == revision, let opening, self.hasFullAccess else { return false }
+                guard let self, self.contextRevision == revision, let opening, self.hasFullAccess, self.safeProse else { return false }
                 return self.applyReviewedFix(preview,opening:opening,remember:remember)
             },
             testHaptic: { [weak self] in self?.canvasView.pulse() },
             applySettings: { [weak self] in self?.applyProfile() },
-            readyToInsert: { [weak self] in opening != nil && revision == self?.contextRevision && opening == self?.cursor() },
+            readyToInsert: { [weak self] in
+                guard let self,let opening,self.hasFullAccess,self.safeProse else {return false}
+                return revision == self.contextRevision && opening == self.cursor()
+            },
             translateService: translateService,
             onInsertText: { [weak self] text in
                 self?.inputProxy.insertText(text)
@@ -1194,7 +1198,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let sample=suggestions.map { $0.word }.filter(Profile.allowed).joined(separator:" • ")
         guard !sample.isEmpty else {showToast("No spelling to review");return}
         let valid:()->Bool = { [weak self] in
-            guard let self, self.hasFullAccess, self.floating != nil else {return false}
+            guard let self, self.hasFullAccess, self.safeProse, self.floating != nil else {return false}
             return self.contextRevision==revision && self.cursor()==opening &&
                 self.inputProxy.selectedText?.isEmpty != false && self.currentToken==token && self.isSwipeResult
         }
