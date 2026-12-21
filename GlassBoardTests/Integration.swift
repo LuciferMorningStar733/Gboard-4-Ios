@@ -1789,3 +1789,38 @@ final class IdentityTests: XCTestCase {
         XCTAssertNil(KeyboardViewController.safeID(proxy))
     }
 }
+
+final class SwipeMemoryTests: XCTestCase {
+    func testExplicitChoicesOnlyAndReset() throws {
+        var profile=Profile()
+        profile.choseSwipe("make","major")
+        XCTAssertNil(profile.overrideForSwipe("make"))
+        profile.choseSwipe("Make","major")
+        let encoded=try JSONEncoder().encode(profile)
+        profile=try JSONDecoder().decode(Profile.self,from:encoded)
+        XCTAssertEqual(profile.overrideForSwipe("make"),"major")
+        profile.rejected["make"]="major"
+        XCTAssertNil(profile.overrideForSwipe("make"))
+        profile.rejected.removeAll()
+        profile.learn=false
+        XCTAssertNil(profile.overrideForSwipe("make"))
+        profile.clear()
+        XCTAssertNil(profile.swipeChoices)
+    }
+    func testAtomicLearningReload() throws {
+        let name=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:name))
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer {
+            defaults.removePersistentDomain(forName:name)
+            try? FileManager.default.removeItem(at:url.appendingPathExtension("learning"))
+        }
+        let first=LocalProfile(defaults,snapshot:url)
+        first.value.observe("kirrak",after:"haan",explicit:true)
+        first.value.rejected["make"]="major"
+        defaults.removePersistentDomain(forName:name)
+        let restored=LocalProfile(defaults,snapshot:url)
+        XCTAssertEqual(restored.value.words["kirrak"],3)
+        XCTAssertEqual(restored.value.rejected["make"],"major")
+    }
+}

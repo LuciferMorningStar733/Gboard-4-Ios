@@ -37,3 +37,10 @@ done
 gh release upload "$tag" feed/source.json --clobber
 verify_public source.json
 sha256sum "feed/$ipa"
+# Publish a predictable, version-specific Safari download alongside the feed.
+alias_name="Synapse-$version.ipa"
+if [[ "$alias_name" != "$ipa" ]]; then
+  cp "feed/$ipa" "feed/$alias_name"
+  if ! grep -Fxq "$alias_name" <<<"$assets"; then gh release upload "$tag" "feed/$alias_name"; fi
+  verify_public "$alias_name"
+fi

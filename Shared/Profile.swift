@@ -41,6 +41,30 @@ struct Profile: Codable, Equatable {
         approvedFixes = saved
         rejected[literal] = nil
     }
+    struct Override: Codable,Equatable {
+        var replacement:String
+        var count:Int
+    }
+    var swipeChoices:[String:Override]?
+    mutating func choseSwipe(_ raw:String,_ new:String){
+        let source=raw.lowercased(), target=new.lowercased()
+        guard learn, Self.allowed(source),Self.allowed(target),source != target,
+              !pins.contains(raw),!pins.contains(source) else {return}
+        var choices=swipeChoices ?? [:]
+        if choices.count>=128, choices[source]==nil,let victim=choices.min(by:{$0.value.count<$1.value.count})?.key {
+            choices[victim]=nil
+        }
+        let old=choices[source]
+        let n=old?.replacement==target ? (old?.count ?? 0):0
+        choices[source]=Override(replacement:target,count:min(255,n+1))
+        swipeChoices=choices
+    }
+    func overrideForSwipe(_ raw:String)->String? {
+        guard learn,!pins.contains(raw),!pins.contains(raw.lowercased()),
+              let pick=swipeChoices?[raw.lowercased()],pick.count>=2,
+              rejected[raw.lowercased()] != pick.replacement else {return nil}
+        return pick.replacement
+    }
     var words: [String:Int] = [:]
     var pins = Set<String>()
     var rejected: [String:String] = [:]
@@ -67,12 +91,14 @@ struct Profile: Codable, Equatable {
         }
     }
     mutating func remove(_ word:String) {
+        swipeChoices=swipeChoices?.filter{$0.key != word.lowercased() && $0.value.replacement != word.lowercased()}
         words[word] = nil
         pins.remove(word)
         rejected[word] = nil
         pairs = pairs.filter { !$0.key.hasSuffix(" " + word) && !$0.key.hasPrefix(word.lowercased()+" ") }
     }
     mutating func clear() {
+        swipeChoices=nil
         pendingChoices=nil
         approvedFixes = nil
         words.removeAll()
@@ -87,8 +113,21 @@ struct Profile: Codable, Equatable {
     }
 }
 
-// Separate sandbox per target. Profile transfer is explicit and never includes credentials or clipboard.
+// Only the bounded language snapshot can be shared. UI preferences,
+ // credentials and clipboard are outside this snapshot.
 final class LocalProfile: ObservableObject {
+    private let learningFile:URL?
+    private static let writer=DispatchQueue(label:"synapse.personal.disk",qos:.utility)
+    private struct Memory:Codable,Equatable {
+        var words:[String:Int],pairs:[String:Int],rejected:[String:String],pins:Set<String>
+        var choices:[String:Profile.Override]?
+        init(_ p:Profile){
+            words=p.words;pairs=p.pairs;rejected=p.rejected;pins=p.pins;choices=p.swipeChoices
+        }
+        func apply(to p:inout Profile){
+            p.words=words;p.pairs=pairs;p.rejected=rejected;p.pins=pins;p.swipeChoices=choices
+        }
+    }
     private let store: UserDefaults
     private static let key = "gb.profile.v3"
     // Preserve layout separately from rapidly changing language data.
@@ -129,6 +168,12 @@ final class LocalProfile: ObservableObject {
             next.preset=size.preset
             next.fine=size.fine
         }
+        if let url=learningFile {
+            Self.writer.sync {
+                if let bytes=try? Data(contentsOf:url),bytes.count<512*1024,
+                   let snapshot=try? JSONDecoder().decode(Memory.self,from:bytes){snapshot.apply(to:&next)}
+            }
+        }
         if next != value { value=next }
     }
     @Published var value: Profile {
@@ -136,6 +181,13 @@ final class LocalProfile: ObservableObject {
             if !reloading, oldValue.preset != value.preset || oldValue.fine != value.fine,
                let data=try? JSONEncoder().encode(SavedSize(preset:value.preset,fine:value.fine)) {
                 store.set(data,forKey:Self.sizeKey)
+            }
+            if !reloading,let url=learningFile,Memory(oldValue) != Memory(value){
+                let snapshot=Memory(value)
+                Self.writer.async {
+                    guard let bytes=try? JSONEncoder().encode(snapshot),bytes.count<512*1024 else {return}
+                    try? bytes.write(to:url,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+                }
             }
             if let file, Self.appearance(oldValue) != Self.appearance(value),
                let data=try? JSONEncoder().encode(Self.appearance(value)) {
@@ -146,6 +198,10 @@ final class LocalProfile: ObservableObject {
     }
     init(_ store:UserDefaults = .standard, snapshot:URL? = nil) {
         let folder = try? FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        if store === UserDefaults.standard {
+            let group=FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.com.local.synapse")
+            learningFile=(group ?? folder)?.appendingPathComponent("SynapseLearning-v1.json")
+        }else{learningFile=snapshot?.appendingPathExtension("learning")}
         file = snapshot ?? (store === UserDefaults.standard ? folder?.appendingPathComponent("Appearance-v1.json") : nil)
         self.store = store
         value = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? Profile()
@@ -171,6 +227,8 @@ final class LocalProfile: ObservableObject {
               (0...1).contains(p.amount),
               (0...1).contains(p.hapticStrength ?? 0.6),
               (-88...96).contains(p.fine), p.validLayouts(LayoutSpec.loadBundled()), p.words.count <= 512, p.pairs.count <= 768,
+              (p.swipeChoices ?? [:]).count<=128,
+              (p.swipeChoices ?? [:]).allSatisfy({Profile.allowed($0.key) && Profile.allowed($0.value.replacement) && (1...255).contains($0.value.count)}),
               p.rejected.count <= 512, p.pins.isSubset(of:Set(p.words.keys)),
               p.words.keys.allSatisfy(Profile.allowed), p.words.values.allSatisfy({ (1...255).contains($0) }),
               p.pairs.keys.allSatisfy({ $0.components(separatedBy:" ").count == 2 && $0.components(separatedBy:" ").allSatisfy(Profile.allowed) }),

@@ -34,6 +34,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.synapse
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: GlassBoardApp/Synapse.entitlements
         INFOPLIST_FILE: GlassBoardApp/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: CoreEngine/GlassBoardBridge.h
         TARGETED_DEVICE_FAMILY: "1"
@@ -72,6 +73,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.synapse.keyboard
+        CODE_SIGN_ENTITLEMENTS: GlassBoardKeyboard/Synapse.entitlements
         INFOPLIST_FILE: GlassBoardKeyboard/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: CoreEngine/GlassBoardBridge.h
         SKIP_INSTALL: "YES"

@@ -28,7 +28,7 @@ int main(){
             std::cout<<w<<" ->";
             for(auto& c:choices)std::cout<<" "<<c.word;
             std::cout<<std::endl;
-            assert(!choices.empty());
+            assert(!choices.empty() && choices.front().word==w);
             prev2=prev;prev=w;
         }
     }

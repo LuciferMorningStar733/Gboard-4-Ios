@@ -171,6 +171,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         super.viewWillAppear(animated)
         profile.reload()
         applyProfile()
+        canvasView.resumeFeedback()
         resumeSuggestions()
     }
 
@@ -406,8 +407,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         updateHeightConstraint()
         resetEditing()
     }
+    private var canLearn:Bool {
+        guard profile.value.learn,proseField,documentID != nil,inputProxy.isSecureTextEntry != true else {return false}
+        let type:UITextContentType?=inputProxy.textContentType ?? nil
+        return type != .password && type != .newPassword && type != .oneTimeCode && type != .creditCardNumber
+    }
     private func learn(_ word:String, prev:String, explicit:Bool = false) {
-        guard profile.value.learn, Profile.allowed(word) else { return }
+        guard canLearn, Profile.allowed(word) else { return }
         profile.value.observe(word,after:prev,explicit:explicit)
         if (profile.value.words[word] ?? 0) >= 3 {
             engine.addPersonalWord(word,pinned:profile.value.pins.contains(word))
@@ -415,7 +421,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func reject(_ literal:String, _ change:String) {
-        guard profile.value.learn, Profile.allowed(literal), profile.value.rejected.count < 512 else { return }
+        guard canLearn, Profile.allowed(literal), profile.value.rejected.count < 512 else { return }
         profile.value.rejected[literal] = change
         engine.recordRejection(typed:literal,rejectedCorrection:change)
     }
@@ -519,7 +525,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { _ in self.updateHeightConstraint() },completion:{ _ in self.updateHeightConstraint() })
+        coordinator.animate(alongsideTransition:nil,completion:{ [weak self] _ in
+            guard let self,self.resizeBar==nil else {return}
+            self.updateHeightConstraint()
+            self.canvasView.setNeedsLayout()
+        })
     }
 
     public override func textDidChange(_ textInput: UITextInput?) {
@@ -1211,7 +1221,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // The previous swipe is already in the proxy, even without trailing space.
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
         let prev = words.joined(separator:" ")
-        let learned = profile.value.learn ? profile.value.next(words.last.map(String.init) ?? "") : []
+        let learned = canLearn ? profile.value.next(words.last.map(String.init) ?? "") : []
         guard let document = documentID else {return}
         let shift = canvasView.shiftState
         let sentenceStart = profile.value.options.capitalize && proseField &&
@@ -1231,7 +1241,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 else {word=item.word}
                 return SuggestionItem(word:word,score:item.score+boost,autoApply:false)
             }.sorted { $0.score > $1.score }
-            let results = Array(ranked.prefix(3))
+            let candidates = Array(ranked.prefix(8))
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.pendingGlide?.ticket==ticket else {return}
                 let batch=self.following
@@ -1240,6 +1250,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                       self.documentID==document,
                       self.inputProxy.selectedText?.isEmpty != false else {return}
                 // Empty decodes must never swallow the following keys.
+                var results=Array(candidates.prefix(3))
+                if self.canLearn,let original=results.first,
+                   let pick=self.profile.value.overrideForSwipe(original.word),
+                   let index=candidates.firstIndex(where:{$0.word.lowercased()==pick}),
+                   index>0, original.score-candidates[index].score<2.5 {
+                    results.removeAll{$0.word.lowercased()==pick}
+                    results.insert(candidates[index],at:0)
+                    results=Array(results.prefix(3))
+                }
                 guard let top=results.first else {self.resumeInput(batch); return}
                 let needsGap=start?.before.last.map { !$0.isWhitespace && !"([{“‘".contains($0) } ?? false
                 let prefix = needsGap ? " " : ""
@@ -1272,7 +1291,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
            expected.before.hasSuffix(swipeInsertion), expected.permits(currentToken) {
             let inserted = swipeInsertion
             resetEditing()
-            for _ in inserted { inputProxy.deleteBackward() }
+            for _ in inserted {
+                guard documentID==expected.id,inputProxy.selectedText?.isEmpty != false else {break}
+                inputProxy.deleteBackward()
+            }
+            resumeSuggestions()
             return
         }
         contacts.removeAll()
@@ -1716,7 +1739,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             if automatic?.autoApply==true {reject(autoInitial ? chosen.lowercased() : chosen,alternate.word)}
         }
         // Promote a repeated, explicit correction of an unknown token only.
-        if profile.value.learn, !isSwipeResult, let first=automatic, first.word==chosen,
+        if canLearn, !isSwipeResult, let first=automatic, first.word==chosen,
            first.score>0, currentToken.count>=3, !chosen.hasPrefix(currentToken),
            !engine.isProtectedToken(currentToken), profile.value.rejected[currentToken]==nil,
            !profile.value.pins.contains(currentToken), Profile.validFix(currentToken,chosen) {
@@ -1724,8 +1747,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         if chosen != currentToken {
             guard cursor()==expected else {resetEditing();return}
-            for _ in currentToken { inputProxy.deleteBackward() }
+            let original=currentToken
+            let wasSwipe=isSwipeResult
+            for _ in original { inputProxy.deleteBackward() }
             inputProxy.insertText(chosen)
+            if wasSwipe,canLearn,documentID==expected.id,cursor()?.before.hasSuffix(chosen)==true {
+                profile.value.choseSwipe(original,chosen)
+            }
         }
         inputProxy.insertText(" ")
         learn(chosen,prev:prev,explicit:true)

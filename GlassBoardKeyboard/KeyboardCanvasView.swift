@@ -145,7 +145,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     func pulse() {
         guard hapticStrength > 0 else { return }
         let now=CACurrentMediaTime()
-        if impact == nil || lastPulse.map({ now-$0 > 2 }) == true { prepareImpact() }
+        if impact == nil { prepareImpact() }
+        else if lastPulse.map({now-$0>2}) == true { impact?.prepare() }
         lastPulse=now
         impact?.impactOccurred(intensity:hapticStrength)
         impact?.prepare()
@@ -386,7 +387,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             guard cursorTouch == nil else { continue }
             let pt = touch.location(in: self)
-            guard let key = calibrated(pt) else { continue }
+            // At the outer margin trust the actual edge hit over learned drift.
+            let edge=pt.x<4 || pt.x>bounds.width-4
+            guard let key = (edge ? keyAt(point:pt):calibrated(pt)) else {continue}
             let id = ObjectIdentifier(touch)
             let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
             activeTouches[id] = (key, pt, touch.timestamp, [norm], [0], beginsInBurst(at:touch.timestamp))

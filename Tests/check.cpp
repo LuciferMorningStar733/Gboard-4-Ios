@@ -21,6 +21,15 @@ int main(){
    auto choices=e.suggest(pair.first);
    assert(!choices.empty() && choices.front().word==pair.second);
  }
+ assert(e.suggest("insoncistency","why",1).at(0).auto_apply);
+ for(auto word:{"haan","bhai","kaiku","nakko","yaar","kirrak","baigan","hau","ich","miya","vaise","waise","wapas","chalta",
+     "Ameerpet","Sanathnagar","Blinkit","Zepto","Swiggy","Zomato","PhonePe","GPay","Micromax","Ryzen","5600G","32GB",
+     "NVMe","SwiftUI","SideStore","Gemini","API","APK","IPA","IDM","gguf","rclone","SSH","Dayum","idk","lmao","tbh",
+     "ngl","btw","fyi","fr","wyd"}){
+     auto a=e.suggest(word);
+     assert(a.empty() || !a.front().auto_apply || a.front().word==word);
+ }
+ cout<<"Protected false edits 0/46"<<endl;
  assert(e.suggest("definetel","go").at(0).word=="definitely");
  assert(!e.suggest("dint","a").at(0).auto_apply);
  for (auto literal : {"laptops","alerts","authors","featured","profiles","announcements","editors","talking","things","friends","years","happened","looking","wanted"}) {
