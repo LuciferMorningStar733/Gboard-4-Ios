@@ -14,6 +14,11 @@ extern void trainingRow(char,const std::string&,const std::array<float,8>&);
 #else
 #include "SynapseWeights.hpp"
 #endif
+#ifdef SYNAPSE_FIT_TRACE
+extern void traceExample(const std::string&,const std::array<float,16>&);
+#else
+#include "TraceWeights.hpp"
+#endif
 namespace glassboard {
 
 std::string Engine::to_lower_ascii(const std::string& s) {
@@ -34,6 +39,7 @@ bool Engine::is_protected_token(const std::string& token) {
 
 Engine::Engine() {
     init_key_centers();
+    cache_geometry();
     init_bigrams();
     init_contractions_and_splits();
     lexicon_.reserve(84000);
@@ -195,20 +201,29 @@ std::array<Point2D, 24> Engine::normalize_shape(const std::array<Point2D, 24>& p
     return out;
 }
 
-bool Engine::build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc, std::array<Point2D, 24>& shape) const {
-    if (lower.size() < 2) return false;
-    std::vector<Point2D> pts;
-    pts.reserve(lower.size());
-    for (char c : lower) {
-        auto it = key_centers_.find(c);
-        if (it == key_centers_.end()) return false;
-        if (pts.empty() || std::fabs(pts.back().x - it->second.x) > 1e-4f || std::fabs(pts.back().y - it->second.y) > 1e-4f) {
-            pts.push_back(it->second);
-        }
+bool Engine::build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc) const {
+    // Fixed scratch space instead of allocating two vectors for every
+    // candidate. The bridge stores at most 63 UTF-8 bytes per result.
+    if(lower.size()<2 || lower.size()>63) return false;
+    Point2D pts[64];
+    float cumulative[64]={};
+    int n=0,last=0;
+    for (char c:lower) {
+        int index=c-'a';
+        if(index<0 || index>=26)return false;
+        if(n && spacing_[last][index]<0.0001f)continue;
+        if(n)cumulative[n]=cumulative[n-1]+spacing_[last][index];
+        pts[n++]=centers_[index];
+        last=index;
     }
-    if (pts.size() < 2) return false;
-    loc = resample_path(pts);
-    shape = normalize_shape(loc);
+    if(n<2)return false;
+    int j=1;
+    for(int k=0;k<24;k++){
+        float t=k/23.f*cumulative[n-1];
+        while(j<n-1 && cumulative[j]<t)++j;
+        float f=(t-cumulative[j-1])/(cumulative[j]-cumulative[j-1]);
+        loc[k]={pts[j-1].x+f*(pts[j].x-pts[j-1].x),pts[j-1].y+f*(pts[j].y-pts[j-1].y)};
+    }
     return true;
 }
 
@@ -398,15 +413,18 @@ void Engine::record_acceptance(const std::string& word) {
     }
 }
 
+void Engine::cache_geometry() {
+    for(int i=0;i<26;++i)centers_[i]=key_centers_.at(char('a'+i));
+    for(int i=0;i<26;++i)for(int j=0;j<26;++j){
+        float d=std::hypot(centers_[i].x-centers_[j].x,centers_[i].y-centers_[j].y);
+        spacing_[i][j]=d;
+        substitution_[i][j]=i==j ? 0.f : d<=0.125f ? 0.42f : d<=0.195f ? 0.62f : 1.f;
+    }
+}
+
 float Engine::key_sub_cost(char a, char b) const {
-    if (a == b) return 0.0f;
-    auto ia = key_centers_.find(a);
-    auto ib = key_centers_.find(b);
-    if (ia == key_centers_.end() || ib == key_centers_.end()) return 1.0f;
-    float dist = std::hypot(ia->second.x - ib->second.x, ia->second.y - ib->second.y);
-    if (dist <= 0.125f) return 0.42f;
-    if (dist <= 0.195f) return 0.62f;
-    return 1.0f;
+    if(a<'a'||a>'z'||b<'a'||b>'z')return a==b ? 0.f : 1.f;
+    return substitution_[a-'a'][b-'a'];
 }
 
 float Engine::weighted_edit_distance(const std::string& a, const std::string& b) const {
@@ -650,6 +668,10 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             const bool common=everyday_.count(e.lower);
             const float frequency=common ? std::max(e.log_freq,4.25f) : e.log_freq;
             float sc = frequency + contextual(e.lower) + bigram_boost + personal_boost - d * 3.1f;
+            // Swapped taps preserve every letter. Favour a single swap over
+            // unrelated neighbours, without rewriting valid or pinned words.
+            if(d==0.52f && !e.is_proper && (lower.size()>=6 || (lower.size()>=4 && frequency>=4.25f)))
+                sc+=std::clamp(0.74f+(frequency-3.18f)*0.45f,0.7f,1.56f);
             if(spatial && len_diff<=1){
                 // Align both sides of a missing or stray contact before comparing
                 // offsets. Ignore transpositions whose cheaper path is non-linear.
@@ -844,8 +866,8 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     };
     auto scoreWord=[&](const std::string& word,const std::string& lower,float freq,bool proper,float ds,float de){
         if(ds>0.13f || de>0.13f) return;
-        std::array<Point2D,24> ideal, idealShape;
-        if(!build_swipe_template(lower,ideal,idealShape)) return;
+        std::array<Point2D,24> ideal;
+        if(!build_swipe_template(lower,ideal)) return;
         float locDist=0, shapeDist=0;
         // Small local shifts allow for rounded corners and slow turns. Preserve
         // order by restricting each match to a narrow band on the ideal path.
@@ -858,10 +880,14 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             }
             locDist+=0.45f*direct+0.55f*best;
             if (locDist>24.f*0.185f) return; // nonnegative remaining costs
-            shapeDist+=metric(shape[k],idealShape[k]);
+
         }
-        locDist/=24; shapeDist/=24;
+        locDist/=24;
         if(locDist>0.185f) return;
+        // Defer shape normalization until location pruning has passed.
+        const auto idealShape=normalize_shape(ideal);
+        for(int k=0;k<24;k++)shapeDist+=metric(shape[k],idealShape[k]);
+        shapeDist/=24;
         const bool common=everyday_.count(lower) && (freq>3.21f || locDist<0.078f);
         const bool known=personal_words_.count(lower);
         float score=-15*locDist-3.4f*shapeDist-6.0f*(ds+de);
@@ -922,8 +948,9 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     std::partial_sort(hits.begin(),hits.begin()+count,hits.end(),better);
     hits.resize(count);
     for(size_t n=0;n<count;++n) {
-        std::array<Point2D,24> ideal,discard;
-        if(!build_swipe_template(to_lower_ascii(hits[n].word),ideal,discard)) continue;
+        std::array<Point2D,24> ideal;
+        const auto spelling=to_lower_ascii(hits[n].word);
+        if(!build_swipe_template(spelling,ideal)) continue;
         std::array<float,25> prev,next;
         prev.fill(1000); prev[0]=0;
         for(int i=1;i<=24;++i) {
@@ -958,6 +985,55 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             logit+=std::max(0.f,v)*synapse::swipe1[h];
         }
         hits[n].score+=0.18f*std::clamp(logit,-4.f,4.f);
+#endif
+        // Match each intended key to the nearest segment of the actual
+        // gesture. Account for brief overshoots and shortcuts around bends.
+        float misses=0, worst=0, reverse=0, progress=0, keys=0;
+        char previous=0;
+        for(char c:spelling) {
+            if(c==previous) continue;
+            previous=c;
+            const auto key=key_centers_.at(c);
+            float nearest=100,where=0;
+            for(size_t j=1;j<raw_points.size();++j) {
+                auto a=raw_points[j-1], b=raw_points[j];
+                float dx=b.x-a.x,dy=(b.y-a.y)*0.61f;
+                float x=key.x-a.x,y=(key.y-a.y)*0.61f;
+                float t=std::clamp((x*dx+y*dy)/std::max(dx*dx+dy*dy,1e-8f),0.f,1.f);
+                x-=dx*t; y-=dy*t;
+                float d=x*x+y*y;
+                if(d<nearest){nearest=d;where=float(j-1)+t;}
+            }
+            float miss=std::sqrt(nearest);
+            misses+=miss;
+            worst=std::max(worst,miss);
+            reverse+=std::max(0.f,progress-where);
+            progress=where;
+            keys++;
+        }
+        float scatter=0,biasX=0,biasY=0;
+        for(int k=0;k<24;k++){
+            float x=loc[k].x-ideal[k].x, y=(loc[k].y-ideal[k].y)*0.61f;
+            scatter+=x*x+y*y; biasX+=x; biasY+=y;
+        }
+        const std::array<float,16> trace{
+            features[0],features[1],features[2],features[3],features[4],features[5],
+            features[6],features[7],10*misses/keys,10*worst,reverse/raw_points.size(),
+            keys/6,10*std::sqrt(scatter/24),10*std::hypot(biasX,biasY)/24,
+            10*std::abs(actual-expected)/(0.2f+expected),10*metric(loc[12],ideal[12])};
+#ifdef SYNAPSE_FIT_TRACE
+        traceExample(spelling,trace);
+#else
+        float evidence=trace_model::bias;
+        for(int h=0;h<trace_model::width;h++){
+            float z=trace_model::offset[h];
+            for(int j=0;j<16;j++)z+=trace[j]*trace_model::matrix[j][h];
+            evidence+=std::max(0.f,z)*trace_model::output[h];
+        }
+        // Preserve the existing chat prior for very short traces, whose
+        // geometry alone is often ambiguous (especially doubled letters).
+        float strength=std::clamp((actual-0.42f)*0.76f,0.f,0.56f);
+        hits[n].score+=strength*std::clamp(evidence,-6.f,5.f);
 #endif
         hits[n].score+=12.f*std::max(0.f,0.14f-prev[24]/24.f);
     }
@@ -1111,6 +1187,7 @@ void glassboard::Engine::set_centers(const std::array<glassboard::Point2D,26>& c
         if (!(p.x>0 && p.x<1 && p.y>0 && p.y<1)) return;
     }
     for(size_t i=0;i<26;++i) key_centers_[char('a'+i)]=centers[i];
+    cache_geometry();
 
 }
 

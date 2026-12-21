@@ -71,6 +71,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             String((inputProxy.documentContextAfterInput ?? "").prefix(32)) == expected.after
     }
     private func observeContext() {
+        if let task=pendingGlide, task.document != inputProxy.documentIdentifier ||
+            task.anchor != cursor() || inputProxy.selectedText?.isEmpty == false {
+            cancelGlide()
+        }
         guard !sendingLiteral, let expected = stamp ?? undoStamp else { return }
         let actual = cursor()
         if actual == expected {
@@ -83,6 +87,41 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var generation = 0
     private var surface: UIHostingController<GlassSurfaceBackdrop>?
     private var undoStamp: CursorStamp?
+    // One in-flight decode per document. Preserve input order even when
+    // a second gesture or a space arrives before the worker returns.
+    private enum FollowingInput {
+        case tap(KeySpec, CGPoint?, TapPoint?)
+        case glide([CGPoint], Double)
+        case accent(KeySpec, String)
+        case repeatDelete
+    }
+    private var pendingGlide:(ticket:Int, document:UUID, anchor:CursorStamp?)?
+    private var following:[FollowingInput]=[]
+    private func cancelGlide() {
+        pendingGlide=nil
+        following.removeAll(keepingCapacity:false)
+    }
+    private func enqueue(_ event:FollowingInput) -> Bool {
+        guard let task=pendingGlide else {return false}
+        guard task.document==inputProxy.documentIdentifier, task.anchor==cursor(),
+              inputProxy.selectedText?.isEmpty != false, floating==nil else {
+            cancelGlide()
+            return false
+        }
+        following.append(event)
+        return true
+    }
+    private func resumeInput(_ batch:[FollowingInput]) {
+        for event in batch {
+            if enqueue(event) {continue}
+            switch event {
+            case let .tap(key,contact,tap): applyKey(key,contact:contact,tap:tap)
+            case let .glide(points,ms): canvasDidCommitSwipe(points:points,durationMs:ms)
+            case let .accent(key,accent): canvasDidLongPressKey(key,accent:accent)
+            case .repeatDelete: canvasDidRequestRepeatBackspace()
+            }
+        }
+    }
     private var isSwipeResult = false
     private var swipeInsertion = ""
 
@@ -288,6 +327,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         startMonitor()
     }
     private func resetEditing() {
+        cancelGlide()
         manualOnly=false
         restoredChoice=nil
         priorChoices=[]
@@ -878,6 +918,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return true
     }
     public func canvasDidTapKey(_ key: KeySpec) {
+        let point=canvasView.contact, tap=canvasView.lastTap
+        if enqueue(.tap(key,point,tap)) {return}
+        applyKey(key,contact:point,tap:tap)
+    }
+    private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?) {
         if resizeBar != nil {return}
         if let draft {liveKey(key,draft);return}
         if restoredChoice != nil {resetEditing()}
@@ -1008,10 +1053,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         undoStamp = nil
         if key.kind == "char" && ch.first?.isLetter == true {
             if currentToken.isEmpty { contacts.removeAll() }
-            if let point=canvasView.contact, contacts.count==currentToken.count, contacts.count<28 {
+            if let point=contact, contacts.count==currentToken.count, contacts.count<28 {
                 contacts.append(point)
             } else { contacts.removeAll() }
-            if let point=canvasView.lastTap, taps.count<40 { taps.append(point) }
+            if let point=tap, taps.count<40 { taps.append(point) }
             if currentToken.isEmpty { autoInitial=cap }
             currentToken.append(ch)
             // If an earlier host callback interrupted the token, recover the
@@ -1042,6 +1087,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
+        if enqueue(.accent(key,accent)) {return}
         if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
         if [",","!","?",";"].contains(accent) {
@@ -1053,6 +1099,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing()
     }
     public func canvasDidRequestRepeatBackspace() {
+        if enqueue(.repeatDelete) {return}
         deletionStart=nil
         if let draft {draft.edit(String(draft.input.dropLast()));return}
         handleBackspace()
@@ -1089,6 +1136,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double) {
         guard floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
+        if enqueue(.glide(points,durationMs)) {return}
         let start = cursor()
         // The previous swipe is already in the proxy, even without trailing space.
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
@@ -1101,6 +1149,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             (start?.before.isEmpty != false || [". ","? ","! ","\n"].contains{start?.before.hasSuffix($0)==true})
         generation += 1
         let ticket = generation
+        pendingGlide=(ticket,document,start)
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
             let decoded = decoder.decodeSwipeSync(points:points,durationMs:durationMs,prevWord:prev,maxOut:8)
@@ -1114,10 +1163,16 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }.sorted { $0.score > $1.score }
             let results = Array(ranked.prefix(3))
             DispatchQueue.main.async { [weak self] in
-                guard let self, ticket == self.generation, start == self.cursor(),
-                      self.inputProxy.documentIdentifier == document, self.inputProxy.selectedText?.isEmpty != false,
-                      let top = results.first else { return }
-                let prefix = start?.before.last?.isWhitespace == false ? " " : ""
+                guard let self, self.pendingGlide?.ticket==ticket else {return}
+                let batch=self.following
+                self.cancelGlide()
+                guard ticket==self.generation, start==self.cursor(), self.floating==nil,
+                      self.inputProxy.documentIdentifier==document,
+                      self.inputProxy.selectedText?.isEmpty != false else {return}
+                // Empty decodes must never swallow the following keys.
+                guard let top=results.first else {self.resumeInput(batch); return}
+                let needsGap=start?.before.last.map { !$0.isWhitespace && !"([{“‘".contains($0) } ?? false
+                let prefix = needsGap ? " " : ""
                 let word = top.word
                 self.count { $0.swipes+=1; $0.words+=1 }
                 self.inputProxy.insertText(prefix + word)
@@ -1129,6 +1184,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 self.swipeInsertion = prefix + word
                 self.suggestions = results
                 self.rebuildToolbar()
+                if self.inputProxy.documentIdentifier==document {self.resumeInput(batch)}
             }
         }
     }

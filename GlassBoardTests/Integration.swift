@@ -1541,3 +1541,57 @@ final class SynapseLearningTests:XCTestCase {
         XCTAssertFalse(board.isSwipe(slip,durationMs:88,multi:false,key:route[0],burst:true))
     }
 }
+
+extension Integration {
+    @MainActor func testDecodeAndImmediateInputOrdering() async throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:UUID().uuidString))
+        let board=KeyboardViewController(), doc=Document()
+        doc.text="see "
+        board.testProxy=doc
+        board.useTestDefaults(defaults)
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let x=try XCTUnwrap(keys.first{$0.id=="char_x"})
+        let space=try XCTUnwrap(keys.first{$0.id=="space"})
+        let delete=try XCTUnwrap(keys.first{$0.id=="backspace"})
+        let points=try "hello".map { letter -> CGPoint in
+            let k=try XCTUnwrap(keys.first{$0.id=="char_"+String(letter)})
+            return CGPoint(x:k.cx,y:k.cy)
+        }
+        // Deliver without yielding the main actor so the decoder cannot
+        // possibly finish its insertion before the second event.
+        board.canvasDidCommitSwipe(points:points,durationMs:125)
+        board.canvasDidCommitSwipe(points:points,durationMs:125)
+        board.canvasDidTapKey(space)
+        board.canvasDidTapKey(x)
+        for _ in 0..<200 {
+            if doc.text.hasSuffix("x") { break }
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        XCTAssertEqual(doc.text,"see hello hello x")
+        board.canvasDidCommitSwipe(points:points,durationMs:125)
+        board.canvasDidTapKey(delete)
+        board.canvasDidTapKey(space)
+        for _ in 0..<200 {
+            if doc.text.hasSuffix(" ") {break}
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        XCTAssertEqual(doc.text,"see hello hello x ")
+        board.canvasDidCommitSwipe(points:[],durationMs:100)
+        board.canvasDidTapKey(x)
+        for _ in 0..<200 {
+            if doc.text.hasSuffix("x") {break}
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        XCTAssertEqual(doc.text,"see hello hello x x")
+        board.canvasDidCommitSwipe(points:points,durationMs:125)
+        board.canvasDidTapKey(x)
+        doc.documentIdentifier=UUID()
+        doc.text="different field"
+        board.textDidChange(nil)
+        board.waitForTestEngine()
+        try await Task.sleep(nanoseconds:80_000_000)
+        XCTAssertEqual(doc.text,"different field")
+    }
+}

@@ -113,6 +113,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         previousDown = nil
         activeTouches.removeAll()
         overlapping.removeAll()
+        establishedGlide=nil
         sequence.clear()
         popupKey = nil
         swipeTrail.removeAll()
@@ -206,6 +207,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         }
     }
 
+    // Lock in a clearly established one-finger trace before another thumb
+    // lands. A tap that started during overlap can never gain this exemption.
+    private var establishedGlide:ObjectIdentifier?
     private var overlapping = Set<ObjectIdentifier>()
     private let sequence = TapSequence()
     public override func layoutSubviews() {
@@ -375,6 +379,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             sequence.begin(id)
             if activeTouches.count > 1 {
                 overlapping.formUnion(activeTouches.keys)
+                if let establishedGlide { overlapping.remove(establishedGlide) }
                 swipeTrail.removeAll()
                 spaceHold?.invalidate()
             } else if key.id == "space" { armSpace(id,at:pt) }
@@ -426,6 +431,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 } else if isSwipe(entry.path,durationMs:(touch.timestamp-entry.startTime)*1000,
                                   multi:false,key:entry.key,burst:entry.burst) {
                     popupKey=nil
+                    establishedGlide=id
                     swipeTrail=entry.path.map { CGPoint(x:$0.x*bounds.width,y:$0.y*bounds.height) }
                 }
             }
@@ -438,6 +444,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
+            if establishedGlide==id { establishedGlide=nil }
             let multi = overlapping.remove(id) != nil
             if entry.key.id == "space" {
                 if cursorTouch == id { dragCursor(to:touch.location(in:self)) }
@@ -463,7 +470,16 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let moved = hypot(endPt.x - entry.start.x, endPt.y - entry.start.y)
 
             let end = CGPoint(x:endPt.x/max(bounds.width,1),y:endPt.y/max(bounds.height,1))
-            let path = entry.path + [end]
+            var samples=entry.path
+            if !multi,entry.key.id.hasPrefix("char_"),let tail=event?.coalescedTouches(for:touch) {
+                for sample in tail where sample.timestamp < touch.timestamp && samples.count<384 {
+                    let pt=sample.location(in:self)
+                    let norm=CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
+                    if samples.last != norm { samples.append(norm) }
+                }
+            }
+            if samples.last != end {samples.append(end)}
+            let path=samples
             sequence.finish(id) { [weak self] in
                 guard let self else { return }
                 if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
@@ -494,6 +510,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 draggedDelete=nil
                 delegate?.canvasDeleteDrag(0,commit:true)
             }
+            if establishedGlide==id { establishedGlide=nil }
             activeTouches.removeValue(forKey:id)
             overlapping.remove(id)
             sequence.finish(id)

@@ -81,13 +81,16 @@ private:
     std::unordered_map<std::string, int> accepted_counts_;
 
     void init_key_centers();
+    void cache_geometry();
+    std::array<Point2D,26> centers_{};
+    float spacing_[26][26]{}, substitution_[26][26]{};
     void init_bigrams();
     void init_contractions_and_splits();
     void add_word_internal(const std::string& word, float freq, bool is_proper, bool index_deletes = true);
     void index_word_deletes(uint32_t idx, const std::string& lower);
     float key_sub_cost(char a, char b) const;
     float weighted_edit_distance(const std::string& a, const std::string& b) const;
-    bool build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc, std::array<Point2D, 24>& shape) const;
+    bool build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc) const;
     static std::array<Point2D, 24> resample_path(const std::vector<Point2D>& pts);
     static std::array<Point2D, 24> normalize_shape(const std::array<Point2D, 24>& pts);
 };
