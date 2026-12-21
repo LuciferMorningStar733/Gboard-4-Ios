@@ -1454,7 +1454,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         lexicon_[lower_to_idx_.at(leader)].is_proper);
     const float separation=hits.size()>1 ? hits.front().score-hits[1].score : (hits.empty()?0.f:2.f);
     routeFlags=(dense?1:0)|(fast?2:0)|(local?4:0)|(personal?8:0)|(separation<.85f?16:0);
-    if((dense || (fast && !local && separation<.85f)) && !personal && raw_points.size()<=2048 && prepare_network()) {
+    // Sparse 60 Hz paths can have strong motion evidence even when their
+    // sample count per key is low. Keep unambiguous and personal paths local.
+    const bool sparse=glide && duration_ms<=550 && path_len>.42f && separation<1.15f;
+    if((dense || (!local && (sparse || (fast && separation<.85f)))) && !personal && raw_points.size()<=2048 && prepare_network()) {
         routeFlags|=32;
         swipekb::SwipeLayout layout;
         float top=1,bottom=0;
@@ -1483,6 +1486,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             routeFlags|=64;
             struct State {std::string w;float score;int last;};
             std::vector<State> beam{{"",0,0}},next;
+            // CTC reuses prefixes across frames. Cache exact queries per gesture.
+            std::unordered_map<std::string,bool> prefixes;
+            prefixes.reserve(512);
+            marisa::Agent query;
             for(int t=0;t<input.steps;t++){
                 auto row=out.data()+27*t;
                 float peak=*std::max_element(row,row+27);
@@ -1494,8 +1501,15 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                         if(w.size()>=24)continue;
                         w+=char('a'+k-1);
                         if(indexMapping_){
-                            marisa::Agent a;a.set_query(w.data(),w.size());
-                            if(!lower_to_idx_.trie.predictive_search(a))continue;
+                            auto found=prefixes.find(w);
+                            if(found!=prefixes.end()) {
+                                if(!found->second)continue;
+                            } else {
+                                query.set_query(w.data(),w.size());
+                                bool ok=lower_to_idx_.trie.predictive_search(query);
+                                if(prefixes.size()<1536)prefixes.emplace(w,ok);
+                                if(!ok)continue;
+                            }
                         }else{
                         auto it=std::lower_bound(alphabetical_.begin(),alphabetical_.end(),w,
                            [&](auto id,const auto& key){return lexicon_[id].lower<key;});
@@ -1546,11 +1560,11 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
 
                 auto rival=std::find_if(neural.begin(),neural.end(),[&](const auto& n){return n.word!=neural.front().word;});
                 float gap=rival==neural.end()?1.5f:best-rival->score;
-                const float strength=dense ? 1.55f : std::clamp(.24f+.37f*gap,.24f,1.28f);
+                const float strength=dense ? 1.55f : sparse ? std::clamp(.38f+.42f*gap,.38f,1.38f) : std::clamp(.24f+.37f*gap,.24f,1.28f);
                 if(best>=beam.front().score-(dense?5.f:2.5f)){
                     for(auto& h:hits)h.score=anchor+.44f*(h.score-anchor)-strength;
                     for(auto& n:neural){
-                        float bias=dense ? 0.f : -1.1f;
+                        float bias=dense ? 0.f : (sparse && gap>1.2f ? -.48f : -1.1f);
                         for(auto& h:hits)if(h.word==n.word){
                             const float shape=h.score-anchor+strength;
                             bias=dense ? std::max(-1.2f,shape)+.55f : 1.6f*shape+.20f;
