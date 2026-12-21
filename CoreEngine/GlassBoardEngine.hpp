@@ -36,7 +36,7 @@ public:
     Engine();
     bool export_index(const std::string& path) const;
     bool mapped_index() const {return bool(indexMapping_);}
-    bool load_lexicon_tsv(const std::string& path);
+    bool load_lexicon_tsv(const std::string& path, bool allowBuild=true);
     void load_builtin_defaults();
     size_t vocabulary_size() const { return lexicon_.size(); }
 

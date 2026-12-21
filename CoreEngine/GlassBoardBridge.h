@@ -5,6 +5,8 @@
 #include <stddef.h>
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
+extern id _Nullable GBCurrentProxy(id _Nullable controller);
+extern size_t GBMemoryHeadroom(void);
 typedef struct { unsigned char bytes[16]; bool valid; } GBDocumentIdentity;
 extern GBDocumentIdentity GBReadDocumentID(id _Nullable object);
 #endif

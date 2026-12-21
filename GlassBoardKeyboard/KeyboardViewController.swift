@@ -1,9 +1,27 @@
 import UIKit
 import SwiftUI
 
+// Detached periods have no field. Return inert values without messaging the
+// previous app or inventing a document identity for suggestions and edits.
+@MainActor private final class DetachedProxy:NSObject,UITextDocumentProxy {
+    let documentIdentifier=UUID()
+    var selectedText:String? {nil}
+    var documentContextBeforeInput:String? {nil}
+    var documentContextAfterInput:String? {nil}
+    var documentInputMode:UITextInputMode? {nil}
+    var hasText:Bool {false}
+    func insertText(_ text:String) {}
+    func deleteBackward() {}
+    func adjustTextPosition(byCharacterOffset offset:Int) {}
+    func setMarkedText(_ markedText:String, selectedRange:NSRange) {}
+    func unmarkText() {}
+}
+
 public final class KeyboardViewController: UIInputViewController, KeyboardCanvasDelegate {
     #if DEBUG
     var testProxy: UITextDocumentProxy?
+    var testRequiresAppearance=false
+    var testIdentity:UUID? { documentID }
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
     var testStrip:[UIButton] { candidateButtons }
@@ -13,16 +31,33 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testSuggestions: [SuggestionItem] { suggestions }
     #endif
     static func safeID(_ proxy: AnyObject?) -> UUID? {
+        guard !(proxy is DetachedProxy) else {return nil}
         let result = GBReadDocumentID(proxy)
         guard result.valid else { return nil }
         return UUID(uuid: result.bytes)
     }
     private var documentID: UUID? { Self.safeID(inputProxy) }
+    private static let detached=DetachedProxy()
+    private var resolvingProxy=false
+    private var appearanceEpoch:UInt64=0
+    private var connected:Bool {
+        guard !leaving, !resolvingProxy else {return false}
+        #if DEBUG
+        if testProxy != nil && !testRequiresAppearance {return true}
+        #endif
+        return visible
+    }
     private var inputProxy: UITextDocumentProxy {
+        guard connected else {return Self.detached}
         #if DEBUG
         if let mock = testProxy { return mock }
         #endif
-        return textDocumentProxy
+        let epoch=appearanceEpoch
+        resolvingProxy=true
+        defer {resolvingProxy=false}
+        guard let proxy=GBCurrentProxy(self) as? UITextDocumentProxy,
+              !leaving,epoch==appearanceEpoch else {return Self.detached}
+        return proxy
     }
     private let layoutSpec = LayoutSpec.loadBundled()
     // Share the immutable seed within the extension process, even during
@@ -30,7 +65,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private static let processEngine = OfflineEngineWrapper()
     private static weak var engineOwner: KeyboardViewController?
     private let engine = KeyboardViewController.processEngine
-    private var pressureFallback = false
+    private var pressureFallback = GBMemoryHeadroom()<8*1024*1024
 
     public override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
@@ -92,7 +127,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private var contextRevision = 0
     private var generation = 0
-    private var surface: UIHostingController<GlassSurfaceBackdrop>?
+    private var updatingToolbar=false
     private var undoStamp: CursorStamp?
     // One in-flight decode per document. Preserve input order even when
     // a second gesture or a space arrives before the worker returns.
@@ -119,7 +154,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return true
     }
     private func resumeInput(_ batch:[FollowingInput]) {
+        guard let origin=documentID else {return}
+        let epoch=appearanceEpoch
         for event in batch {
+            guard connected, appearanceEpoch==epoch, documentID==origin else {break}
             if enqueue(event) {continue}
             switch event {
             case let .tap(key,contact,tap): applyKey(key,contact:contact,tap:tap)
@@ -135,9 +173,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private func cursor() -> CursorStamp? {
         let proxy = inputProxy
-        guard proxy.selectedText?.isEmpty != false, let before = proxy.documentContextBeforeInput else { return nil }
-        guard let id=Self.safeID(proxy) else {return nil}
-        return CursorStamp(id:id,before:String(before.suffix(96)),after:String((proxy.documentContextAfterInput ?? "").prefix(32)))
+        guard let id=Self.safeID(proxy), proxy.selectedText?.isEmpty != false,
+              let before=proxy.documentContextBeforeInput else {return nil}
+        let after=String((proxy.documentContextAfterInput ?? "").prefix(32))
+        guard connected, Self.safeID(proxy)==id else {return nil}
+        return CursorStamp(id:id,before:String(before.suffix(96)),after:after)
     }
     private var taps=[TapPoint]()
     private var contacts=[CGPoint]()
@@ -170,6 +210,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var showingSelection=false
     private var leaving=false
     private var handlingChange=false
+    private var editingHost=false
     private var readyForChanges:Bool {
         !leaving && canvasView != nil && toolbarContainer != nil
     }
@@ -178,19 +219,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var feedbackDocument:UUID?
 
     public override func viewWillAppear(_ animated:Bool){
+        appearanceEpoch &+= 1
         leaving=false
+        visible=false
         super.viewWillAppear(animated)
+        pressureFallback=GBMemoryHeadroom()<8*1024*1024
         profile.reload()
         applyProfile()
         canvasView.resumeFeedback()
-        resumeSuggestions()
+        if connected { resumeSuggestions() }
     }
 
     @objc nonisolated private func pasteboardChanged(_ notification:Notification) {
         DispatchQueue.main.async { [weak self] in self?.captureNewCopy() }
     }
     private func captureNewCopy(){
-        guard visible,hasFullAccess,UserDefaults.standard.bool(forKey:"captureVisible"),
+        guard visible,connected, !pressureFallback,
+              UserDefaults.standard.bool(forKey:"captureVisible"),hasFullAccess,
               activeDrawer == .none || activeDrawer == .clipboard,
               floating == nil else {return}
         let board=UIPasteboard.general
@@ -252,7 +297,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard let self,self.hasFullAccess,self.floating != nil else {return false}
             return snap == SelectionSnapshot(self.inputProxy,revision:self.contextRevision)
         }
-        let panel=RewritePreview(sample:snap.text,tone:["Enhance","Professional","Geeky"][sender.tag],
+        let tones=["Enhance","Professional","Geeky"]
+        guard tones.indices.contains(sender.tag), sender.isDescendant(of:toolbarContainer) else {return}
+        let panel=RewritePreview(sample:snap.text,tone:tones[sender.tag],
             access:hasFullAccess,valid:valid,apply:{ [weak self] value in
                 guard let self,valid() else {return}
                 self.inputProxy.insertText(value)
@@ -342,18 +389,30 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         super.viewDidAppear(animated)
         updateHeightConstraint()
         if profile.value.options.diagnostics { metrics.value.launches+=1; metrics.schedule() }
+        guard !leaving, readyForChanges else {return}
         visible=true
-        resumeSuggestions()
-        feedbackDocument=documentID
+        let epoch=appearanceEpoch
         canvasView.resumeFeedback()
         if !watching {
             NotificationCenter.default.addObserver(self,selector:#selector(pasteboardChanged(_:)),name:UIPasteboard.changedNotification,object:nil)
             watching=true
         }
-        captureNewCopy()
-        selectionState()
-        canvasView.canClick=hasFullAccess
         startMonitor()
+        // Do not query remote text or pasteboard services on the appearance
+        // callback stack. A second presentation invalidates all delayed work.
+        DispatchQueue.main.async { [weak self] in
+            guard let self,self.visible,self.connected,self.appearanceEpoch==epoch else {return}
+            self.feedbackDocument=self.documentID
+            guard self.visible, self.appearanceEpoch==epoch else {return}
+            self.canvasView.returnKeyType=self.inputProxy.returnKeyType ?? .default
+            self.selectionState()
+            self.resumeSuggestions()
+            self.canvasView.canClick=self.profile.value.options.click && self.hasFullAccess
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.35) { [weak self] in
+            guard let self,self.visible,self.appearanceEpoch==epoch else {return}
+            self.captureNewCopy()
+        }
     }
     private func resetEditing(keepStrip:Bool=false) {
         cancelGlide()
@@ -400,7 +459,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         candidateButtons.removeAll()
         canvasView.theme=effectiveTheme
         canvasView.glassStrength=amount
-        surface?.rootView=GlassSurfaceBackdrop(theme:effectiveTheme,strength:amount,finish:p.options.finish)
+        canvasView.finish=p.options.finish
+        view.backgroundColor=effectiveTheme.base.withAlphaComponent(0.1)
         rebuildToolbar()
     }
     private func applyProfile() {
@@ -425,6 +485,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasView.hapticStrength = CGFloat(p.hapticStrength ?? 0.6)
         canvasView.swipeEnabled = p.swipe
         canvasView.options=p.options
+        if visible {canvasView.canClick=p.options.click && hasFullAccess}
         if view.window != nil { startMonitor() }
         refreshMaterial()
         updateHeightConstraint()
@@ -481,29 +542,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
         view.isOpaque = false
         view.backgroundColor = .clear
-        // 1. Grouped Liquid Glass backdrop (single surface, not per-key blur)
-        let bgHost = UIHostingController(rootView: GlassSurfaceBackdrop(theme:profile.value.activeTheme,strength:profile.value.amount))
-        surface = bgHost
-        addChild(bgHost)
-        bgHost.view.translatesAutoresizingMaskIntoConstraints = false
-        bgHost.view.backgroundColor = .clear
-        view.addSubview(bgHost.view)
-        NSLayoutConstraint.activate([
-            bgHost.view.topAnchor.constraint(equalTo: view.topAnchor),
-            bgHost.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bgHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bgHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        bgHost.didMove(toParent: self)
-
+        // Keep the ordinary typing surface UIKit-only. The canvas paints its
+        // existing tint and gradients in the same backing store as the keycaps.
         // 2. Raw multi-touch canvas
         canvasView = KeyboardCanvasView(spec: layoutSpec)
         canvasView.delegate = self
+        let bottom=canvasView.bottomAnchor.constraint(equalTo:view.bottomAnchor)
+        bottom.priority = .defaultHigh
         canvasView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(canvasView)
         NSLayoutConstraint.activate([
             canvasView.topAnchor.constraint(equalTo: view.topAnchor),
-            canvasView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottom,
+            canvasView.heightAnchor.constraint(lessThanOrEqualToConstant:344),
             canvasView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             canvasView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
         ])
@@ -516,7 +567,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             toolbarContainer.topAnchor.constraint(equalTo: view.topAnchor),
             toolbarContainer.leadingAnchor.constraint(equalTo: canvasView.leadingAnchor),
             toolbarContainer.trailingAnchor.constraint(equalTo: canvasView.trailingAnchor),
-            toolbarContainer.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: layoutSpec.toolbarHeightRatio)
+            toolbarContainer.heightAnchor.constraint(equalTo: canvasView.heightAnchor, multiplier: layoutSpec.toolbarHeightRatio)
         ])
 
         // 4. Compact toast banner (for "Image copied — tap Paste" / "GIF copied")
@@ -550,7 +601,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition:nil,completion:{ [weak self] _ in
-            guard let self,self.resizeBar==nil else {return}
+            guard let self,self.readyForChanges,self.resizeBar==nil else {return}
             self.updateHeightConstraint()
             self.canvasView.setNeedsLayout()
         })
@@ -559,7 +610,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         contextRevision &+= 1
-        guard readyForChanges, !handlingChange else {return}
+        guard readyForChanges, connected, !handlingChange, !editingHost else {return}
         handlingChange=true
         defer {handlingChange=false}
         if draft != nil {dismissFloating()}
@@ -575,7 +626,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func selectionDidChange(_ textInput:UITextInput?) {
         super.selectionDidChange(textInput)
         contextRevision &+= 1
-        guard readyForChanges, !handlingChange else {return}
+        guard readyForChanges, connected, !handlingChange, !editingHost else {return}
         handlingChange=true
         defer {handlingChange=false}
         if draft != nil {dismissFloating()}
@@ -587,14 +638,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public override func viewWillDisappear(_ animated:Bool) {
         leaving=true
-        super.viewWillDisappear(animated)
         visible=false
+        appearanceEpoch &+= 1
+        contextRevision &+= 1
+        cancelGlide()
+        super.viewWillDisappear(animated)
         feedbackDocument=nil
         canvasView?.suspendFeedback()
         gemini.cancelInFlight()
         if resizeBar != nil { saveResize() }
+        if Self.engineOwner === self {engine.trimMemory()}
         dismissFloating()
-        monitor?.invalidate(); metrics.save()
+        monitor?.invalidate()
+        if profile.value.options.stats || profile.value.options.diagnostics || profile.value.options.adapt { metrics.save() }
         closeDrawer()
         resetEditing()
     }
@@ -629,7 +685,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     @objc private func openMenu() { openDrawer(.tools) }
     @objc private func chooseTool(_ sender:UIButton) {
-        runTool(profile.value.options.tools[sender.tag])
+        let tools=profile.value.options.tools
+        guard tools.indices.contains(sender.tag),sender.isDescendant(of:toolbarContainer) else {return}
+        runTool(tools[sender.tag])
     }
     private func runTool(_ tool:BoardTool) {
         switch tool {
@@ -705,8 +763,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               text != preview.original else { return false }
         resetEditing()
         guard cursor() == opening else { return false }
-        for _ in preview.original { inputProxy.deleteBackward() }
-        inputProxy.insertText(text)
+        guard replaceSuffix(preview.original,with:text,at:opening) else {return false}
         if remember { profile.value.rememberFix(preview.original,preview.suggested) }
         canvasView.pulse()
         return true
@@ -716,10 +773,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         gemini.cancelInFlight()
         activeDrawer = .none
         if let host = drawerHost {
+            drawerHost=nil
             host.willMove(toParent: nil)
             host.view.removeFromSuperview()
             host.removeFromParent()
-            drawerHost = nil
             rebuildToolbar()
         }
     }
@@ -773,8 +830,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     @objc private func hideKeyboardNow() { dismissKeyboard() }
     private func rebuildToolbar() {
-        guard readyForChanges else {return}
-        guard floating==nil, resizeBar==nil else {return}
+        guard readyForChanges, !updatingToolbar, floating==nil, resizeBar==nil else {return}
+        updatingToolbar=true
+        defer {updatingToolbar=false}
         showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
         let o=profile.value.options
         let resting=o.quiet != true && suggestions.isEmpty && !o.showBar && currentToken.isEmpty
@@ -944,7 +1002,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             toastLabel.alpha=1
         } else if !removed.isEmpty {
             resetEditing()
-            for _ in removed {inputProxy.deleteBackward()}
+            _=replaceSuffix(removed,with:"",at:start)
         }
     }
 
@@ -1019,8 +1077,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                   self.floating==nil,self.pendingEcho==nil else {return}
             let prefix=String(expected.before.dropLast(typed.count))
             self.resetEditing()
-            for _ in 0...typed.count {self.inputProxy.deleteBackward()}
-            self.inputProxy.insertText(replacement+" ")
+            guard self.replaceSuffix(typed+" ",with:replacement+" ",at:spaced) else {return}
             self.undoStamp=CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement+" ")
             self.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:" ",contextFingerprint:self.currentContextFingerprint())
             self.count{$0.words+=1;$0.corrections+=1;$0.taps+=1}
@@ -1029,6 +1086,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return true
     }
     public func canvasDidTapKey(_ key: KeySpec) {
+        guard readyForChanges,connected,!editingHost else {return}
         let point=canvasView.contact, tap=canvasView.lastTap
         if enqueue(.tap(key,point,tap)) {return}
         applyKey(key,contact:point,tap:tap)
@@ -1061,8 +1119,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                period.stamp.before.hasSuffix(period.typed+".") {
                 let prefix=String(period.stamp.before.dropLast(period.typed.count+1))
                 resetEditing()
-                for _ in 0...period.typed.count {inputProxy.deleteBackward()}
-                inputProxy.insertText(period.replacement+". ")
+                guard replaceSuffix(period.typed+".",with:period.replacement+". ",at:period.stamp) else {return}
                 undoStamp=CursorStamp(id:period.stamp.id,before:prefix,after:period.stamp.after).appending(period.replacement+". ")
                 lastAutoUndo=UndoRecord(originalTyped:period.typed,appliedWord:period.replacement,trailingSeparator:". ",contextFingerprint:currentContextFingerprint())
                 count { $0.corrections+=1; $0.words+=1; $0.taps+=1 }
@@ -1126,7 +1183,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let now=CACurrentMediaTime()
             if profile.value.options.period,now-spaceTime<0.45,let last=spaceStamp,last==cursor(),
                last.before.hasSuffix(" "),last.before.dropLast().last?.isLetter == true {
-                inputProxy.deleteBackward(); inputProxy.insertText(". "); resetEditing(); return
+                _=replaceSuffix(" ",with:". ",at:last); resetEditing(); return
             }
             commitBoundary(separator: " ")
             spaceTime=now
@@ -1198,6 +1255,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
+        guard readyForChanges,connected,!editingHost else {return}
         if enqueue(.accent(key,accent)) {return}
         if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
@@ -1210,6 +1268,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing()
     }
     public func canvasDidRequestRepeatBackspace() {
+        guard readyForChanges,connected,!editingHost else {return}
         if enqueue(.repeatDelete) {return}
         deletionStart=nil
         if let draft {draft.edit(String(draft.input.dropLast()));return}
@@ -1235,8 +1294,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard let self,valid(),Profile.allowed(word) else {return}
                 let prev=self.previousWordBeforeCurrentToken()
                 if token != word {
-                    for _ in token {self.inputProxy.deleteBackward()}
-                    self.inputProxy.insertText(word)
+                    guard self.replaceSuffix(token,with:word,at:opening) else {return}
                 }
                 self.learn(word,prev:prev,explicit:true)
                 self.dismissFloating()
@@ -1249,7 +1307,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasDidCommitSwipe(points:points,durationMs:durationMs,times:[],aspect:0)
     }
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float) {
-        guard floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
+        guard readyForChanges,connected,!editingHost,floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
         if enqueue(.glide(points,durationMs,times,aspect)) {return}
         let start = cursor()
         // The previous swipe is already in the proxy, even without trailing space.
@@ -1344,15 +1402,31 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return live
     }
 
+    // A proxy may synchronously change the active app or selection inside
+    // deleteBackward(). Never finish the replacement in a different field.
+    private func replaceSuffix(_ old:String, with new:String, at anchor:CursorStamp) -> Bool {
+        guard !editingHost,connected,old.count<=96,anchor.before.hasSuffix(old),cursor()==anchor else {return false}
+        let epoch=appearanceEpoch
+        editingHost=true
+        defer {editingHost=false}
+        func current() -> UITextDocumentProxy? {
+            let p=inputProxy
+            guard p.selectedText?.isEmpty != false,Self.safeID(p)==anchor.id,
+                  epoch==appearanceEpoch,connected else {return nil}
+            return p
+        }
+        for _ in old {
+            guard let proxy=current() else {return false}
+            proxy.deleteBackward()
+        }
+        guard let proxy=current() else {return false}
+        if !new.isEmpty {proxy.insertText(new)}
+        return connected && epoch==appearanceEpoch && documentID==anchor.id
+    }
+
     private func exchangeSwipe(_ old:String,for new:String,at anchor:CursorStamp)->Bool {
         guard anchor.permits(old),anchor==cursor(), old.count<=57 else {return false}
-        for _ in old {
-            guard documentID==anchor.id, inputProxy.selectedText?.isEmpty != false else {return false}
-            inputProxy.deleteBackward()
-        }
-        guard documentID==anchor.id,inputProxy.selectedText?.isEmpty != false else {return false}
-        inputProxy.insertText(new)
-        return true
+        return replaceSuffix(old,with:new,at:anchor)
     }
     private func handleBackspace() {
         if let pair=swipeRevision,let expected=stamp,expected==cursor(),
@@ -1369,10 +1443,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
            expected.before.hasSuffix(swipeInsertion), expected.permits(currentToken) {
             let inserted = swipeInsertion
             resetEditing()
-            for _ in inserted {
-                guard documentID==expected.id,inputProxy.selectedText?.isEmpty != false else {break}
-                inputProxy.deleteBackward()
-            }
+            guard replaceSuffix(inserted,with:"",at:expected) else {return}
             resumeSuggestions()
             return
         }
@@ -1385,8 +1456,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let prior=String(expected.before.dropLast(undo.appliedWord.count+undo.trailingSeparator.count))
             let target=CursorStamp(id:expected.id,before:prior,after:expected.after).appending(restored)
             resetEditing()
-            for _ in 0..<(undo.appliedWord.count + undo.trailingSeparator.count) { inputProxy.deleteBackward() }
-            inputProxy.insertText(undo.originalTyped + undo.trailingSeparator)
+            guard replaceSuffix(undo.appliedWord+undo.trailingSeparator,with:restored,at:expected) else {return}
             count { $0.undos+=1 }
             guard profile.value.shortcuts?[undo.originalTyped] == nil else {return}
             reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased())
@@ -1570,7 +1640,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // Rebuild only from a fresh, complete suffix. Text already present
     // when we opened is never eligible for automatic replacement.
     private func resumeSuggestions() {
-        guard !sendingLiteral, currentToken.isEmpty, suggestions.isEmpty,
+        guard connected,!sendingLiteral, currentToken.isEmpty, suggestions.isEmpty,
               pendingGlide==nil, pendingPeriod==nil, undoStamp==nil,
               floating==nil, resizeBar==nil, activeDrawer == .none,
               profile.value.options.suggestions, proseField, inputProxy.isSecureTextEntry != true,
@@ -1649,8 +1719,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let result = CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement + separator)
             let alternatives=suggestions.map{$0.word}
             resetEditing(keepStrip:keepStrip)
-            for _ in token { inputProxy.deleteBackward() }
-            inputProxy.insertText(replacement + separator)
+            guard replaceSuffix(token,with:replacement+separator,at:expected) else {return}
             priorChoices=alternatives
             undoStamp = verifiedResult(result,suffix:replacement+separator)
             if separator==" " && shortcut==nil {predictNext(replacement)}
@@ -1782,7 +1851,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
               currentToken.isEmpty || expected.permits(currentToken) || (manualOnly && expected.compoundTail(currentToken)) else { resetEditing(); return }
-        guard candidateButtons.contains(where:{$0 === sender}) else {return}
+        guard candidateButtons.contains(where:{$0 === sender}), suggestions.indices.contains(sender.tag),
+              stamp==expected else {return}
         let selection=suggestions[sender.tag]
         let chosen=selection.word
         if let suffix=selection.replacesSuffix {
@@ -1792,8 +1862,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let prior=String(expected.before.dropLast(suffix.count))
             guard prior.isEmpty || prior.last?.isWhitespace==true else {resetEditing();return}
             resetEditing()
-            for _ in suffix {inputProxy.deleteBackward()}
-            inputProxy.insertText(chosen+" ")
+            guard replaceSuffix(suffix,with:chosen+" ",at:expected) else {return}
             undoStamp=CursorStamp(id:expected.id,before:prior,after:expected.after).appending(chosen+" ")
             lastAutoUndo=UndoRecord(originalTyped:suffix,appliedWord:chosen,trailingSeparator:" ",contextFingerprint:currentContextFingerprint())
             return
@@ -1803,8 +1872,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard expected.before.hasSuffix(suffix),expected==cursor() else {resetEditing();return}
             resetEditing()
             if chosen != undo.originalTyped {
-                for _ in suffix {inputProxy.deleteBackward()}
-                inputProxy.insertText(chosen+undo.trailingSeparator)
+                guard replaceSuffix(suffix,with:chosen+undo.trailingSeparator,at:expected) else {return}
                 if profile.value.learn && chosen==undo.appliedWord {
                     profile.value.rejected[undo.originalTyped.lowercased()]=nil
                     engine.configure(profile.value)
@@ -1827,12 +1895,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard cursor()==expected else {resetEditing();return}
             let original=currentToken
             let wasSwipe=isSwipeResult
-            for _ in original { inputProxy.deleteBackward() }
-            inputProxy.insertText(chosen)
+            guard replaceSuffix(original,with:chosen,at:expected) else {resetEditing();return}
             if wasSwipe,canLearn,documentID==expected.id,cursor()?.before.hasSuffix(chosen)==true {
                 profile.value.choseSwipe(original,chosen)
             }
         }
+        guard documentID==expected.id else {resetEditing();return}
         inputProxy.insertText(" ")
         learn(chosen,prev:prev,explicit:true)
         resetEditing(keepStrip:true)

@@ -116,6 +116,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         lastPulse=nil
         releaseGlassPlane()
         spaceHold?.invalidate()
+        spaceHold=nil
+        edgeTimer?.invalidate()
+        edgeTimer=nil
+        edgeDirection=0
         if let id = cursorTouch { endSpace(id) }
         stopBackspaceRepeat()
         draggedDelete=nil
@@ -126,11 +130,13 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         sequence.clear()
         popupKey = nil
         swipeTrail.removeAll()
+        trailTimes.removeAll()
         refreshFeedback()
-
+        feedback.layer.contents=nil
+        layer.contents=nil
     }
     func resumeFeedback() {
-        if suspended { suspended=false; setNeedsLayout() }
+        if suspended { suspended=false; setNeedsLayout(); setNeedsDisplay() }
         lastPulse=nil
         prepareImpact()
     }
@@ -229,7 +235,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     private let sequence = TapSequence()
     public override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard bounds.width >= 60, bounds.height >= 48, bounds.width.isFinite, bounds.height.isFinite else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layoutCaps()
@@ -278,6 +284,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         layer.addSublayer(pressOverlay)
         addSubview(feedback)
         feedback.owner = self
+        feedback.isHidden=true
         feedback.isOpaque = false
         feedback.backgroundColor = .clear
         feedback.isUserInteractionEnabled = false
@@ -345,12 +352,13 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         for cap in caps { cap.alpha = 0.18 }
         pressOverlay.isHidden=true
         setNeedsDisplay()
-        feedback.setNeedsDisplay()
+        refreshOverlay()
     }
 
     func dragCursor(to p:CGPoint) {
-        guard cursorTouch != nil else { return }
-        let pitch=CGFloat(options.cursorStep ?? 6)
+        guard cursorTouch != nil, p.x.isFinite, p.y.isFinite,
+              abs(p.x-cursorAnchor.x)<10000, abs(p.y-cursorAnchor.y)<10000 else { return }
+        let pitch=CGFloat(max(3,min(14,options.cursorStep ?? 6)))
         let dx = Int((p.x-cursorAnchor.x)/pitch)
         let dy = Int((p.y-cursorAnchor.y)/20)
         if dx != 0 || dy != 0 {
@@ -358,6 +366,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             cursorAnchor.y += CGFloat(dy)*20
             delegate?.canvasCursorMoved(columns:dx,lines:dy)
         }
+        guard cursorTouch != nil, !suspended else {return}
         let edge = p.x <= 12 ? -1 : (p.x >= bounds.width-12 ? 1 : 0)
         if edge != edgeDirection {
             edgeTimer?.invalidate()
@@ -384,7 +393,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         edgeDirection = 0
         for cap in caps { cap.alpha = 1 }
         setNeedsDisplay()
-        feedback.setNeedsDisplay()
+        refreshOverlay()
         return true
     }
 
@@ -456,6 +465,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
                 if !swipeTrail.isEmpty {
+                    if swipeTrail.count != trailTimes.count {swipeTrail.removeAll();trailTimes.removeAll()}
                     if swipeTrail.count >= 128 { swipeTrail.removeFirst(32); trailTimes.removeFirst(32) }
                     swipeTrail.append(touch.location(in:self))
                     trailTimes.append((touch.timestamp-entry.startTime)*1000)
@@ -469,7 +479,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             activeTouches[id] = entry
         }
-        if !swipeTrail.isEmpty { feedback.setNeedsDisplay() }
+        if !swipeTrail.isEmpty {refreshOverlay()}
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -588,8 +598,38 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         setNeedsDisplay()
     }
 
+    var finish:Finish = .frosted {didSet {if oldValue != finish { setNeedsDisplay() }}}
+    private func backdrop(_ ctx:CGContext) {
+        let enabled=theme.isGlass && !UIAccessibility.isReduceTransparencyEnabled && !UIAccessibility.isDarkerSystemColorsEnabled
+        let amount:CGFloat=enabled ? max(0,min(1,CGFloat(glassStrength))) : 0
+        ctx.saveGState()
+        defer {ctx.restoreGState()}
+        ctx.setFillColor(theme.base.withAlphaComponent(1 - (finish == .clear ? 0.72 : 0.55)*amount).cgColor)
+        ctx.fill(bounds)
+        guard amount>0 else {return}
+        let space=CGColorSpaceCreateDeviceRGB()
+        func glow(_ color:UIColor,_ alpha:CGFloat,_ x:CGFloat,_ y:CGFloat,_ radius:CGFloat) {
+            let colors=[color.withAlphaComponent(amount*alpha).cgColor,color.withAlphaComponent(0).cgColor]
+            let point=CGPoint(x:bounds.width*x,y:bounds.height*y)
+            if let gradient=CGGradient(colorsSpace:space,colors:colors as CFArray,locations:nil) {
+                ctx.drawRadialGradient(gradient,startCenter:point,startRadius:0,endCenter:point,endRadius:radius,options:[])
+            }
+        }
+        glow(theme.accent,theme.isLight ? 0.56 : 0.49,0.95,0.92,234)
+        glow(.systemIndigo,theme.isLight ? 0.26 : 0.29,0.08,0.02,193)
+        let white=UIColor.white
+        let clear=white.withAlphaComponent(0).cgColor
+        let colors=[clear,white.withAlphaComponent(amount*(theme.isLight ? 0.44 : 0.09)).cgColor,clear]
+        if let g=CGGradient(colorsSpace:space,colors:colors as CFArray,locations:nil) {
+            ctx.drawLinearGradient(g,start:.zero,end:CGPoint(x:bounds.maxX,y:bounds.maxY),options:[])
+        }
+        ctx.setFillColor(theme.base.withAlphaComponent(amount*(theme.isLight ? 0.09 : 0.30)).cgColor)
+        ctx.fill(bounds)
+    }
+
     public override func draw(_ rect:CGRect) {
         guard !suspended,let ctx=UIGraphicsGetCurrentContext() else {return}
+        backdrop(ctx)
         for cap in caps where !cap.isHidden { cap.drawPill(in:ctx) }
     }
     private func layoutCaps() {
@@ -632,7 +672,14 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
         }
         CATransaction.commit()
-        feedback.setNeedsDisplay()
+        refreshOverlay()
+    }
+
+    private func refreshOverlay() {
+        let show = !suspended && (cursorTouch != nil || (options.popup && popupKey != nil) ||
+            (options.trail && swipeTrail.count>1))
+        feedback.isHidden = !show
+        if show { feedback.setNeedsDisplay() }
     }
 
     fileprivate func drawFeedback() {

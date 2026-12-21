@@ -12,7 +12,9 @@ private final class Document: NSObject, UITextDocumentProxy {
     var buffered:String?
     var unavailable=false
     var limit:Int?
+    var contextReads=0
     var documentContextBeforeInput:String? {
+        contextReads+=1
         if unavailable {return nil}
         let value=buffered ?? text
         if let limit {return String(value.suffix(limit))}
@@ -1839,5 +1841,119 @@ final class SwipeMemoryTests: XCTestCase {
         let restored=LocalProfile(defaults,snapshot:url)
         XCTAssertEqual(restored.value.words["kirrak"],3)
         XCTAssertEqual(restored.value.rejected["make"],"major")
+    }
+}
+
+final class HandoffTests:XCTestCase {
+    @MainActor func testNoFieldReadsDuringPresentationAndRapidDismissal() async throws {
+        let board=KeyboardViewController(),doc=Document()
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        board.useTestDefaults(defaults)
+        board.testRequiresAppearance=true
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.view.frame=CGRect(x:0,y:0,width:428,height:926)
+        board.view.layoutIfNeeded()
+        XCTAssertLessThanOrEqual(board.testCanvas.bounds.height,344.01)
+        for n in 0..<60 {
+            doc.documentIdentifier=UUID()
+            doc.text="thank "
+            board.viewWillAppear(false)
+            board.selectionDidChange(nil)
+            board.textDidChange(nil)
+            XCTAssertNil(board.testIdentity)
+            board.viewDidAppear(false)
+            if n%10==0 {board.didReceiveMemoryWarning()}
+            board.viewWillDisappear(false)
+            board.viewDidDisappear(false)
+            XCTAssertNil(board.testIdentity)
+            board.textDidChange(nil)
+        }
+        try await Task.sleep(nanoseconds:50_000_000)
+        XCTAssertEqual(doc.contextReads,0)
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        board.viewWillAppear(false)
+        board.viewDidAppear(false)
+        try await Task.sleep(nanoseconds:60_000_000)
+        XCTAssertEqual(board.testIdentity,doc.documentIdentifier)
+        XCTAssertGreaterThan(doc.contextReads,0)
+        XCTAssertFalse(board.testSuggestions.isEmpty)
+        board.viewWillDisappear(false)
+    }
+
+    @MainActor func testSwitchDuringCorrectionLeavesNewDocumentAlone() throws {
+        let board=KeyboardViewController(),first=Document(),next=Document()
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        board.useTestDefaults(defaults)
+        board.testProxy=first
+        board.loadViewIfNeeded()
+        next.text="private"
+        first.onDelete={ [weak board] in
+            board?.testProxy=next
+            board?.selectionDidChange(nil)
+            board?.textDidChange(nil)
+        }
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for id in ["char_t","char_e","char_h","space"] {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+        }
+        XCTAssertEqual(first.text,"te")
+        XCTAssertEqual(next.text,"private")
+    }
+
+    @MainActor func testInterruptedSwipeAndRepeatDoNotFollowNewApp() async throws {
+        let board=KeyboardViewController(),doc=Document()
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.viewWillAppear(false)
+        board.viewDidAppear(false)
+        let letters=LayoutSpec.loadBundled().keys(for:.letters)
+        let points=try "screen".map { c -> CGPoint in
+            let k=try XCTUnwrap(letters.first{$0.id=="char_"+String(c)})
+            return CGPoint(x:k.cx,y:k.cy)
+        }
+        board.canvasDidCommitSwipe(points:points,durationMs:500)
+        board.viewWillDisappear(false)
+        board.canvasDidRequestRepeatBackspace()
+        let next=Document()
+        next.text="unrelated"
+        board.testProxy=next
+        board.viewWillAppear(false)
+        board.viewDidAppear(false)
+        try await Task.sleep(nanoseconds:120_000_000)
+        XCTAssertEqual(next.text,"unrelated")
+        XCTAssertTrue(doc.text.isEmpty)
+        board.viewWillDisappear(false)
+    }
+
+    @MainActor func testEncodedClipboardBoundariesAndPreview() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let store=LocalClipboardStore(defaults:defaults)
+        defer {store.loadSnippets().forEach {store.deleteItem(id:$0.id)}}
+        XCTAssertNil(store.saveEncodedImage(Data("not a picture".utf8)))
+        XCTAssertNil(store.saveEncodedImage(Data(count:4_000_001)))
+        let format=UIGraphicsImageRendererFormat()
+        format.scale=1
+        let source=UIGraphicsImageRenderer(size:CGSize(width:320,height:700),format:format).pngData { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x:0,y:0,width:320,height:700))
+        }
+        let saved=try XCTUnwrap(store.saveEncodedImage(source))
+        XCTAssertTrue(saved.imageFilename?.hasSuffix(".png")==true)
+        let preview=try XCTUnwrap(store.thumbnail(saved))
+        XCTAssertLessThanOrEqual(preview.size.height,200)
+    }
+
+    func testBadNativeRequestSizes() {
+        let engine=OfflineEngineWrapper()
+        XCTAssertTrue(engine.suggestSync(token:"ok",maxOut:-1).isEmpty)
+        XCTAssertTrue(engine.decodeSwipeSync(points:[.zero,.zero,.zero],durationMs:100,maxOut:Int.max).isEmpty)
+        XCTAssertTrue(engine.decodeSwipeSync(points:Array(repeating:.zero,count:2049),durationMs:100).isEmpty)
     }
 }

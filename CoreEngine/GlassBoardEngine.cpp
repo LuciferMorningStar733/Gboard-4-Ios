@@ -421,7 +421,7 @@ void Engine::add_word_internal(const std::string& word, float freq, bool is_prop
     (void)index_deletes; // built once in finalize_index after resource validation
 }
 
-bool Engine::load_lexicon_tsv(const std::string& path) {
+bool Engine::load_lexicon_tsv(const std::string& path, bool allowBuild) {
     std::ifstream in(path);
     if (!in.is_open()) return false;
     auto dir=path.substr(0,path.find_last_of("/\\")+1);
@@ -443,7 +443,9 @@ bool Engine::load_lexicon_tsv(const std::string& path) {
         finalize_index();
         return true;
     }
-    if(indexMapping_)return false;
+    // Only development tools may build a full index in memory. An extension
+    // with an unreadable, stale or absent mapping keeps its small builtin set.
+    if(indexMapping_ || !allowBuild)return false;
     std::string line;
     size_t loaded = 0;
     while (std::getline(in, line)) {
@@ -1641,9 +1643,15 @@ struct GBEngineHandle {
 
 extern "C" {
 GBEngineHandle* gb_engine_create(const char* lexicon_tsv_path) {
-    auto* h = new GBEngineHandle();
-    if (lexicon_tsv_path && lexicon_tsv_path[0] != '\0') h->impl.load_lexicon_tsv(lexicon_tsv_path);
-    return h;
+    try {
+        auto h = std::make_unique<GBEngineHandle>();
+        if (lexicon_tsv_path && *lexicon_tsv_path)
+            h->impl.load_lexicon_tsv(lexicon_tsv_path, false);
+        return h.release();
+    } catch (...) {
+        // Never unwind through the Swift C ABI. The wrapper allows literal typing.
+        return nullptr;
+    }
 }
 void gb_engine_destroy(GBEngineHandle* engine) { delete engine; }
 void gb_engine_set_flags(GBEngineHandle* engine, bool autocorrect, bool swipe, bool learning) {
@@ -1694,7 +1702,7 @@ unsigned gb_last_route(void){return glassboard::routeFlags;}
 void gb_engine_trim_memory(GBEngineHandle* engine){if(engine)engine->impl.trim_memory();}
 size_t gb_engine_decode_timed(GBEngineHandle* engine,const GBPoint* points,size_t point_count,double duration_ms,
         const double* times,float aspect,const char* prev_word,GBCandidate* out_candidates,size_t max_out){
-    if (!engine || !points || point_count == 0 || !out_candidates || max_out == 0) return 0;
+    if (!engine || !points || point_count == 0 || point_count > 2048 || !out_candidates || max_out == 0) return 0;
     std::vector<glassboard::Point2D> pts;
     pts.reserve(point_count);
     for (size_t i = 0; i < point_count; ++i) pts.push_back({points[i].x, points[i].y});

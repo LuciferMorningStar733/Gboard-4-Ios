@@ -85,7 +85,9 @@ public final class OfflineEngineWrapper {
 
     func trimMemory() {
         queue.async { [weak self] in
-            guard let h=self?.handle else {return}
+            guard let self, let h=self.handle else {return}
+            self.mutationGate.lock()
+            defer { self.mutationGate.unlock() }
             gb_engine_trim_memory(h)
         }
     }
@@ -183,7 +185,7 @@ public final class OfflineEngineWrapper {
     }
 
     private func rankReadOnly(token:String, prevWord:String, maxOut:Int, points:[CGPoint]=[]) -> [SuggestionItem] {
-            guard let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
+            guard (1...64).contains(maxOut), let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let samples = points.map { GBPoint(x:Float($0.x),y:Float($0.y)) }
             let count = samples.withUnsafeBufferPointer { ptr in
@@ -238,7 +240,7 @@ public final class OfflineEngineWrapper {
 
     public func decodeSwipeSync(points: [CGPoint], durationMs: Double, prevWord: String = "", maxOut: Int = 3, times:[Double]=[], aspect:Float=0, route:((UInt32)->Void)?=nil) -> [SuggestionItem] {
         queue.sync {
-            guard let h = handle, !points.isEmpty else { return [] }
+            guard (1...64).contains(maxOut), (3...2048).contains(points.count), let h = handle else { return [] }
             let gbPts = points.map { GBPoint(x: Float($0.x), y: Float($0.y)) }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let count = gbPts.withUnsafeBufferPointer { ptr in

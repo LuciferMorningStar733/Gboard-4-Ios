@@ -37,20 +37,25 @@ public final class GeminiFixService {
     public var relayEndpointURL: URL?
     public var relayToken: String?
 
-    private let session: URLSession
+    private let injectedSession: URLSession?
+    // Do not create a network session for each keyboard instance. This is
+    // initialized only on an explicit online action, and shared across handoffs.
+    private static let transport:URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 10
+        cfg.waitsForConnectivity = false
+        cfg.httpCookieStorage=nil
+        cfg.urlCache=nil
+        cfg.urlCredentialStorage=nil
+        return URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
+    }()
+    private var session:URLSession { injectedSession ?? Self.transport }
     private var activeTask: Task<GeminiFixPreview, Error>?
 
     public init(session: URLSession? = nil, account:String="byok_api_key") {
         self.keychainAccount=account
-        if let s = session {
-            self.session = s
-        } else {
-            let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 8.0
-            cfg.timeoutIntervalForResource = 10.0
-            cfg.waitsForConnectivity = false
-            self.session = URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
-        }
+        injectedSession=session
     }
 
     public func cancelInFlight() {

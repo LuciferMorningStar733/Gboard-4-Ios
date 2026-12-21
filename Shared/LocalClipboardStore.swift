@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 
 public enum ClipboardItemKind: String, Codable {
     case text
@@ -155,26 +156,44 @@ public final class LocalClipboardStore {
         let trimmed=raw.trimmingCharacters(in:.whitespacesAndNewlines)
         return !trimmed.isEmpty && trimmed.range(of:#"(?i)GBFit-|GBRelay:|GB3-|password|passcode|secret|api[ _-]?key|bearer|\b(?:otp|pin)\b|(?:\d[ .-]?){4}|[a-z0-9_+/-]{20,}"#,options:.regularExpression)==nil
     }
+    // Preserve the original pixels. ImageIO reads metadata here, and the
+    // drawer requests a small thumbnail only when one is on screen.
+    func saveEncodedImage(_ data:Data)->ClipboardSnippet? {
+        guard !data.isEmpty,data.count<=4_000_000,
+              let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+              let raw=CGImageSourceGetType(source),let type=UTType(raw as String),
+              [UTType.gif,.heic,.jpeg,.png,.webP].contains(type),
+              let ext=type.preferredFilenameExtension,
+              let meta=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+              let width=meta[kCGImagePropertyPixelWidth] as? Int,let height=meta[kCGImagePropertyPixelHeight] as? Int,
+              width>0,height>0,width<=6_000_000/height else {return nil}
+        let name=UUID().uuidString+"."+ext
+        do {try data.write(to:imageDir.appendingPathComponent(name),options:[.atomic,.completeFileProtection])}
+        catch {return nil}
+        let item=ClipboardSnippet(kind:.image,imageFilename:name)
+        var list=loadSnippets()
+        list.insert(item,at:0)
+        trimAndPersist(&list)
+        return item
+    }
+
     /// Manual capture or explicitly enabled foreground history.
     /// Returns captured item or nil if Full Access is OFF or pasteboard is empty.
     @discardableResult
     public func captureSystemPasteboardOnTap(hasFullAccess: Bool) -> ClipboardSnippet? {
         guard hasFullAccess else { return nil }
-        if let data = UIPasteboard.general.data(forPasteboardType:"com.compuserve.gif"),
-           data.count <= 4000000, data.starts(with: Data("GIF8".utf8)) {
-            let name = UUID().uuidString + ".gif"
-            let url = imageDir.appendingPathComponent(name)
-            do { try data.write(to:url,options:[.atomic,.completeFileProtection]) } catch { return nil }
-            let item = ClipboardSnippet(kind:.image,imageFilename:name)
-            var list = loadSnippets()
-            list.insert(item,at:0)
-            trimAndPersist(&list)
-            return item
+        let board=UIPasteboard.general
+        // Ask only for an advertised encoded representation. Asking for
+        // UIImage then jpegData can inflate a screenshot into multiple buffers.
+        if board.hasImages {
+            guard GBMemoryHeadroom() >= 12*1024*1024 else {return nil}
+            let available=Set(board.types)
+            let types:[UTType]=[.gif,.heic,.jpeg,.png,.webP]
+            guard let type=types.first(where:{available.contains($0.identifier)}),
+                  let data=board.data(forPasteboardType:type.identifier) else {return nil}
+            return saveEncodedImage(data)
         }
-        if let img = UIPasteboard.general.image {
-            return saveImage(img)
-        }
-        if let txt = UIPasteboard.general.string, !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let txt = board.string, txt.utf8.count<=32768, !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard Self.saveable(txt) else { return nil }
             saveText(txt)
             return loadSnippets().first
@@ -185,13 +204,10 @@ public final class LocalClipboardStore {
     /// Places a stored image back onto UIPasteboard so the user can tap Paste in the host app.
     public func copyImageToPasteboard(_ item: ClipboardSnippet, hasFullAccess: Bool) -> Bool {
         guard hasFullAccess else { return false }
-        if let name = item.imageFilename, name.hasSuffix(".gif"),
-           let data = try? Data(contentsOf:imageDir.appendingPathComponent(name)) {
-            UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
-            return true
-        }
-        guard let img = loadImage(for: item) else { return false }
-        UIPasteboard.general.image = img
+        guard item.kind == .image,let name=item.imageFilename,
+              let type=UTType(filenameExtension:(name as NSString).pathExtension),type.conforms(to:.image),
+              let data=try? Data(contentsOf:imageDir.appendingPathComponent(name),options:.mappedIfSafe) else {return false}
+        UIPasteboard.general.setData(data,forPasteboardType:type.identifier)
         return true
     }
 
