@@ -540,6 +540,10 @@ final class AppearanceTests: XCTestCase {
             local.value.glassStrength = 0.82
             XCTAssertTrue(local.restore(local.encoded()))
             let board = KeyboardViewController()
+            // A hosted simulator is not an extension with a jetsam budget.
+            // Inject advisory values for deterministic appearance assertions.
+            board.testMemoryHeadroom = 64 * 1024 * 1024
+            board.testThermalState = .nominal
             board.testProxy = Document()
             board.useTestDefaults(store)
             board.loadViewIfNeeded()
@@ -564,6 +568,36 @@ final class AppearanceTests: XCTestCase {
         }
         local.value.glassStrength = 1.3
         XCTAssertFalse(local.restore(local.encoded()))
+    }
+
+    @MainActor func testMemoryFallbackAndRecoveryPreserveTheme() throws {
+        let suite = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { store.removePersistentDomain(forName:suite) }
+        let local = LocalProfile(store)
+        local.value.theme = .graphite
+        local.value.glassStrength = 0.82
+        XCTAssertTrue(local.restore(local.encoded()))
+        let board = KeyboardViewController()
+        board.testProxy = Document()
+        board.testThermalState = .nominal
+        board.testMemoryHeadroom = 0
+        board.useTestDefaults(store)
+        board.loadViewIfNeeded()
+        XCTAssertEqual(board.testCanvas.theme, .graphite)
+        XCTAssertEqual(board.testCanvas.glassStrength, 0)
+        board.testMemoryHeadroom = 64 * 1024 * 1024
+        board.viewWillAppear(false)
+        XCTAssertEqual(board.testCanvas.glassStrength, 0.82)
+        board.didReceiveMemoryWarning()
+        XCTAssertEqual(board.testCanvas.glassStrength, 0)
+        board.testMemoryHeadroom = 4 * 1024 * 1024
+        board.viewWillAppear(false)
+        XCTAssertEqual(board.testCanvas.glassStrength, 0)
+        board.testMemoryHeadroom = 64 * 1024 * 1024
+        board.viewWillAppear(false)
+        XCTAssertEqual(board.testCanvas.glassStrength, 0.82)
+        XCTAssertEqual(LocalProfile(store).value.glassStrength, 0.82)
     }
 
     @MainActor func testSliderLimitsAndImpactStyles() {

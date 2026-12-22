@@ -21,6 +21,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     #if DEBUG
     var testProxy: UITextDocumentProxy?
     var testRequiresAppearance=false
+    var testMemoryHeadroom: Int?
+    var testThermalState: ProcessInfo.ThermalState?
     var testIdentity:UUID? { documentID }
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
@@ -65,15 +67,30 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private static let processEngine = OfflineEngineWrapper()
     private static weak var engineOwner: KeyboardViewController?
     private let engine = KeyboardViewController.processEngine
-    private var pressureFallback = GBMemoryHeadroom()<8*1024*1024
-
-    public override func didReceiveMemoryWarning() {
-        super.didReceiveMemoryWarning()
+    private var pressureFallback = false
+    private var memoryHeadroom: Int {
+        #if DEBUG
+        if let testMemoryHeadroom { return testMemoryHeadroom }
+        #endif
+        return Int(clamping: GBMemoryHeadroom())
+    }
+    private var thermalState: ProcessInfo.ThermalState {
+        #if DEBUG
+        if let testThermalState { return testThermalState }
+        #endif
+        return ProcessInfo.processInfo.thermalState
+    }
+    private var lowMemory: Bool { memoryHeadroom < 8 * 1024 * 1024 }
+    private func enterPressureFallback() {
         pressureFallback = true
         engine.trimMemory()
         guard isViewLoaded, canvasView != nil else { return }
         refreshMaterial()
         canvasView.releaseGlassPlane()
+    }
+    public override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        enterPressureFallback()
     }
     private let clipboard = LocalClipboardStore()
     private let gemini = GeminiFixService()
@@ -223,7 +240,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         leaving=false
         visible=false
         super.viewWillAppear(animated)
-        pressureFallback=GBMemoryHeadroom()<8*1024*1024
+        pressureFallback=lowMemory
         profile.reload()
         applyProfile()
         canvasView.resumeFeedback()
@@ -238,6 +255,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               UserDefaults.standard.bool(forKey:"captureVisible"),hasFullAccess,
               activeDrawer == .none || activeDrawer == .clipboard,
               floating == nil else {return}
+        // Headroom can shrink while the asynchronous engine and keyboard
+        // surface initialize. Recheck before touching the remote pasteboard.
+        guard !lowMemory else { enterPressureFallback(); return }
         let board=UIPasteboard.general
         let id=board.changeCount
         guard id != UserDefaults.standard.integer(forKey:"lastSeenCopy") else {return}
@@ -455,7 +475,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard readyForChanges else {return}
         cachedToolPage=nil
         let p=profile.value
-        let amount = !pressureFallback && p.options.allowsGlass(ProcessInfo.processInfo.thermalState) ? p.amount : 0
+        let amount = !pressureFallback && p.options.allowsGlass(thermalState) ? p.amount : 0
         candidateButtons.removeAll()
         canvasView.theme=effectiveTheme
         canvasView.glassStrength=amount
@@ -538,6 +558,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        pressureFallback = lowMemory
         (view as? UIInputView)?.allowsSelfSizing = true
 
         view.isOpaque = false
