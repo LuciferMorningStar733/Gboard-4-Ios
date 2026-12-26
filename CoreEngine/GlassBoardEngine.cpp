@@ -6,6 +6,7 @@
 #endif
 #endif
 #include "GlassBoardEngine.hpp"
+#include "AttestedLiterals.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "Context12.hpp"
@@ -614,6 +615,26 @@ static float prior(const uint64_t (&data)[N],const std::string& phrase) {
 }
 
 std::vector<Candidate> Engine::suggest(const std::string& token, const std::string& prev_word, size_t max_out, const std::vector<Point2D>& taps) const {
+    // Attested literal-only forms must not become automatic rewrites merely
+    // because the frequency/ranking lexicon lacks them. Do not add them as
+    // candidates, change index weights, or prevent an explicit user choice.
+    const bool preserve=max_out>0 && token.size()>=8 && token.size()<=12 &&
+        attested_literals::contains(to_lower_ascii(token));
+    if(preserve && max_out==1) return {{token,10,false}};
+    auto results=suggest_internal(token,prev_word,max_out,taps);
+    if(preserve){
+        const auto lower=to_lower_ascii(token);
+        results.erase(std::remove_if(results.begin(),results.end(),[&](const auto& item){
+            return to_lower_ascii(item.word)==lower;
+        }),results.end());
+        for(auto& item:results)item.auto_apply=false;
+        results.insert(results.begin(),{token,10,false});
+        if(results.size()>max_out)results.resize(max_out);
+    }
+    return results;
+}
+
+std::vector<Candidate> Engine::suggest_internal(const std::string& token, const std::string& prev_word, size_t max_out, const std::vector<Point2D>& taps) const {
     std::vector<Candidate> results;
     if(max_out==0)return results;
     // Empty token with explicit history means predict the next word, never edit.
@@ -1829,6 +1850,9 @@ size_t gb_engine_decode_timed(GBEngineHandle* engine,const GBPoint* points,size_
         out_candidates[i].auto_apply = res[i].auto_apply;
     }
     return n;
+}
+bool gb_engine_is_attested_literal(const char* token) {
+    return token && attested_literals::contains(glassboard::Engine::to_lower_ascii(token));
 }
 bool gb_engine_is_protected_token(const char* token) {
     return token ? glassboard::Engine::is_protected_token(token) : true;

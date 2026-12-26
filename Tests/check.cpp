@@ -143,6 +143,20 @@ int main(){
  assert(!e.suggest("maintenence","the",3,centredTaps("maintenence")).front().auto_apply);
  cout<<"Unique far-vowel spelling repair and protected input passed"<<endl;
 
+ // Literal-only external attestation must not rank foreign vocabulary
+ // as automatic replacements; retain user-entered spelling and alternatives.
+ for(auto literal:{"receivable","ambience","multiline","artefact","acidemia"}){
+   for(auto limit:{1u,3u}) {
+     auto choices=e.suggest(literal,"the",limit,centredTaps(literal));
+     assert(!choices.empty() && choices.front().word==literal && !choices.front().auto_apply);
+     assert(none_of(choices.begin(),choices.end(),[](const Candidate& c){return c.auto_apply;}));
+   }
+ }
+ auto manual=e.suggest("receivable","all",3,centredTaps("receivable"));
+ assert(any_of(manual.begin(),manual.end(),[](const Candidate& c){return c.word=="receivables"&&!c.auto_apply;}));
+ cout<<"Attested raw literals preserved without ranking additions"<<endl;
+
+
 
  ifstream input("Tests/heldout.tsv"), protectedWords("Tests/protected.txt");
  string p,t,w;
