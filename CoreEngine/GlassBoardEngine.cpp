@@ -1239,6 +1239,32 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         if(std::any_of(results.begin(),results.end(),[&](const auto& c){return c.word==scored[i].word;})) continue;
         results.push_back({scored[i].word, scored[i].score, auto_ok});
     }
+    // A long single-vowel misspelling across distant keys can be an
+    // orthographic error, not a motor slip. Use the existing no-contact
+    // confidence decision only when it independently agrees on the exact
+    // sole same-length spelling, never an ambiguous completion or valid word.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && !results.empty() &&
+       !results.front().auto_apply && lower.size()>=8 && lower.size()<=12) {
+        const auto target=to_lower_ascii(results.front().word);
+        const auto id=lower_to_idx_.find(target);
+        if(target.size()==lower.size() && target==results.front().word &&
+           id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper &&
+           lexicon_[id->second].log_freq>=3.1f) {
+            size_t difference=0,position=0;
+            for(size_t k=0;k<lower.size();++k)if(lower[k]!=target[k]){difference++;position=k;}
+            const auto vowel=[](char x){return std::string("aeiou").find(x)!=std::string::npos;};
+            if(difference==1 && position>=2 && position+2<lower.size() &&
+               vowel(lower[position]) && vowel(target[position]) &&
+               key_sub_cost(lower[position],target[position])>=0.9f &&
+               std::none_of(scored.begin(),scored.end(),[&](const Scored& other){
+                   return other.lower!=target && other.lower.size()==lower.size() && other.dist<=1.f;
+               })) {
+                auto nonspatial=suggest(token,prev_word,3,{});
+                if(!nonspatial.empty() && nonspatial.front().auto_apply && nonspatial.front().word==target)
+                    results.front().auto_apply=true;
+            }
+        }
+    }
     return results;
 }
 
