@@ -2171,3 +2171,186 @@ final class HandoffTests:XCTestCase {
         XCTAssertTrue(engine.decodeSwipeSync(points:Array(repeating:.zero,count:2049),durationMs:100).isEmpty)
     }
 }
+
+// Test-only corpus; all phrases are synthetic and contain no personal data.
+extension Integration {
+    @MainActor func testInsaneLiteralCorpusAndActualKeyCoordinates() throws {
+        let corpus=[
+            "the quick brown fox", "pack my bag now", "watch the clock", "network is stable", "hello from office",
+            "typing super fast today", "switch the light off", "hold on a second", "jump off the bus", "close the door please",
+            "lol bro idk", "lmao that was wild", "omg brb ttyl", "yep thats fine", "nah not today",
+            "haan bhai kya scene", "kal milte hain", "aaj bahut busy hu", "yeh sahi hai yaar", "main abhi aata hu",
+            "arre mast hai", "acha theek hai", "chalo phir milenge", "bhai dekhunga kal", "haan bilkul karunga",
+            "kya hua bro", "yaar wait kar", "sahi bola boss", "bas ho gaya lol", "thoda ruk please",
+            "25% off", "₹450 per unit", "16A to 6A", "230V/50Hz", "100W + 65W",
+            "abc_123", "test@example.com", "#room2", "a+b=12", "5*8=40",
+            "Room 12 (East)", "USB-C PD 3.0", "Model 204A", "AC/DC", "Wi-Fi 5",
+            "hi, are you there?", "yes! absolutely.", "don't stop", "it's ok; go", "say \"hello\"",
+            "A B C 123", "ETA 5:30 PM", "UPI pending", "CPU 95%", "GPU 60%",
+            "30°C", "£20 & €40", "a|b", "a~b", "₹1,250.50"
+        ]
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let p=LocalProfile(defaults)
+        p.value.correct=false
+        p.value.options.capitalize=false
+        p.value.options.period=false
+        p.value.options.diagnostics=true
+        let board=KeyboardViewController(),doc=Document(),spec=LayoutSpec.loadBundled()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
+        let canvas=board.testCanvas
+        canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        var timing=[Double](), presses=0, passed=0
+        func hit(_ key:KeySpec)throws {
+            canvas.setNeedsLayout();canvas.layoutIfNeeded()
+            let point=CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height)
+            XCTAssertEqual(canvas.keyAt(point:point)?.id,key.id,"coordinate resolve")
+            let begin=CACurrentMediaTime()
+            board.canvasDidTapKey(key)
+            timing.append((CACurrentMediaTime()-begin)*1000)
+            presses+=1
+        }
+        func changePage(_ target:KeyboardPage)throws {
+            if canvas.page==target {return}
+            if target == .letters {
+                try hit(XCTUnwrap(spec.keys(for:canvas.page).first{$0.id=="mode_letters"}))
+            } else {
+                if canvas.page == .letters {
+                    try hit(XCTUnwrap(spec.keys(for:.letters).first{$0.id=="mode_symbols"}))
+                }
+                if canvas.page != target {
+                    let id=target == .symbols2 ? "mode_symbols2":"mode_symbols"
+                    try hit(XCTUnwrap(spec.keys(for:canvas.page).first{$0.id==id}))
+                }
+            }
+            XCTAssertEqual(canvas.page,target)
+        }
+        func type(_ c:Character)throws {
+            let label=String(c)
+            if c.isASCII && c.isLetter {
+                try changePage(.letters)
+                if c.isUppercase {
+                    // Set the actual one-shot Shift state via its key.
+                    if canvas.shiftState != 0 { canvas.shiftState=0 }
+                    try hit(XCTUnwrap(spec.keys(for:.letters).first{$0.id=="shift"}))
+                } else if canvas.shiftState != 0 {canvas.shiftState=0}
+                try hit(XCTUnwrap(spec.keys(for:.letters).first{$0.label==label.lowercased()}))
+            } else {
+                let pages:[KeyboardPage]=[canvas.page,.letters,.symbols,.symbols2]
+                let page=try XCTUnwrap(pages.first{spec.keys(for:$0).contains{$0.label==label}})
+                try changePage(page)
+                try hit(XCTUnwrap(spec.keys(for:page).first{$0.label==label}))
+            }
+        }
+        for (i,phrase) in corpus.enumerated() {
+            doc.documentIdentifier=UUID();doc.text="";doc.right="";doc.acknowledge()
+            board.textDidChange(nil);canvas.shiftState=0
+            try changePage(.letters)
+            for c in phrase {try type(c)}
+            if doc.text==phrase {passed+=1}
+            XCTAssertEqual(doc.text,phrase,"literal case \(i+1)")
+            print("SYNAPSE_CORPUS literal \(i+1) \(doc.text==phrase ? "PASS":"FAIL")")
+        }
+        let sorted=timing.sorted()
+        let p95=sorted[min(sorted.count-1,Int(Double(sorted.count)*0.95))]
+        print("SYNAPSE_CORPUS literal \(passed)/\(corpus.count), \(presses) key callbacks, p95 \(p95) ms, peak \(sorted.last!) ms (simulator synchronous controller callback; not touch-to-glyph)")
+    }
+
+    @MainActor func testInsaneCorrectionsAndMixedCorpus() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let p=LocalProfile(defaults)
+        p.value.correct=true
+        p.value.options.capitalize=false
+        let board=KeyboardViewController(),doc=Document(),keys=LayoutSpec.loadBundled().keys(for:.letters)
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
+        func tap(_ id:String)throws {board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}));doc.acknowledge();board.textDidChange(nil)}
+        let cases:[(String,String,String,Bool)]=[
+            ("", "teh","the",true),("","recieve","receive",true),("","mesage","message",true),
+            ("","sugestion","suggestion",true),("","corection","correction",true),("","setings","settings",true),
+            ("","diferent","different",true),("","dont","don't",true),("","cant","can't",true),
+            ("please ","tyoinh","typing",false),("this is ","suoer","super",false),
+            ("going to ","jumpoff","jump off",false),("look ","uo","up",false),
+            ("over ","thetes","there",false),("this is ","rihht","right",false),
+            ("","bjt","but",false),("","manully","manually",false),
+            ("","aftrr","after",false),("","bettrr","better",false),
+            ("","huse","house",false),("","maket","market",false),("","pacel","parcel",false),
+            ("","sevice","service",false),("","bahi","bhai",false),
+            ("haan ","yaar","yaar",true),("main ","karunga","karunga",true),
+            ("kal ","dekhunga","dekhunga",true),("","lol","lol",true),
+            ("","lmao","lmao",true),("","idk","idk",true),
+            ("","brb","brb",false),("","omg","omg",false),
+            ("","bhai","bhai",true),("","haan","haan",true),("","yaar","yaar",true),
+            ("the ","form","form",true),("the ","then","then",true),("a ","trial","trial",true),
+            ("the ","quiet","quiet",true),("","loose","loose",true),("","desert","desert",true),
+            ("","from","from",true),("","quite","quite",true),("user@","recieve","recieve",true)
+        ]
+        var exact=0, required=0, requiredPass=0
+        for (i,entry) in cases.enumerated() {
+            let (prefix,raw,target,mustMatch)=entry
+            doc.documentIdentifier=UUID();doc.text=prefix;doc.acknowledge();board.textDidChange(nil)
+            for c in raw {try tap("char_"+String(c))}
+            XCTAssertEqual(doc.text,prefix+raw,"before boundary \(i+1)")
+            try tap("space")
+            let good=doc.text==prefix+target+" "
+            if good {exact+=1}
+            if mustMatch {
+                required+=1
+                if good {requiredPass+=1}
+                XCTAssertEqual(doc.text,prefix+target+" ","required case \(i+1): \(raw)")
+            }
+            print("SYNAPSE_CORPUS correction \(i+1) \(good ? "PASS":"MISS") raw=\(raw) target=\(target) actual=\(String(doc.text.dropFirst(prefix.count))) required=\(mustMatch)")
+        }
+        print("SYNAPSE_CORPUS correction \(exact)/\(cases.count); required \(requiredPass)/\(required); exploratory mismatches may be intentional conservative non-edits")
+    }
+
+    @MainActor func testInsaneOverlapReplayAndUnicodeDeletion() async throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let p=LocalProfile(defaults);p.value.correct=false;p.value.options.capitalize=false
+        let board=KeyboardViewController(),doc=Document(),spec=LayoutSpec.loadBundled()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
+        let sequence=TapSequence(),a=NSObject(),b=NSObject()
+        let ids=[ObjectIdentifier(a),ObjectIdentifier(b)]
+        let samples=["swift typing", "rolling thumbs", "no ghost taps", "typing again", "fast as possible", "haan bhai lol"]
+        var delivered=0
+        for (idx,phrase) in samples.enumerated() {
+            doc.documentIdentifier=UUID();doc.text="";board.textDidChange(nil)
+            // Alternate 20/35/50 ms injection intervals, release the later
+            // thumb first, then earlier thumb. Retain down-order.
+            let interval:UInt64=[20_000_000,35_000_000,50_000_000][idx%3]
+            let keys=try phrase.map { c in try XCTUnwrap(spec.keys(for:.letters).first{$0.id==(c==" " ? "space":"char_"+String(c))}) }
+            for i in stride(from:0,to:keys.count,by:2) {
+                let left=keys[i]
+                sequence.begin(ids[0])
+                try await Task.sleep(nanoseconds:interval)
+                if i+1<keys.count {
+                    let right=keys[i+1]
+                    sequence.begin(ids[1]);sequence.finish(ids[1]){board.canvasDidTapKey(right)}
+                    try await Task.sleep(nanoseconds:interval)
+                }
+                sequence.finish(ids[0]){board.canvasDidTapKey(left)}
+            }
+            XCTAssertEqual(doc.text,phrase,"rolling overlap \(idx)")
+            delivered+=keys.count
+        }
+        sequence.begin(ids[0]);sequence.begin(ids[1])
+        sequence.finish(ids[1]){XCTFail("cancelled following event must not deliver")}
+        sequence.clear()
+        sequence.finish(ids[0]){XCTFail("cancelled first event must not deliver")}
+        let back=try XCTUnwrap(spec.keys(for:.letters).first{$0.id=="backspace"})
+        let unicode=["👍🏽","👨‍👩‍👧‍👦","🇮🇳","e\u{301}","नमस्ते","हिन्दी","😂","❤️","🏳️‍🌈"]
+        for value in unicode {
+            doc.documentIdentifier=UUID();doc.text="abc"+value;board.textDidChange(nil)
+            // Existing host text provides Unicode that the keyboard does not
+            // natively type. Delete through actual keyboard controller.
+            let expected=String(doc.text.dropLast())
+            board.canvasDidTapKey(back)
+            XCTAssertEqual(doc.text,expected,"delete one Swift grapheme for \(value)")
+        }
+        print("SYNAPSE_CORPUS overlap \(samples.count) phrases \(delivered) replayed key deliveries; Unicode \(unicode.count) host-proxy grapheme deletions")
+    }
+}
