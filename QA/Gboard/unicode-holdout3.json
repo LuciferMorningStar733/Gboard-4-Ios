@@ -1,0 +1,135 @@
+{
+  "info": "Independent synthetic literal-only set, generated after Beta17 candidate frozen. Type exactly, correction/caps disabled, score supported keys and mark unsupported explicitly. Required means baseline core symbols and typographic quotes target (not all keyboards support optional characters). No private chat text.",
+  "rows": [
+    {
+      "expected": "She said “hello”.",
+      "category": "curly-double",
+      "required": true
+    },
+    {
+      "expected": "‘Ready?’ he asked.",
+      "category": "curly-single",
+      "required": true
+    },
+    {
+      "expected": "It’s time to leave.",
+      "category": "curly-apostrophe",
+      "required": true
+    },
+    {
+      "expected": "“Don’t worry,” she said.",
+      "category": "mixed-curly",
+      "required": true
+    },
+    {
+      "expected": "The teacher’s notes",
+      "category": "curly-apostrophe",
+      "required": true
+    },
+    {
+      "expected": "‘One’ and “two”.",
+      "category": "paired-curly",
+      "required": true
+    },
+    {
+      "expected": "\"hello\", it's me",
+      "category": "ascii-regression",
+      "required": true
+    },
+    {
+      "expected": "Use 'straight' quotes.",
+      "category": "ascii-regression",
+      "required": true
+    },
+    {
+      "expected": "₹2,499.75",
+      "category": "inr-decimal",
+      "required": true
+    },
+    {
+      "expected": "GST 18% + ₹50",
+      "category": "percent-inr",
+      "required": true
+    },
+    {
+      "expected": "₹1,250 × 4",
+      "category": "multiplication",
+      "required": false
+    },
+    {
+      "expected": "28°C / 60%",
+      "category": "temperature-percent",
+      "required": true
+    },
+    {
+      "expected": "5% to 12.5%",
+      "category": "percentage",
+      "required": true
+    },
+    {
+      "expected": "Model A_B-12",
+      "category": "underscore",
+      "required": true
+    },
+    {
+      "expected": "ref#2027 @ 11:45",
+      "category": "number-symbol",
+      "required": true
+    },
+    {
+      "expected": "a+b=17",
+      "category": "math-basic",
+      "required": true
+    },
+    {
+      "expected": "(a+b) / [c-d]",
+      "category": "brackets",
+      "required": false
+    },
+    {
+      "expected": "{x|y} ~ z",
+      "category": "braces-pipe",
+      "required": false
+    },
+    {
+      "expected": "path\\file",
+      "category": "backslash",
+      "required": false
+    },
+    {
+      "expected": "£20 + €8.50",
+      "category": "currency",
+      "required": true
+    },
+    {
+      "expected": "3 ± 0.5",
+      "category": "plus-minus",
+      "required": false
+    },
+    {
+      "expected": "A — B … C",
+      "category": "typography-extra",
+      "required": false
+    },
+    {
+      "expected": "café and résumé",
+      "category": "accent",
+      "required": false
+    },
+    {
+      "expected": "naïve jalapeño",
+      "category": "accent",
+      "required": false
+    },
+    {
+      "expected": "25 °C ✅",
+      "category": "emoji",
+      "required": false
+    },
+    {
+      "expected": "Charge ⚡ now 🙂",
+      "category": "emoji",
+      "required": false
+    }
+  ]
+}
