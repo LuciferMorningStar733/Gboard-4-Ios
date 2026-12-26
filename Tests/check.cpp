@@ -311,4 +311,22 @@ int main(){
  }
  e.set_flags(false,false,false); assert(!e.suggest("recieve").at(0).auto_apply);
  cout<<"Rejection, personal removal, flags and accidental swipe passed"<<endl;
+ // A source-attested manual alternative cannot change the boundary decision.
+ Engine manualEngine;
+ assert(manualEngine.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false) && manualEngine.mapped_index());
+ for(const auto& pair:vector<pair<string,string>>{
+     {"electtroplating","electroplating"},{"caloriimetric","calorimetric"},
+     {"hydropohbicity","hydrophobicity"}}){
+   auto items=manualEngine.suggest(pair.first,"the",3);
+   assert(items.size()==1 && items[0].word==pair.second && !items[0].auto_apply);
+   auto boundary=manualEngine.suggest(pair.first,"the",1);
+   assert(none_of(boundary.begin(),boundary.end(),[](const auto& x){return x.auto_apply;}));
+   manualEngine.record_rejection(pair.first,pair.second);
+   auto rejected=manualEngine.suggest(pair.first,"the",3);
+   assert(none_of(rejected.begin(),rejected.end(),[&](const auto& x){return x.word==pair.second;}));
+ }
+ manualEngine.add_personal_word("bckpressure",true);
+ auto kept=manualEngine.suggest("bckpressure","the",3);
+ assert(!kept.empty() && kept.front().word=="bckpressure" && !kept.front().auto_apply);
+ cout<<"Manual attested alternative, boundary, rejection and pin guards passed"<<endl;
 }

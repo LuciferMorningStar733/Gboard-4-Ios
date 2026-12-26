@@ -1,0 +1,30 @@
+name: Synapse overnight manual recall QA
+on:
+  push:
+    branches: ['qa/synapse-manual-attested-overnight21']
+permissions:
+  contents: read
+jobs:
+  hosted:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Generate project and run native suites
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+          bash Tests/run.sh
+          mkdir -p build
+      - name: Full iPhone 14 Plus hosted suite
+        run: |
+          python3 Tests/simulator.py > build/udid
+          UDID=$(cat build/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" -resultBundlePath build/Simulator.xcresult -parallel-testing-enabled NO

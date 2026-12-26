@@ -635,6 +635,41 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         results.insert(results.begin(),{token,10,false});
         if(results.size()>max_out)results.resize(max_out);
     }
+    // A unique one-edit neighbour in the existing licensed protection
+    // tables may be useful as a *manual* suggestion when the ranked engine
+    // has no candidate at all. This is deliberately not an auto-repair,
+    // not a new ranked lexicon, and not a full dictionary scan. Never
+    // promote a known literal, extend a word's boundaries, or compete
+    // with an existing ranked/explicit technical result.
+    const auto lower=to_lower_ascii(token);
+    if(!preserve && mapped_index() && token==lower && max_out>=2 && results.empty() &&
+       !personal_words_.count(lower) && !rejected_pairs_.count(lower) &&
+       !lower_to_idx_.count(lower) && lower.size()>=7 && lower.size()<=18 &&
+       lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos &&
+       !attested_literals::contains(lower) && !curated_literals::contains(lower) &&
+       !dialect_literals::contains(lower)) {
+        std::string winner;
+        bool ambiguous=false;
+        auto offer=[&](const std::string& w) {
+            if(ambiguous || w==lower || w==winner)return;
+            const bool exact=attested_literals::contains(w) ||
+                curated_literals::contains(w) || dialect_literals::contains(w);
+            if(!exact)return;
+            if(!winner.empty()){ambiguous=true;return;}
+            winner=w;
+        };
+        // A correction must preserve opening/ending keystrokes. Detect
+        // repeated offers and abort at the second distinct exact spelling.
+        for(size_t k=1;k+1<lower.size() && !ambiguous;++k){
+            auto w=lower; w.erase(k,1); offer(w);
+            if(k+2<lower.size()){w=lower;std::swap(w[k],w[k+1]);offer(w);}
+            for(char c='a';c<='z'&&!ambiguous;++c){w=lower;w[k]=c;offer(w);}
+        }
+        for(size_t k=1;k<lower.size() && !ambiguous;++k)
+            for(char c='a';c<='z'&&!ambiguous;++c){auto w=lower;w.insert(k,1,c);offer(w);}
+        if(!ambiguous && !winner.empty() && !lower_to_idx_.count(winner))
+            results.push_back({winner,0.f,false});
+    }
     return results;
 }
 

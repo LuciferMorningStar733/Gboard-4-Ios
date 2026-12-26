@@ -2383,3 +2383,39 @@ extension Integration {
         XCTAssertEqual(LocalProfile(defaults).value.rejected["fopen"],"open")
     }
 }
+
+extension Integration {
+    @MainActor func testManualAttestedTechnicalSuggestionDoesNotAutoCommit() async throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.correct=true;local.value.learn=false;local.value.options.capitalize=false
+        local.value.options.mixed=false
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}));board.textDidChange(nil)
+        }
+        func type(_ word:String)throws {for c in word {try tap("char_"+String(c))}}
+        func waitFor(_ word:String) async throws {
+            for _ in 0..<100 {
+                if board.testSuggestions.contains(where:{$0.word==word}) {return}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTFail("Expected manual suggestion "+word)
+        }
+        let raw="electtroplating",target="electroplating"
+        doc.text="the ";board.textDidChange(nil)
+        try type(raw);try await waitFor(target)
+        XCTAssertTrue(board.testSuggestions.allSatisfy{!$0.autoApply})
+        try tap("space")
+        XCTAssertEqual(doc.text,"the "+raw+" ")
+        doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
+        try type(raw);try await waitFor(target)
+        let choice=try XCTUnwrap(board.testStrip.first{$0.currentTitle==target})
+        choice.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"the "+target+" ")
+        XCTAssertNil(LocalProfile(defaults).value.approvedFixes?[raw])
+    }
+}
