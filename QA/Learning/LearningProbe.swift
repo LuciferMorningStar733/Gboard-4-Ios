@@ -78,9 +78,36 @@ final class LearningProbe:XCTestCase {
             let offered=restored.testSuggestions.map{$0.word}
             try type(" ",board:restored)
             print("SYNAPSE_LEARNING learned raw=\(typo) before-boundary=\(offered) actual=\(restoredDoc.text)")
-            // Explicit learning should persist. Typo autocorrection is
-            // measured, not promised: a personal word may appear as a manual
-            // candidate rather than replacing another unknown input.
+            // Ask for the existing, stronger two-explicit-choices behavior.
+            // Never infer this mapping merely from three literal accepts.
+            XCTAssertNil(LocalProfile(learn).value.approvedFixes?[typo])
+            for i in 0..<2 {
+                reset(restored,restoredDoc)
+                try type(typo,board:restored)
+                restored.waitForTestEngine()
+                for _ in 0..<40 {
+                    if restored.testStrip.contains(where:{$0.currentTitle==personal}){break}
+                    try await Task.sleep(nanoseconds:5_000_000)
+                }
+                let intended=try XCTUnwrap(restored.testStrip.first{$0.currentTitle==personal})
+                intended.sendActions(for:.touchUpInside)
+                XCTAssertEqual(restoredDoc.text,personal+" ")
+                let p=LocalProfile(learn).value
+                print("SYNAPSE_LEARNING explicit-typo-choice \(i+1) raw=\(typo) pending=\(p.pendingChoices?[typo] ?? "<none>") approved=\(p.approvedFixes?[typo] ?? "<none>")")
+            }
+            let approval=LocalProfile(learn).value.approvedFixes?[typo]
+            XCTAssertEqual(approval,personal,"Two deliberate identical corrections should persist an exact mapping")
+            let (confirmed,confirmedDoc)=make(learn)
+            try type(typo+" ",board:confirmed)
+            XCTAssertEqual(confirmedDoc.text,personal+" ")
+            let delete=try XCTUnwrap(keys.first{$0.id=="backspace"})
+            confirmed.canvasDidTapKey(delete);confirmed.textDidChange(nil)
+            XCTAssertEqual(confirmedDoc.text,typo+" ")
+            XCTAssertEqual(LocalProfile(learn).value.rejected[typo],personal)
+            reset(confirmed,confirmedDoc)
+            try type(typo+" ",board:confirmed)
+            XCTAssertEqual(confirmedDoc.text,typo+" ")
+            print("SYNAPSE_LEARNING explicit-correction persisted and undo/rejection respected raw=\(typo)")
         }
         let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
         defer{defaults.removePersistentDomain(forName:suite)}
