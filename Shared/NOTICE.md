@@ -63,7 +63,7 @@ These models contain no FUTO model weights and no FUTO code. https://github.com/
 
 # CMUdict protection-only attested words
 
-Source: https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690 . Dictionary SHA-256 81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22. The generator retains 8–12 character lowercase ASCII spellings absent from the existing ranked lexicon, sorted as exact literal guards only. No pronunciations or candidate frequency weights are incorporated; attestation does not guarantee a preferred spelling or correctness.
+Source: https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690 . Dictionary SHA-256 81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22. The generator retains 7–13 character lowercase ASCII spellings absent from the existing ranked lexicon, sorted as exact literal guards only. No pronunciations or candidate frequency weights are incorporated; attestation does not guarantee a preferred spelling or correctness.
 
 Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
 
@@ -102,7 +102,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 # WordNet 3.0 protection-only attested words
 
-Source: https://wordnet.princeton.edu/ and the original WordNet 3.0 archive mirrored by NLTK at https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip, SHA-256 cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59. Only exact lowercase 8–12 letter spellings not present in the ranked vocabulary are retained, merged with the independently licensed CMU protection table. No glosses, relations, pronunciation data or frequency weights are incorporated.
+Source: https://wordnet.princeton.edu/ and the original WordNet 3.0 archive mirrored by NLTK at https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip, SHA-256 cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59. Only exact lowercase 7–13 letter spellings not present in the ranked vocabulary are retained, merged with the independently licensed CMU protection table. No glosses, relations, pronunciation data or frequency weights are incorporated.
 
 WordNet Release 3.0
 

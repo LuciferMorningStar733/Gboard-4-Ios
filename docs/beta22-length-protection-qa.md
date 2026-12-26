@@ -1,0 +1,10 @@
+# Synapse Beta 22: extend exact literal protection to letters 7–13
+
+Existing separately licensed CMUdict and WordNet protection-only exact vocabulary expands by 18,775 attested 7- and 13-letter forms (163,226 static bytes), preserving existing 41,302 forms byte-identically. Both the native suggestion gate and cold/native-busy Swift protection gate cover the same bounds. No new ranking, candidates, frequency weights, network calls or private data. Exact user-approved corrections retain precedence; pins and rejections still protect the literal.
+
+## Verification
+- Exact frozen candidate `f5c9c37bf4317ae331d93207c26fb8b8e1037a5d` versus strict corroboration baseline `048ddba07dda00c2266b2f457f315462feb4b511`, hosted run https://github.com/LuciferMorningStar733/Gboard-4-Ios/actions/runs/51950412559 (bounded retry of two canceled zero-step jobs): 12/12 XCTests per product, actual released dictionary hash verified.
+- Hosted #11 106→108/123 and mandatory protection54→56/58; #12 141→143/157, mandatory131→133/147, clear57/69 unchanged, protected74→76/78, required wrong4→2. The two remaining long British forms are outside these bounds. Older #6/#7/#8/#9 unchanged. Cold/no-wait protected literals0/6→6/6.
+- Fresh #12 753 characters at85.39 WPM aggregate: literals2/2, 1/2 correction passages exact (one intended correction withheld), zero geometry misses,40 reversed-lift overlaps201 chars exact90.32 WPM. Exact outputs match baseline.
+- Native source-informed complete 18,775 forms: 1,241 prior false rewrites→0. Disjoint 5,617 UK roots outside extended attestation unchanged. Fixed 22,979 generated rows four correct guesses become manual (16,404→16,400), no new wrong or clean raw changes; the four raw strings are independently attested names or variants. All eight native binaries and permanent 7/13 contact regression passed.
+- The licensed static table is conservative; it does not certify all transcribed words or guarantee all typo guesses. Hosted callbacks test the real app controller in a simulator, not physical iPhone touch/haptic latency or an actual OS-hosted third-party extension.

@@ -156,6 +156,17 @@ int main(){
  assert(!e.suggest("neccesity","the important ",3,centredTaps("neccesity")).front().auto_apply);
  cout<<"Exact typo corroboration, explicit literal and rejection tests passed"<<endl;
 
+ // Independently attested 7 and 13 letter forms use the same bounded
+ // protection path, including actual contact and no-contact suggestions.
+ for(const auto& word:{"dioptre","callisthenics","anaemia","haematologist","conglomerates"}){
+   for(size_t limit:{1u,3u}){
+     auto valid=e.suggest(word,"the",limit,centredTaps(word));
+     assert(!valid.empty() && valid.front().word==word && !valid.front().auto_apply);
+   }
+ }
+ cout<<"Attested protection across seven to thirteen letters passed"<<endl;
+
+
 
  // Literal-only external attestation must not rank foreign vocabulary
  // as automatic replacements; retain user-entered spelling and alternatives.
