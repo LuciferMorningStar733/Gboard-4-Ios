@@ -48,11 +48,12 @@ jobs:
           test -x "$SDKM"
           "$SDKM" --list --channel=0 > qa-gboard/sdk-packages.txt
           grep -E 'system-images;android-(36|37)[^;]*;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt || true
-          grep 'system-images;android-37;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt
+          grep 'system-images;android-37.2;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt
       - name: Boot genuine Google Play system image and run benchmark
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 37
+          api-level: 35
+          system-image-api-level: '37.2'
           target: google_apis_playstore
           arch: x86_64
           profile: pixel_6
@@ -62,6 +63,8 @@ jobs:
           disable-linux-hw-accel: false
           emulator-boot-timeout: 900
           script: |
+            adb shell getprop ro.build.version.sdk
+            adb shell getprop ro.build.version.release
             adb install qa-gboard/build/fixture.apk
             adb shell wm size 1080x1920
             adb shell wm density 420
