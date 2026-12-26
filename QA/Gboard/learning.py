@@ -12,13 +12,7 @@ def attempt(prefix,raw):
  enter(raw,m);time.sleep(.5);before=file('field')
  enter(' ',m);time.sleep(.6);after=file('field')
  return {"prefix":prefix,"raw":raw,"before":before,"after":after,"raw_exact":before==prefix+raw}
-setup("cold-learning-control")
-cold=[]
-for target,typo in words:
- row=attempt("project ",typo);row["target"]=target;cold.append(row)
- print("LEARN COLD",json.dumps(row),flush=True)
-save_result("cold.json",cold)
-# Explicit reset before learning trials: prevents test input in control from seeding dictionary.
+# Prior cold control ran on independent fresh AVD; this run isolates trained profile.
 setup("trained")
 trained=[]
 for target,typo in words:
