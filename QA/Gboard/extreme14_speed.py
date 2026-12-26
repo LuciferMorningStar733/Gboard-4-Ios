@@ -97,3 +97,5 @@ tested=[r for r in mixed if r["status"]=="tested" and r.get("all_events_injected
 sumints=sum(r["printable_chars"]-1 for r in tested);sumtime=sum(r["elapsed_ms"] for r in tested)
 smm={"mode":mode,"tested":len(tested),"total":len(mixed),"exact":sum(r["exact"] for r in tested),"actual_wpm":sumints*12000/sumtime if sumtime else None,"extra_mode_shift_taps":sum(r["extra_mode_shift_taps"] for r in tested),"note":"Actual mixed-symbol typing rate includes physical mode changes and long-press currency; no claim 90 WPM from assigned schedule."}
 save_result("mixed-summary.json",smm);print("GBENCH MIXED SUMMARY",json.dumps(smm),flush=True)
+
+if literal:exec(open("QA/Gboard/extreme14_emoji_probe.py").read())
