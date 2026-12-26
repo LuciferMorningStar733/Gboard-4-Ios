@@ -2370,7 +2370,7 @@ extension Integration {
         doc.text="the ";board.textDidChange(nil);try type("fopen")
         XCTAssertEqual(doc.text,"the fopen ")
         board.waitForTestEngine()
-        for word in ["const","mimo","oomf","ikr","bitrate"] {
+        for word in ["const","mimo","oomf","ikr","bitrate","fibres","hemorrhages","pasteuriser","virtualisation","containerisation","institutionalisation"] {
             doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
             try type(word);XCTAssertEqual(doc.text,"the "+word+" ")
         }

@@ -206,6 +206,17 @@ int main(){
  }
  assert(!gb_engine_is_attested_literal("neccesity"));
  cout<<"Curated technical and informal literal gates passed"<<endl;
+ // Genuine US and UK dialect suffix alternatives stay literal.
+ for(const auto& word:{"fibres","hemorrhages","pasteuriser","virtualisation","containerisation","institutionalisation"}){
+   assert(gb_engine_is_attested_literal(word));
+   for(size_t limit:{1u,3u}){
+     auto items=e.suggest(word,"the",limit,centredTaps(word));
+     assert(!items.empty() && items.front().word==word);
+     assert(none_of(items.begin(),items.end(),[](const Candidate& c){return c.auto_apply;}));
+   }
+ }
+ cout<<"SCOWL exact dialect literal gates passed"<<endl;
+
 
 
  // A rare deletion competing with an equally plausible distant-vowel
