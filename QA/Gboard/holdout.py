@@ -6,16 +6,22 @@ def shell(x,check=True):return adb('shell',x,check=check)
 def shot(name): (D/(name+'.png')).write_bytes(s.check_output(['adb','exec-out','screencap','-p']))
 def file(name):return shell('run-as qa.gboard cat files/'+name)
 def start(prefix='',literal=False):
- shell('run-as qa.gboard rm -f files/geometry',False)
- shell("am start -S -W -n qa.gboard/.Main --ez literal "+str(literal).lower()+" --es prefix "+shlex.quote(prefix))
- for i in range(20):
-  time.sleep(.25)
-  try:
-   geom=list(map(int,file('geometry').split()))
-   if len(geom)==4 and geom[2]>150:
-    time.sleep(.4);return geom
-  except Exception:pass
- raise RuntimeError('IME geometry not visible')
+ for launch in range(3):
+  if launch:
+   shell('ime enable '+ime,False);shell('ime set '+ime,False)
+   shell('settings put secure show_ime_with_hard_keyboard 1',False)
+  shell('run-as qa.gboard rm -f files/geometry',False)
+  shell("am start -S -W -n qa.gboard/.Main --ez literal "+str(literal).lower()+" --es prefix "+shlex.quote(prefix))
+  for i in range(45):
+   time.sleep(.25)
+   try:
+    geom=list(map(int,file('geometry').split()))
+    if len(geom)==4 and geom[2]>150:
+     time.sleep(.6);return geom
+   except Exception:pass
+  shot('geometry-fail-'+str(launch))
+  (D/('geometry-fail-'+str(launch)+'.txt')).write_text(shell('dumpsys input_method',False)+'\n'+shell('dumpsys window | grep -E "mCurrentFocus|mFocusedApp|mInputMethodWindow"',False))
+ raise RuntimeError('IME geometry not visible after 3 verified start attempts')
 def tokens():
  shell('uiautomator dump /sdcard/qa-window.xml',False)
  x=shell('cat /sdcard/qa-window.xml',False)
@@ -49,9 +55,7 @@ meta=shell('pm path '+pkg,False)+'\n'+shell('dumpsys package '+pkg+' | grep -E "
 print(meta,flush=True)
 assert 'package:' in meta and pkg in meta,'Play system image does not expose Gboard'
 ime=next(x.strip() for x in shell('ime list -s').splitlines() if x.strip().startswith(pkg+'/'))
-clear_result=shell('pm clear '+pkg).strip()
-assert clear_result.endswith('Success'),clear_result
-print('FRESH PROFILE',clear_result,flush=True)
+print('FRESH PROFILE: dedicated newly-created no-snapshot AVD (no prior app data, no credentials); no redundant IME clear',flush=True)
 shell('ime enable '+ime);shell('ime set '+ime)
 selected=shell('settings get secure default_input_method').strip()
 assert selected.startswith(pkg+'/'),selected
@@ -107,21 +111,26 @@ w,h,imeh,nav=g
 def skey(x,row):return (round(x*w),round(h-imeh+calibrated[row]*(imeh-nav)))
 def switch_page(old,new):
  if old==new:return
- if old==0:tap([m['SYMBOL']]);time.sleep(.4);old=1
- if new==0:tap([m['SYMBOL']]);time.sleep(.4);return
- if old!=new:tap([skey(.075,2)]);time.sleep(.4)
+ if old==0:tap([m['SYMBOL']]);time.sleep(.7);old=1
+ if new==0:tap([m['SYMBOL']]);time.sleep(.7);return
+ if old!=new:tap([skey(.075,2)]);time.sleep(.7)
+# Verify every symbol in its own fresh field/page to detect Gboard's automatic page return.
 sym={}
 for page in [1,2]:
  start('',True);switch_page(0,page);shot('symbols-page-'+str(page))
- for row,xs in [(0,[.05+i*.1 for i in range(10)]),(1,[.05+i*.1 for i in range(10)]),(2,[.2+i*.1 for i in range(7)])]:
+ grid=[(0,[.05+i*.1 for i in range(10)]),(1,[.05+i*.1 for i in range(10)]),(2,[.2+i*.1 for i in range(7)])]
+ if page==2:grid.append((3,[.20,.82]))
+ for row,xs in grid:
   for x in xs:
-   pos=skey(x,row);before=file('field')
-   tap([pos]);time.sleep(.22);after=file('field')
-   if after.startswith(before) and len(after)==len(before)+1:
-    ch=after[-1];sym.setdefault(ch,(page,pos))
-   else:
-    print('symbol probe unrecognised',page,row,x,repr(before),repr(after),flush=True)
-    start('',True);switch_page(0,page)
+   start('',True);switch_page(0,page)
+   pos=skey(x,row);tap([pos]);time.sleep(.5);after=file('field')
+   if len(after)==1:
+    tap([skey(.05,0)]);time.sleep(.4);probe=file('field')
+    nxt=probe[-1:] if probe.startswith(after) and len(probe)==2 else ''
+    post={'q':0,'1':1,'~':2}.get(nxt)
+    if post is not None:sym.setdefault(after,(page,pos,post))
+    else:print('symbol post-mode unverified',page,repr(after),repr(probe),flush=True)
+   else:print('symbol probe unrecognised',page,row,x,repr(after),flush=True)
  print('SYMBOLS page',page,json.dumps({k:v for k,v in sym.items() if v[0]==page},ensure_ascii=False),flush=True)
 save_result('symbol-map.json',sym)
 lit=[]
@@ -137,7 +146,7 @@ for i,phrase in enumerate(corpus['literals'],1):
    if c.isupper():tap([m['SHIFT']])
    tap([m[c.lower()]])
   else:
-   nxt,pos=sym[c];switch_page(page,nxt);page=nxt;tap([pos])
+   nxt,pos,post=sym[c];switch_page(page,nxt);tap([pos]);time.sleep(.2);page=post
  time.sleep(.6);after=file('field')
  row={'case':i,'expected':phrase,'actual':after,'status':'pass' if after==phrase else 'miss'}
  lit.append(row);save_result('literals.json',lit);print('LITERAL',json.dumps(row,ensure_ascii=False),flush=True)
@@ -145,5 +154,5 @@ save_result('literals.json',lit)
 valid=[r for r in corr if r['raw_exact']]
 req=[r for r in valid if r['required']]
 tested=[r for r in lit if r['status'] in ('pass','miss')]
-summary={'gboard_ime':selected,'correction_valid':len(valid),'correction_total':len(corr),'correction_exact':sum(r['match'] for r in valid),'required_valid':len(req),'required_exact':sum(r['match'] for r in req),'literal_tested':len(tested),'literal_pass':sum(r['status']=='pass' for r in tested),'literal_total':len(lit),'gesture':'pending separate multi-point instrumentation','note':'Centered synthetic touch coordinates; emulator timings not physical tap-to-glyph. Host disables personalized learning and uses no-suggestions literal input type; Gboard app data explicitly cleared before each baseline/holdout run; NO_PERSONALIZED_LEARNING in field. Unverified symbols reported separately.'}
+summary={'gboard_ime':selected,'correction_valid':len(valid),'correction_total':len(corr),'correction_exact':sum(r['match'] for r in valid),'required_valid':len(req),'required_exact':sum(r['match'] for r in req),'literal_tested':len(tested),'literal_pass':sum(r['status']=='pass' for r in tested),'literal_total':len(lit),'gesture':'pending separate multi-point instrumentation','note':'Centered synthetic touch coordinates; emulator timings not physical tap-to-glyph. Host disables personalized learning and uses no-suggestions literal input type; Each corpus uses a dedicated new no-snapshot AVD; NO_PERSONALIZED_LEARNING in field. Input type asks no suggestions but does not guarantee Gboard auto-correct settings. Unverified symbols reported separately.'}
 save_result('summary.json',summary);print('GBENCH SUMMARY',json.dumps(summary),flush=True)
