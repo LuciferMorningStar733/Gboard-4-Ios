@@ -44,7 +44,10 @@ jobs:
           "$B/apksigner" verify fixture.apk
       - name: Verify official stable SDK package availability
         run: |
-          sdkmanager --list --channel=0 > qa-gboard/sdk-packages.txt
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)
+          test -x "$SDKM"
+          "$SDKM" --list --channel=0 > qa-gboard/sdk-packages.txt
+          grep -E 'system-images;android-(36|37)[^;]*;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt || true
           grep 'system-images;android-37;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt
       - name: Boot genuine Google Play system image and run benchmark
         uses: reactivecircus/android-emulator-runner@v2
