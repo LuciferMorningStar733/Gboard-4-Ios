@@ -11,11 +11,18 @@ final class SystemKeyboard: XCTestCase {
         app.descendants(matching:.any).matching(NSPredicate(format:"label ==[c] %@",title)).firstMatch
     }
     private func open(_ app:XCUIApplication,_ title:String,scroll:Bool=false)throws {
-        let found=visible(app,title)
-        if scroll {
+        // Settings exposed General as a Button. Avoid querying hittability
+        // on arbitrary Any nodes: hidden duplicate labels can have no valid
+        // activation point. XCTest can scroll real rows into view on tap.
+        let predicate=NSPredicate(format:"label ==[c] %@",title)
+        let button=app.buttons.matching(predicate).firstMatch
+        let cell=app.cells.matching(predicate).firstMatch
+        var found=button.exists ? button : cell.exists ? cell : visible(app,title)
+        if scroll && !found.exists {
             for _ in 0..<5 {
-                if found.exists && found.isHittable {break}
                 app.swipeUp()
+                found=button.exists ? button : cell.exists ? cell : visible(app,title)
+                if found.exists {break}
             }
         }
         guard found.waitForExistence(timeout:6) else {
