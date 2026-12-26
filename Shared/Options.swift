@@ -54,6 +54,14 @@ struct Options: Codable,Equatable {
     // Preserve the existing slot IDs/widths and make percent easy to type.
     // Less frequent symbols remain available through explicit holds.
     static let quickHolds=["5":"%","%":"_","_":"Δ"]
+    // Keep the original straight quotes on tap. A normal hold selects the
+    // first typographic alternate; holding 280 ms longer chooses the second.
+    static let quoteHolds=["'":["’","‘"],"\"":["“","”"]]
+    static func quoteAlternate(_ label:String,heldMilliseconds:Double,thresholdSeconds:Double)->String? {
+        guard let choices=quoteHolds[label],heldMilliseconds.isFinite,thresholdSeconds.isFinite,
+              thresholdSeconds>=0,heldMilliseconds>=thresholdSeconds*1000 else {return nil}
+        return choices[heldMilliseconds-thresholdSeconds*1000>=280 ? 1:0]
+    }
     static let symbols=Dictionary(uniqueKeysWithValues:zip(Array("qwertyuiopasdfghjklzxcvbnm").map(String.init),
        ["%","`","~","=","[","]","<",">","{","}","@","#","₹","_","&","-","+","(",")","*","\"","'",":",";","!","?"]))
 }

@@ -247,13 +247,16 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             item.accessibilityLabel = names[key.id] ?? displayLabel(for:key)
             item.accessibilityFrameInContainerSpace = key.rect(in:bounds)
             item.activate = { [weak self] in self?.pulse(); self?.delegate?.canvasDidTapKey(key) }
-            if let alternate=Options.quickHolds[key.label] {
-                item.accessibilityCustomActions=[UIAccessibilityCustomAction(name:"Type "+alternate,actionHandler:{ [weak self] _ in
-                    guard let self else { return false }
-                    self.pulse()
-                    self.delegate?.canvasDidLongPressKey(key,accent:alternate)
-                    return true
-                })]
+            let alternatives=Options.quickHolds[key.label].map{[$0]} ?? Options.quoteHolds[key.label] ?? []
+            if !alternatives.isEmpty {
+                item.accessibilityCustomActions=alternatives.map { alternate in
+                    UIAccessibilityCustomAction(name:"Type "+alternate,actionHandler:{ [weak self] _ in
+                        guard let self else { return false }
+                        self.pulse()
+                        self.delegate?.canvasDidLongPressKey(key,accent:alternate)
+                        return true
+                    })
+                }
             }
             return item
         }
@@ -580,6 +583,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                         self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
                     } else if let alternate=Options.quickHolds[entry.key.label] {
                         self.delegate?.canvasDidLongPressKey(entry.key,accent:alternate)
+                    } else if let quote=Options.quoteAlternate(entry.key.label,heldMilliseconds:durationMs,thresholdSeconds:self.options.hold) {
+                        self.delegate?.canvasDidLongPressKey(entry.key,accent:quote)
                     } else if let choices=Self.accentMap[entry.key.label] {
                         let index=min(choices.count-1,Int((durationMs-self.options.hold*1000)/280))
                         self.delegate?.canvasDidLongPressKey(entry.key,accent:choices[index])
@@ -906,7 +911,7 @@ final class KeycapView: UIView {
         case "modifier","pill_modifier","rail_op": base = palette.modifierFill
         default: base = palette.regularFill
         }
-        hint.text = Options.quickHolds[key.label] ?? (options.hints ? Options.symbols[key.label] : nil)
+        hint.text = Options.quickHolds[key.label] ?? Options.quoteHolds[key.label]?.joined() ?? (options.hints ? Options.symbols[key.label] : nil)
         hint.font = .systemFont(ofSize:min(10,h*0.27))
         hint.textColor = palette.labelColor.withAlphaComponent(0.68)
         hint.frame = CGRect(x:w-12,y:1,width:11,height:h*0.31)

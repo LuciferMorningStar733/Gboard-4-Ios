@@ -2204,3 +2204,40 @@ extension Integration {
         }
     }
 }
+
+extension Integration {
+    @MainActor func testTypographicQuoteHoldsPreserveStraightPunctuation() throws {
+        let spec=LayoutSpec.loadBundled(),symbols=spec.keys(for:.symbols)
+        let apostrophe=try XCTUnwrap(symbols.first{$0.label=="'"})
+        let quotation=try XCTUnwrap(symbols.first{$0.label=="\""})
+        XCTAssertEqual(Options.quoteHolds["'"],["’","‘"])
+        XCTAssertEqual(Options.quoteHolds["\""],["“","”"])
+        for hold in [0.22,0.42,0.85] {
+            let threshold=hold*1000
+            XCTAssertNil(Options.quoteAlternate("'",heldMilliseconds:threshold-1,thresholdSeconds:hold))
+            XCTAssertEqual(Options.quoteAlternate("'",heldMilliseconds:threshold,thresholdSeconds:hold),"’")
+            XCTAssertEqual(Options.quoteAlternate("'",heldMilliseconds:threshold+280,thresholdSeconds:hold),"‘")
+            XCTAssertEqual(Options.quoteAlternate("\"",heldMilliseconds:threshold+40,thresholdSeconds:hold),"“")
+            XCTAssertEqual(Options.quoteAlternate("\"",heldMilliseconds:threshold+300,thresholdSeconds:hold),"”")
+        }
+        XCTAssertNil(Options.quoteAlternate("5",heldMilliseconds:1000,thresholdSeconds:0.42))
+        XCTAssertNil(Options.quoteAlternate("'",heldMilliseconds:.nan,thresholdSeconds:0.42))
+        XCTAssertEqual(Options.quickHolds["5"],"%")
+        XCTAssertEqual(Options.quickHolds["%"],"_")
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let canvas=board.testCanvas;canvas.page = .symbols
+        canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        canvas.layoutSubviews()
+        let elements=try XCTUnwrap(canvas.accessibilityElements)
+        let actions=elements.compactMap{$0 as? UIAccessibilityElement}.flatMap{$0.accessibilityCustomActions ?? []}.map{$0.name}
+        for variant in ["’","‘","“","”","%","_"] {XCTAssertTrue(actions.contains("Type "+variant))}
+        board.canvasDidTapKey(apostrophe);board.canvasDidTapKey(quotation)
+        for variant in ["’","‘"] {board.canvasDidLongPressKey(apostrophe,accent:variant)}
+        for variant in ["“","”"] {board.canvasDidLongPressKey(quotation,accent:variant)}
+        XCTAssertEqual(doc.text,"'\"’‘“”")
+    }
+}
