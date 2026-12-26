@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 
 public class Main extends Activity {
  EditText field;
+ volatile String latestText="";
+ boolean timed(){return getIntent().getBooleanExtra("timed",false);}
  void write(String name, String value) {
    try(FileOutputStream f=openFileOutput(name,MODE_PRIVATE)){f.write(value.getBytes(StandardCharsets.UTF_8));}catch(Exception e){throw new RuntimeException(e);}
  }
@@ -25,10 +27,10 @@ public class Main extends Activity {
     (getIntent().getBooleanExtra("literal",false)?InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:InputType.TYPE_TEXT_FLAG_AUTO_CORRECT));
    field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
    setContentView(field);
-   field.setText(prefix());field.setSelection(field.length());write("field",field.getText().toString());
+   field.setText(prefix());field.setSelection(field.length());latestText=field.getText().toString();write("field",latestText);
    field.addTextChangedListener(new TextWatcher(){
      public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-     public void onTextChanged(CharSequence s,int st,int before,int count){write("field",s.toString());}
+     public void onTextChanged(CharSequence s,int st,int before,int count){latestText=s.toString();if(!timed())write("field",latestText);}
      public void afterTextChanged(Editable e){}
    });
    field.getViewTreeObserver().addOnGlobalLayoutListener(()->{
