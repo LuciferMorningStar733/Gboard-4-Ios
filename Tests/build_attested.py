@@ -40,6 +40,7 @@ cmu_set = eligible(cmu_words)
 wn_set = eligible(wn_words)
 words = sorted(cmu_set | wn_set)
 extra = {n:sorted(w for w in (cmu_words|wn_words)-known if re.fullmatch(r'[a-z]{'+str(n)+r'}',w)) for n in (7,13)}
+extra_long = sorted(w for w in (cmu_words|wn_words)-known if re.fullmatch(r'[a-z]{14,20}',w))
 def rows(words):
     return ''.join('    ' + ','.join('"'+word+'"' for word in words[i:i+8]) + ',\n' for i in range(0,len(words),8))
 chunks = [words[i:i+8] for i in range(0, len(words), 8)]
@@ -62,6 +63,8 @@ inline constexpr char entries7[][8] = {
 ''' + rows(extra[7]) + '''};
 inline constexpr char entries13[][14] = {
 ''' + rows(extra[13]) + '''};
+inline constexpr char entriesLong[][21] = {
+''' + rows(extra_long) + '''};
 template <typename Table> inline bool contains_set(const Table& table,const std::string& lower) {
     auto end=std::end(table);
     auto it=std::lower_bound(std::begin(table),end,lower,
@@ -71,6 +74,7 @@ template <typename Table> inline bool contains_set(const Table& table,const std:
 inline bool contains(const std::string& lower) {
     if(lower.size()==7) return contains_set(entries7,lower);
     if(lower.size()==13) return contains_set(entries13,lower);
+    if(lower.size()>=14 && lower.size()<=20) return contains_set(entriesLong,lower);
     if(lower.size()<8 || lower.size()>12) return false;
     return contains_set(entries,lower);
 }
@@ -80,3 +84,5 @@ inline bool contains(const std::string& lower) {
 print('CMU-only', len(cmu_set-wn_set), 'WordNet-only', len(wn_set-cmu_set),
       'both', len(wn_set&cmu_set), 'union', len(words), 'static bytes', len(words)*13)
 print('7-letter',len(extra[7]),'13-letter',len(extra[13]),'extra static bytes',len(extra[7])*8+len(extra[13])*14)
+
+print('14–20 letters',len(extra_long),'extra static bytes',len(extra_long)*21)
