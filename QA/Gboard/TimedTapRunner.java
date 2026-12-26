@@ -41,9 +41,28 @@ public class TimedTapRunner extends Instrumentation{
  void modeTap(float xn,float yn){tap(w*xn,top+span*yn,true);extra++;SystemClock.sleep(110);}
  int[] glyph(){Bitmap b=ui.takeScreenshot();if(b==null)throw new RuntimeException("No keyboard template screenshot");int[] p=new int[20*24];int k=0;for(int iy=0;iy<24;iy++)for(int ix=0;ix<20;ix++){int x=Math.round(w*(.026f+ix*.0028f)),y=Math.round(top+span*(.19f+iy*.0048f));int c=b.getPixel(x,y);p[k++]=((c>>16)&255)*3+((c>>8)&255)*5+(c&255)*2;}b.recycle();return p;}
  int detect(){int[] a=glyph();long best=Long.MAX_VALUE;int ix=-1;for(int t=0;t<templates.length;t++){if(templates[t]==null)continue;long d=0;for(int i=0;i<a.length;i++)d+=Math.abs(a[i]-templates[t][i]);if(d<best){best=d;ix=t;}}if(ix<0)throw new RuntimeException("Page detection unavailable");upper=ix==3;page=ix==3?0:ix;return page;}
- void need(int want){if(page==want)return;if(page==0){modeTap(.078f,.8195f);page=1;upper=false;if(want==1)return;}if(want==0){modeTap(.078f,.8195f);page=0;upper=false;}else if(page!=want){modeTap(.078f,.6279f);page=want;}SystemClock.sleep(60);int actual=detect();if(actual!=want)throw new RuntimeException("Mode transition expected "+want+" actual "+actual);}
- String field(){final String[] s={""};runOnMainSync(()->s[0]=activity.field.getText().toString());return s[0];}
- void reset(){runOnMainSync(()->{activity.field.setText("");activity.field.setSelection(0);activity.field.requestFocus();InputMethodManager im=(InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE);im.restartInput(activity.field);im.showSoftInput(activity.field,InputMethodManager.SHOW_IMPLICIT);});SystemClock.sleep(800);detect();need(0);}
+ void need(int want){
+  if(page==want)return;
+  for(int retry=0;retry<3;retry++){
+   int actual=detect();if(actual==want)return;
+   if(actual==0||want==0){modeTap(.078f,.8195f);}
+   else {modeTap(.078f,.6279f);}
+   SystemClock.sleep(200);detect();
+  }
+  if(page!=want)throw new RuntimeException("Mode transition expected "+want+" actual "+page);
+ }
+ String field(){return activity.latestText;}
+ void reset(){
+  for(int attempt=0;attempt<3;attempt++){
+   runOnMainSync(()->{
+    activity.field.setText("");activity.field.setSelection(0);activity.field.requestFocus();
+    InputMethodManager im=(InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+    im.restartInput(activity.field);im.showSoftInput(activity.field,InputMethodManager.SHOW_IMPLICIT);
+   });
+   SystemClock.sleep(1000);
+   try{detect();need(0);return;}catch(RuntimeException ex){if(attempt==2)throw ex;}
+  }
+ }
  void templates(){
   templates[0]=glyph();modeTap(.078f,.6279f);templates[3]=glyph();modeTap(.078f,.6279f);
   modeTap(.078f,.8195f);templates[1]=glyph();modeTap(.078f,.6279f);templates[2]=glyph();modeTap(.078f,.8195f);page=0;upper=false;
@@ -58,7 +77,7 @@ public class TimedTapRunner extends Instrumentation{
   long now=SystemClock.uptimeMillis();if(planned>now)SystemClock.sleep(planned-now);
   float x=k.x+(float)dx*k.kw,y=k.y+(float)dy*k.kh;
   long down;
-  if(k.popupX!=null){down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,y,false);SystemClock.sleep(700);event(down,MotionEvent.ACTION_MOVE,k.popupX,k.popupY,true);SystemClock.sleep(70);event(down,MotionEvent.ACTION_UP,k.popupX,k.popupY,true);SystemClock.sleep(100);detect();}
+  if(k.popupX!=null){down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,y,false);SystemClock.sleep(700);event(down,MotionEvent.ACTION_MOVE,k.popupX,k.popupY,true);SystemClock.sleep(70);event(down,MotionEvent.ACTION_UP,k.popupX,k.popupY,true);SystemClock.sleep(160);detect();}
   else{
    down=tap(x,y,false);if(capital)upper=false;
    if(k.mode!=0){SystemClock.sleep(100);detect();}
@@ -70,14 +89,16 @@ public class TimedTapRunner extends Instrumentation{
   int[] cps=raw.codePoints().toArray();JSONArray offsets=c.getJSONArray("offsets");
   JSONObject r=new JSONObject().put("id",c.getString("id")).put("raw",raw).put("expected",expected).put("required",c.optBoolean("required",true));
   for(int cp:cps)if(find(cp)==null||failedPopup.contains(cp))return r.put("status","unsupported").put("unsupported_char",new String(Character.toChars(cp)));
-  reset();extra=0;all=true;JSONArray downs=new JSONArray(),boundaries=new JSONArray();long first=0,last=0,planned=SystemClock.uptimeMillis()+80;
+  extra=0;all=true;JSONArray downs=new JSONArray(),boundaries=new JSONArray();long first=0,last=0,planned=0,cumulative=0;
   try{
+   reset();extra=0;all=true;planned=SystemClock.uptimeMillis()+80;
    for(int i=0;i<cps.length;i++){
     int cp=cps[i];if(cp==32&&i>0){String pre=field();boundaries.put(new JSONObject().put("char_index",i).put("raw_prefix",new String(cps,0,i)).put("actual_before_space",pre));}
     JSONArray off=offsets.getJSONArray(i);
     long down=printable(cp,off.getDouble(0),off.getDouble(1),planned);
     if(i==0)first=down;last=down;downs.put(down-first);
-    planned=down+(pace?intervals[(i+rotation)%intervals.length]:180);
+    cumulative+=(pace?intervals[(i+rotation)%intervals.length]:180);
+    planned=Math.max(first+cumulative,down+35);
    }
    SystemClock.sleep(800);String actual=field();
    r.put("status","tested").put("actual",actual).put("exact",actual.equals(expected)).put("all_events_injected",all).put("extra_mode_shift_taps",extra).put("down_ms",downs).put("boundaries",boundaries).put("elapsed_ms",last-first).put("printable_chars",cps.length).put("achieved_wpm",cps.length>1&&last>first?(cps.length-1)*12000.0/(last-first):0);
@@ -89,7 +110,7 @@ public class TimedTapRunner extends Instrumentation{
   Bundle res=new Bundle();
   try{
    literal=args.getBoolean("literal",false)||"true".equals(args.getString("literal"));w=Float.parseFloat(args.getString("w"));h=Float.parseFloat(args.getString("h"));top=Float.parseFloat(args.getString("top"));span=Float.parseFloat(args.getString("span"));
-   Intent intent=new Intent(getTargetContext(),Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("literal",literal);
+   Intent intent=new Intent(getTargetContext(),Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("literal",literal).putExtra("timed",true);
    activity=(Main)startActivitySync(intent);ui=getUiAutomation();SystemClock.sleep(1200);buildMap();templates();
    JSONObject control=runCase(warm("warm","qwertyuiopasdfghjklzxcvbnm"),0,false);
    activity.write("timed-warm.json",control.toString(2));
