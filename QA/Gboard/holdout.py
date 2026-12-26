@@ -1,5 +1,5 @@
 import subprocess as s, json, time, os, shlex, pathlib, re, itertools, xml.etree.ElementTree as ET
-D=pathlib.Path('qa-gboard');D.mkdir(exist_ok=True)
+D=pathlib.Path(os.environ.get('GBENCH_OUT','qa-gboard'));D.mkdir(parents=True,exist_ok=True)
 corpus=json.load(open(os.environ.get('GBENCH_CORPUS','QA/Gboard/holdout-new.json')))
 def adb(*a,check=True): return s.run(['adb',*map(str,a)],stdout=s.PIPE,stderr=s.STDOUT,check=check).stdout.decode('utf-8',errors='replace').replace('\r','')
 def shell(x,check=True):return adb('shell',x,check=check)
@@ -93,28 +93,57 @@ if rawcal!=alphabet:shot('correction-calibration-failure');raise RuntimeError('C
 # Corrections in original order, programmatically seed prefix exactly as Synapse test host.
 corr=[]
 for i,(prefix,raw,target,required) in enumerate(corpus['corrections'],1):
- g=start(prefix,False);m=mFor(g)
- enter(raw,m);time.sleep(.1);before=file('field')
+ for attempt in range(2):
+  g=start(prefix,False);m=mFor(g)
+  enter(raw,m);time.sleep(.6);before=file('field')
+  if before==prefix+raw:break
+ if before!=prefix+raw:print('RAW DELIVERY MISMATCH after retry',i,repr(before),flush=True)
  enter(' ',m);time.sleep(.5);after=file('field')
  row={'case':i,'prefix':prefix,'raw':raw,'target':target,'required':required,'before':before,'actual':after,'raw_exact':before==prefix+raw,'match':after==prefix+target+' '}
  corr.append(row);save_result('corrections.json',corr);print('CORRECTION',json.dumps(row,ensure_ascii=False),flush=True)
-# Literal mode; basic letters/spaces/period/comma and one-shot shift, plus accessibility discovered symbols if present.
-# Cases requiring uncalibrated symbols are explicitly marked not executed (not scored as failure).
+# Literal mode: discover direct symbol keys via calibrated screen taps.
+g=start('',True);m=mFor(g)
+w,h,imeh,nav=g
+def skey(x,row):return (round(x*w),round(h-imeh+calibrated[row]*(imeh-nav)))
+def switch_page(old,new):
+ if old==new:return
+ if old==0:tap([m['SYMBOL']]);time.sleep(.4);old=1
+ if new==0:tap([m['SYMBOL']]);time.sleep(.4);return
+ if old!=new:tap([skey(.075,2)]);time.sleep(.4)
+sym={}
+for page in [1,2]:
+ start('',True);switch_page(0,page);shot('symbols-page-'+str(page))
+ for row,xs in [(0,[.05+i*.1 for i in range(10)]),(1,[.05+i*.1 for i in range(10)]),(2,[.2+i*.1 for i in range(7)])]:
+  for x in xs:
+   pos=skey(x,row);before=file('field')
+   tap([pos]);time.sleep(.22);after=file('field')
+   if after.startswith(before) and len(after)==len(before)+1:
+    ch=after[-1];sym.setdefault(ch,(page,pos))
+   else:
+    print('symbol probe unrecognised',page,row,x,repr(before),repr(after),flush=True)
+    start('',True);switch_page(0,page)
+ print('SYMBOLS page',page,json.dumps({k:v for k,v in sym.items() if v[0]==page},ensure_ascii=False),flush=True)
+save_result('symbol-map.json',sym)
 lit=[]
 for i,phrase in enumerate(corpus['literals'],1):
- g=start('',True);m=mFor(g)
- if any(c.lower() not in m for c in phrase):
-  lit.append({'case':i,'expected':phrase,'status':'not-executed-symbol-layout-unverified'});continue
- points=[]
+ missing=[c for c in phrase if c.lower() not in m and c not in sym]
+ if missing:
+  row={'case':i,'expected':phrase,'status':'not-executed-symbol-layout-unverified','missing':sorted(set(missing))}
+  lit.append(row);print('LITERAL',json.dumps(row,ensure_ascii=False),flush=True);continue
+ start('',True);page=0
  for c in phrase:
-  if c.isupper():points.append(m['SHIFT'])
-  points.append(m[c.lower()])
- tap(points);time.sleep(.35);after=file('field')
+  if c.lower() in m:
+   if page!=0:switch_page(page,0);page=0
+   if c.isupper():tap([m['SHIFT']])
+   tap([m[c.lower()]])
+  else:
+   nxt,pos=sym[c];switch_page(page,nxt);page=nxt;tap([pos])
+ time.sleep(.6);after=file('field')
  row={'case':i,'expected':phrase,'actual':after,'status':'pass' if after==phrase else 'miss'}
  lit.append(row);save_result('literals.json',lit);print('LITERAL',json.dumps(row,ensure_ascii=False),flush=True)
 save_result('literals.json',lit)
 valid=[r for r in corr if r['raw_exact']]
 req=[r for r in valid if r['required']]
 tested=[r for r in lit if r['status'] in ('pass','miss')]
-summary={'gboard_ime':selected,'correction_valid':len(valid),'correction_total':len(corr),'correction_exact':sum(r['match'] for r in valid),'required_valid':len(req),'required_exact':sum(r['match'] for r in req),'literal_tested':len(tested),'literal_pass':sum(r['status']=='pass' for r in tested),'literal_total':len(lit),'gesture':'pending separate multi-point instrumentation','note':'Centered synthetic touch coordinates; emulator timings not physical tap-to-glyph. Host disables personalized learning and uses no-suggestions literal input type; stock Gboard settings not altered.'}
+summary={'gboard_ime':selected,'correction_valid':len(valid),'correction_total':len(corr),'correction_exact':sum(r['match'] for r in valid),'required_valid':len(req),'required_exact':sum(r['match'] for r in req),'literal_tested':len(tested),'literal_pass':sum(r['status']=='pass' for r in tested),'literal_total':len(lit),'gesture':'pending separate multi-point instrumentation','note':'Centered synthetic touch coordinates; emulator timings not physical tap-to-glyph. Host disables personalized learning and uses no-suggestions literal input type; Gboard app data explicitly cleared before each baseline/holdout run; NO_PERSONALIZED_LEARNING in field. Unverified symbols reported separately.'}
 save_result('summary.json',summary);print('GBENCH SUMMARY',json.dumps(summary),flush=True)
