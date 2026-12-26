@@ -670,6 +670,32 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         if(!ambiguous && !winner.empty() && !lower_to_idx_.count(winner))
             results.push_back({winner,0.f,false});
     }
+    // Leave elongated spellings literal. Offer a manual one-character repair
+    // only for an internal triple consonant whose shortened form is already
+    // in the ranked dictionary. Never touch a learned or rejected token.
+    if (!preserve && mapped_index() && max_out>=2 && token==lower &&
+        lower.size()>=8 && lower.size()<=18 && results.size()==1 &&
+        results.front().word==token && !results.front().auto_apply &&
+        !personal_words_.count(lower) && !rejected_pairs_.count(lower) &&
+        !lower_to_idx_.count(lower) &&
+        lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos) {
+        std::string repair;
+        unsigned triples=0;
+        for(size_t i=0;i<lower.size();) {
+            size_t j=i+1;
+            while(j<lower.size() && lower[j]==lower[i]) ++j;
+            if(j-i>=3) {
+                ++triples;
+                if(j-i==3 && i>0 && j<lower.size() &&
+                   std::string("aeiou").find(lower[i])==std::string::npos) {
+                    auto shorter=lower; shorter.erase(i,1);
+                    if(lower_to_idx_.count(shorter)) repair=shorter;
+                }
+            }
+            i=j;
+        }
+        if(triples==1 && !repair.empty()) results.push_back({repair,0.f,false});
+    }
     return results;
 }
 

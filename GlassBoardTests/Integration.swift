@@ -2405,17 +2405,18 @@ extension Integration {
             }
             XCTFail("Expected manual suggestion "+word)
         }
-        let raw="electtroplating",target="electroplating"
-        doc.text="the ";board.textDidChange(nil)
-        try type(raw);try await waitFor(target)
-        XCTAssertTrue(board.testSuggestions.allSatisfy{!$0.autoApply})
-        try tap("space")
-        XCTAssertEqual(doc.text,"the "+raw+" ")
-        doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
-        try type(raw);try await waitFor(target)
-        let choice=try XCTUnwrap(board.testStrip.first{$0.currentTitle==target})
-        choice.sendActions(for:.touchUpInside)
-        XCTAssertEqual(doc.text,"the "+target+" ")
-        XCTAssertNil(LocalProfile(defaults).value.approvedFixes?[raw])
+        for (raw,target) in [("electtroplating","electroplating"),("connnectivity","connectivity")] {
+            doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
+            try type(raw);try await waitFor(target)
+            XCTAssertTrue(board.testSuggestions.allSatisfy{!$0.autoApply})
+            try tap("space")
+            XCTAssertEqual(doc.text,"the "+raw+" ")
+            doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
+            try type(raw);try await waitFor(target)
+            let choice=try XCTUnwrap(board.testStrip.first{$0.currentTitle==target})
+            choice.sendActions(for:.touchUpInside)
+            XCTAssertEqual(doc.text,"the "+target+" ")
+            XCTAssertNil(LocalProfile(defaults).value.approvedFixes?[raw])
+        }
     }
 }
