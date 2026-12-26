@@ -2312,6 +2312,10 @@ extension Integration {
             XCTAssertEqual(doc.text,prefix+raw,"before boundary \(i+1)")
             try tap("space")
             let good=doc.text==prefix+target+" "
+            if ["maket","pacel","sevice","bahi"].contains(raw) {
+                XCTAssertTrue(doc.text==prefix+raw+" " || good,
+                              "Ambiguous candidate must not silently change to an unrelated word: "+raw)
+            }
             if good {exact+=1}
             if mustMatch {
                 required+=1
@@ -2370,5 +2374,38 @@ extension Integration {
             XCTAssertEqual(doc.text,expected,"delete one Swift grapheme for \(value)")
         }
         print("SYNAPSE_CORPUS overlap \(samples.count) phrases \(delivered) replayed key deliveries; Unicode \(unicode.count) host-proxy grapheme deletions")
+    }
+}
+
+extension Integration {
+    func testMappedAndMissingIndexAutomaticCorrectionSafety() throws {
+        let missing=OfflineEngineWrapper(lexiconPath:"/nonexistent/synapse-qa-lexicon.tsv")
+        missing.setFlags(autocorrect:true,swipe:true,learning:true)
+        for word in ["form","then"] {
+            let candidates=missing.suggestSync(token:word,prevWord:"the")
+            XCTAssertFalse(candidates.isEmpty)
+            XCTAssertTrue(candidates.allSatisfy{!$0.autoApply},
+                          "Incomplete lexicon cannot authorise automatic edits")
+        }
+        let full=OfflineEngineWrapper()
+        for (context,word) in [("apk","abd"),("definitely","dint"),("the","form"),("and","then")] {
+            let first=try XCTUnwrap(full.suggestSync(token:word,prevWord:context).first)
+            XCTAssertEqual(first.word,word)
+            XCTAssertFalse(first.autoApply)
+        }
+        let ambiguous=full.suggestSync(token:"bahi")
+        XCTAssertEqual(ambiguous.first?.word,"bahi")
+        XCTAssertTrue(ambiguous.allSatisfy{!$0.autoApply})
+        XCTAssertTrue(ambiguous.contains{$0.word=="bhai"})
+        XCTAssertTrue(ambiguous.contains{$0.word=="abhi"})
+        for word in ["maket","pacel","sevice"] {
+            let first=try XCTUnwrap(full.suggestSync(token:word).first)
+            XCTAssertFalse(first.autoApply)
+        }
+        for (word,target) in [("tyoinh","typing"),("suoer","super")] {
+            let first=try XCTUnwrap(full.suggestSync(token:word).first)
+            XCTAssertEqual(first.word,target)
+            XCTAssertTrue(first.autoApply)
+        }
     }
 }

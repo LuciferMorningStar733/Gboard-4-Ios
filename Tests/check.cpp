@@ -9,8 +9,8 @@ using namespace std;
 int main(){
  Engine e;
  assert(e.load_lexicon_tsv("Shared/lexicon_en_in.tsv") && e.vocabulary_size()>=75000);
- for(auto sample:vector<vector<string>>{{"while","tssting","testing"},{"apk","abd","and"},{"apk","anf","and"},
-       {"no","lah","lag"},{"the","tweam","team"},{"pipeline","isny","isn't"},{"definitely","dint","don't"},
+ for(auto sample:vector<vector<string>>{{"while","tssting","testing"},{"apk","anf","and"},
+       {"no","lah","lag"},{"the","tweam","team"},{"pipeline","isny","isn't"},
        {"you","ahoudnt","shouldn't"},{"a","itnadrama","itna drama"},{"go","definetely","definitely"}}){
    for(auto limit:{1u,3u}){
      auto items=e.suggest(sample[1],sample[0],limit);
@@ -28,6 +28,28 @@ int main(){
      "ngl","btw","fyi","fr","wyd"}){
      auto a=e.suggest(word);
      assert(a.empty() || !a.front().auto_apply || a.front().word==word);
+ }
+ // Previously context silently rewrote valid lower-frequency words and
+ // abbreviations. Keep the exact literal and expose the alternative manually.
+ for(auto sample:vector<pair<string,string>>{{"apk","abd"},{"definitely","dint"},{"the","form"},{"the","then"},{"no","log"},{"the","teem"}}){
+   for(auto limit:{1u,3u}){
+     auto a=e.suggest(sample.second,sample.first,limit);
+     assert(!a.empty() && a[0].word==sample.second && !a[0].auto_apply);
+   }
+ }
+ // Competing equally plausible adjacent swaps in everyday Roman Hindi or
+ // technical identifiers. Preserve raw input when intent is not unique.
+ for(auto raw:{"bahi","kahna","samjah","khaan","lvlm"}){
+   auto a=e.suggest(raw,"",3);
+   assert(!a.empty() && a[0].word==raw && !a[0].auto_apply);
+ }
+ for(auto raw:{"maket","pacel","sevice"}){
+   auto a=e.suggest(raw,"",3);
+   assert(!a.empty() && !a[0].auto_apply);
+ }
+ for(auto pair:vector<pair<string,string>>{{"tyoinh","typing"},{"suoer","super"}}){
+   auto a=e.suggest(pair.first);
+   assert(!a.empty() && a[0].auto_apply && a[0].word==pair.second);
  }
  cout<<"Protected false edits 0/46"<<endl;
  assert(e.suggest("definetel","go").at(0).word=="definitely");
