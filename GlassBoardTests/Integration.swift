@@ -2409,3 +2409,131 @@ extension Integration {
         }
     }
 }
+
+extension Integration {
+    @MainActor func testProgressiveSwipeTimingAndRolloverRoutes() throws {
+        let spec=LayoutSpec.loadBundled(),keys=spec.keys(for:.letters)
+        let canvas=KeyboardCanvasView(spec:spec);canvas.swipeEnabled=true
+        let engine=OfflineEngineWrapper()
+        _=engine.suggestSync(token:"ready")
+        let corpus=["major","breakthrough","finally","offenders","are","whole","sentence","most","common","screen","wapas","vaise","waise","apps","dayum","idk","ngl","tbh","lol","lmao","bruh","fr","wyd","wbu","yaar","bhai","to","in","of","we","the","and"]
+        var gates=0,overlaps=0
+        for fast in [85.0,103,125,180,350] {
+            var top1=0,top3=0,nonempty=0,measures=[Double]()
+            for word in corpus {
+                let route=try word.map { ch in try XCTUnwrap(keys.first{$0.id=="char_"+String(ch)}) }
+                let centers=route.map{CGPoint(x:$0.cx,y:$0.cy)}
+                var raw=[CGPoint]()
+                // Preserve sparse 103ms established benchmark; progressively
+                // test sampled lines at varying nonuniform segment speed.
+                if fast==103 {
+                    raw=centers
+                    if raw.count==2 {raw.insert(CGPoint(x:(raw[0].x+raw[1].x)/2,y:(raw[0].y+raw[1].y)/2),at:1)}
+                } else {
+                    raw=[centers[0]]
+                    for (a,b) in zip(centers,centers.dropFirst()) {
+                        for fraction:CGFloat in [0.15,0.38,0.82,1] {
+                            raw.append(CGPoint(x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction))
+                        }
+                    }
+                }
+                let times=raw.indices.map { i in fast*pow(Double(i)/Double(max(1,raw.count-1)),1.31) }
+                let began=CACurrentMediaTime()
+                let ranked=engine.decodeSwipeSync(points:raw,durationMs:fast,times:fast==103 ? []:times,aspect:fast==103 ? 0:0.62)
+                measures.append((CACurrentMediaTime()-began)*1000)
+                if !ranked.isEmpty {nonempty+=1}
+                if ranked.first?.word.lowercased()==word {top1+=1}
+                if ranked.contains(where:{$0.word.lowercased()==word}) {top3+=1}
+                if fast==103 {XCTAssertEqual(ranked.first?.word.lowercased(),word,"Established exact sparse trace")}
+                // Gate must never mistake any overlapped finger path for a glide.
+                XCTAssertFalse(canvas.isSwipe(raw,durationMs:fast,multi:true,key:route[0],burst:true),word)
+                overlaps+=1
+                if canvas.isSwipe(raw,durationMs:fast,multi:false,key:route[0],burst:false){gates+=1}
+                print("SYNAPSE_PROGRESSIVE swipe duration=\(fast) word=\(word) first=\(ranked.first?.word ?? "<none>") top3=\(ranked.contains(where:{$0.word.lowercased()==word}))")
+            }
+            let ordered=measures.sorted()
+            print("SYNAPSE_PROGRESSIVE swipe summary ms=\(fast) top1=\(top1)/\(corpus.count) top3=\(top3)/\(corpus.count) nonempty=\(nonempty) decode p95=\(ordered[min(ordered.count-1,Int(Double(ordered.count)*0.95))]) ms")
+        }
+        // All fast paths under the minimum duration or nearly stationary
+        // traces must be rejected; no manufactured word from a single slip.
+        for key in keys.filter({$0.id.hasPrefix("char_")}) {
+            let a=CGPoint(x:key.cx,y:key.cy),b=CGPoint(x:key.cx+0.01,y:key.cy+0.005)
+            for ms in [20.0,35,50,64,85,125] {
+                XCTAssertFalse(canvas.isSwipe([a,b,a],durationMs:ms,multi:false,key:key,burst:true))
+                if ms<60 {XCTAssertTrue(engine.decodeSwipeSync(points:[a,b,a],durationMs:ms).isEmpty)}
+            }
+        }
+        let novel=["zplq","qmqzp","apzok","plqmx","xoqmp","zizox","pwmlq","bqpxo"]
+        for word in novel {
+            let raw=try word.map { ch -> CGPoint in let k=try XCTUnwrap(keys.first{$0.id=="char_"+String(ch)});return CGPoint(x:k.cx,y:k.cy) }
+            XCTAssertFalse(engine.decodeSwipeSync(points:raw,durationMs:500).contains{$0.word==word},"Unlearned raw trace leakage")
+        }
+        print("SYNAPSE_PROGRESSIVE routed \(gates)/160 standalone traces, blocked \(overlaps)/160 overlapping routes and 156 drift/short routes; 8 unknown traces protected from raw leak")
+    }
+
+    @MainActor func testProgressiveRapidMixedTapSwipeAndCancel() async throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let p=LocalProfile(defaults);p.value.correct=false;p.value.options.capitalize=false;p.value.options.period=false
+        let board=KeyboardViewController(),doc=Document(),spec=LayoutSpec.loadBundled()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
+        let letters=spec.keys(for:.letters),symbols=spec.keys(for:.symbols)
+        let points=try "hello".map { ch -> CGPoint in let k=try XCTUnwrap(letters.first{$0.id=="char_"+String(ch)});return CGPoint(x:k.cx,y:k.cy) }
+        let x=try XCTUnwrap(letters.first{$0.id=="char_x"})
+        let space=try XCTUnwrap(letters.first{$0.id=="space"})
+        let delete=try XCTUnwrap(letters.first{$0.id=="backspace"})
+        let mode=try XCTUnwrap(letters.first{$0.id=="mode_symbols"})
+        let two=try XCTUnwrap(symbols.first{$0.label=="2"})
+        let five=try XCTUnwrap(symbols.first{$0.label=="5"})
+        let percent=try XCTUnwrap(symbols.first{$0.label=="%"})
+        let abc=try XCTUnwrap(symbols.first{$0.id=="mode_letters"})
+        var count=0
+        func begin() {
+            doc.documentIdentifier=UUID();doc.text="start ";doc.right="";doc.acknowledge()
+            board.textDidChange(nil);board.testCanvas.page = .letters
+        }
+        func finish(_ expected:String)async throws {
+            for _ in 0..<250 {
+                if doc.text==expected {break}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTAssertEqual(doc.text,expected)
+            count+=1
+            // A late decoder completion must not duplicate a committed word.
+            try await Task.sleep(nanoseconds:20_000_000)
+            XCTAssertEqual(doc.text,expected)
+        }
+        for index in 0..<8 {
+            begin()
+            board.canvasDidCommitSwipe(points:points,durationMs:125)
+            board.canvasDidCommitSwipe(points:points,durationMs:125)
+            board.canvasDidTapKey(space);board.canvasDidTapKey(x)
+            try await finish("start hello hello x")
+            begin()
+            board.canvasDidCommitSwipe(points:points,durationMs:125)
+            board.canvasDidTapKey(delete);board.canvasDidTapKey(x)
+            try await finish("start x")
+            begin()
+            board.canvasDidCommitSwipe(points:[],durationMs:100)
+            board.canvasDidTapKey(x)
+            try await finish("start x")
+            begin()
+            board.canvasDidCommitSwipe(points:points,durationMs:125)
+            board.canvasDidTapKey(space);board.canvasDidTapKey(mode)
+            board.canvasDidTapKey(two);board.canvasDidTapKey(five);board.canvasDidTapKey(percent)
+            board.canvasDidTapKey(abc);board.canvasDidTapKey(space);board.canvasDidTapKey(x)
+            try await finish("start hello 25% x")
+            begin()
+            board.canvasDidCommitSwipe(points:points,durationMs:125)
+            board.canvasDidRequestRepeatBackspace();board.canvasDidTapKey(x)
+            // Rotate app/document identity before queued operations run.
+            doc.documentIdentifier=UUID();doc.text="fresh field \(index)";board.textDidChange(nil)
+            board.waitForTestEngine()
+            try await Task.sleep(nanoseconds:80_000_000)
+            XCTAssertEqual(doc.text,"fresh field \(index)")
+            count+=1
+        }
+        print("SYNAPSE_PROGRESSIVE \(count) mixed gesture/tap/symbol/delete/field cancellation scenarios, with no late duplicate after each completed batch")
+    }
+}
