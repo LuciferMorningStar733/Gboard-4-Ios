@@ -1,4 +1,4 @@
-name: Gboard independent hard 11: words, pace and swipe transitions
+name: Gboard independent hard 11 words pace and swipe transitions
 on:
   push:
     branches: ['qa/gboard-android-hard11']
