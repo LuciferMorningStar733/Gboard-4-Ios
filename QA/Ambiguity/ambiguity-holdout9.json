@@ -1,0 +1,2768 @@
+{
+  "info": "Independent #9 after frozen ambiguity candidate bdaf746; fresh synthetic clear contextual typos, intentionally uncertain alternatives (raw retained preferred, not counted as mandatory exact), protected uncommon words and slang/identifiers, fixed pace offsets. No personal data or candidate-generated examples.",
+  "corrections": [
+    [
+      "the annual ",
+      "budjet",
+      "budget",
+      true
+    ],
+    [
+      "please ",
+      "confrm",
+      "confirm",
+      true
+    ],
+    [
+      "the final ",
+      "aproval",
+      "approval",
+      true
+    ],
+    [
+      "a smooth ",
+      "transiton",
+      "transition",
+      true
+    ],
+    [
+      "an urgent ",
+      "notifcation",
+      "notification",
+      true
+    ],
+    [
+      "the train ",
+      "deparure",
+      "departure",
+      true
+    ],
+    [
+      "the current ",
+      "situaton",
+      "situation",
+      true
+    ],
+    [
+      "the invoice ",
+      "refrence",
+      "reference",
+      true
+    ],
+    [
+      "a necessary ",
+      "precautionn",
+      "precaution",
+      true
+    ],
+    [
+      "a reliable ",
+      "conection",
+      "connection",
+      true
+    ],
+    [
+      "an unexpected ",
+      "interuption",
+      "interruption",
+      true
+    ],
+    [
+      "some useful ",
+      "informtion",
+      "information",
+      true
+    ],
+    [
+      "the weekly ",
+      "sumary",
+      "summary",
+      true
+    ],
+    [
+      "the correct ",
+      "adresss",
+      "address",
+      true
+    ],
+    [
+      "the exact ",
+      "dimentions",
+      "dimensions",
+      true
+    ],
+    [
+      "the printed ",
+      "intructions",
+      "instructions",
+      true
+    ],
+    [
+      "please ",
+      "recomend",
+      "recommend",
+      true
+    ],
+    [
+      "the delivery ",
+      "estimete",
+      "estimate",
+      true
+    ],
+    [
+      "the event ",
+      "schedul",
+      "schedule",
+      true
+    ],
+    [
+      "the room ",
+      "ventlation",
+      "ventilation",
+      true
+    ],
+    [
+      "a permanent ",
+      "soluton",
+      "solution",
+      true
+    ],
+    [
+      "the electric ",
+      "insulaton",
+      "insulation",
+      true
+    ],
+    [
+      "the final ",
+      "inspecion",
+      "inspection",
+      true
+    ],
+    [
+      "the official ",
+      "documnt",
+      "document",
+      true
+    ],
+    [
+      "the new ",
+      "subscrption",
+      "subscription",
+      true
+    ],
+    [
+      "our monthly ",
+      "expendture",
+      "expenditure",
+      true
+    ],
+    [
+      "the local ",
+      "distribtor",
+      "distributor",
+      true
+    ],
+    [
+      "the package ",
+      "contnts",
+      "contents",
+      true
+    ],
+    [
+      "an actual ",
+      "observaton",
+      "observation",
+      true
+    ],
+    [
+      "the file ",
+      "permssion",
+      "permission",
+      true
+    ],
+    [
+      "it was ",
+      "stiled",
+      "stiled",
+      false
+    ],
+    [
+      "we saw ",
+      "platedd",
+      "platedd",
+      false
+    ],
+    [
+      "a certain ",
+      "praced",
+      "praced",
+      false
+    ],
+    [
+      "the old ",
+      "caft",
+      "caft",
+      false
+    ],
+    [
+      "the new ",
+      "caterg",
+      "caterg",
+      false
+    ],
+    [
+      "it looks ",
+      "shaterd",
+      "shaterd",
+      false
+    ],
+    [
+      "a small ",
+      "drame",
+      "drame",
+      false
+    ],
+    [
+      "we need ",
+      "moter",
+      "moter",
+      false
+    ],
+    [
+      "the usual ",
+      "collar",
+      "collar",
+      false
+    ],
+    [
+      "a local ",
+      "vender",
+      "vender",
+      false
+    ],
+    [
+      "they found ",
+      "clasped",
+      "clasped",
+      false
+    ],
+    [
+      "the report ",
+      "clary",
+      "clary",
+      false
+    ],
+    [
+      "the old ",
+      "famly",
+      "famly",
+      false
+    ],
+    [
+      "the next ",
+      "reson",
+      "reson",
+      false
+    ],
+    [
+      "the tools ",
+      "polsh",
+      "polsh",
+      false
+    ],
+    [
+      "the final ",
+      "vased",
+      "vased",
+      false
+    ],
+    [
+      "the ",
+      "aeration",
+      "aeration",
+      true
+    ],
+    [
+      "the ",
+      "cogency",
+      "cogency",
+      true
+    ],
+    [
+      "a ",
+      "parapet",
+      "parapet",
+      true
+    ],
+    [
+      "the ",
+      "tessellation",
+      "tessellation",
+      true
+    ],
+    [
+      "the ",
+      "inflection",
+      "inflection",
+      true
+    ],
+    [
+      "the ",
+      "haemoglobin",
+      "haemoglobin",
+      true
+    ],
+    [
+      "the ",
+      "carburettor",
+      "carburettor",
+      true
+    ],
+    [
+      "the ",
+      "jewellery",
+      "jewellery",
+      true
+    ],
+    [
+      "the ",
+      "manoeuvring",
+      "manoeuvring",
+      true
+    ],
+    [
+      "the ",
+      "enrolment",
+      "enrolment",
+      true
+    ],
+    [
+      "the ",
+      "favourable",
+      "favourable",
+      true
+    ],
+    [
+      "the ",
+      "estoppel",
+      "estoppel",
+      true
+    ],
+    [
+      "an ",
+      "anastomosis",
+      "anastomosis",
+      true
+    ],
+    [
+      "the ",
+      "cholecystitis",
+      "cholecystitis",
+      true
+    ],
+    [
+      "a ",
+      "sphygmometer",
+      "sphygmometer",
+      true
+    ],
+    [
+      "the ",
+      "serpentine",
+      "serpentine",
+      true
+    ],
+    [
+      "a ",
+      "photodiode",
+      "photodiode",
+      true
+    ],
+    [
+      "the ",
+      "potentiometer",
+      "potentiometer",
+      true
+    ],
+    [
+      "the ",
+      "oscillogram",
+      "oscillogram",
+      true
+    ],
+    [
+      "the ",
+      "crystallography",
+      "crystallography",
+      true
+    ],
+    [
+      "the ",
+      "lithography",
+      "lithography",
+      true
+    ],
+    [
+      "an ",
+      "eigenvector",
+      "eigenvector",
+      true
+    ],
+    [
+      "a ",
+      "bijection",
+      "bijection",
+      true
+    ],
+    [
+      "a ",
+      "mutex",
+      "mutex",
+      true
+    ],
+    [
+      "the ",
+      "protobuf",
+      "protobuf",
+      true
+    ],
+    [
+      "the ",
+      "webhook",
+      "webhook",
+      true
+    ],
+    [
+      "the ",
+      "bitmask",
+      "bitmask",
+      true
+    ],
+    [
+      "the ",
+      "telemetry",
+      "telemetry",
+      true
+    ],
+    [
+      "team ",
+      "norvellan",
+      "norvellan",
+      true
+    ],
+    [
+      "client ",
+      "veldrick",
+      "veldrick",
+      true
+    ],
+    [
+      "please ",
+      "bhoolna",
+      "bhoolna",
+      true
+    ],
+    [
+      "haan ",
+      "bilkul",
+      "bilkul",
+      true
+    ],
+    [
+      "kal ",
+      "milenge",
+      "milenge",
+      true
+    ],
+    [
+      "abhi ",
+      "rukna",
+      "rukna",
+      true
+    ],
+    [
+      "yaar ",
+      "sunn",
+      "sunn",
+      true
+    ],
+    [
+      "bro ",
+      "ngl",
+      "ngl",
+      true
+    ],
+    [
+      "lol ",
+      "bruh",
+      "bruh",
+      true
+    ],
+    [
+      "the ",
+      "tbh",
+      "tbh",
+      true
+    ],
+    [
+      "please ",
+      "idk",
+      "idk",
+      true
+    ],
+    [
+      "the ",
+      "qa_067",
+      "qa_067",
+      true
+    ],
+    [
+      "use ",
+      "rfc_9325",
+      "rfc_9325",
+      true
+    ],
+    [
+      "the ",
+      "16a",
+      "16a",
+      true
+    ],
+    [
+      "the ",
+      "3bhk",
+      "3bhk",
+      true
+    ],
+    [
+      "the ",
+      "x86",
+      "x86",
+      true
+    ],
+    [
+      "the ",
+      "v9alpha",
+      "v9alpha",
+      true
+    ],
+    [
+      "the ",
+      "r2d2",
+      "r2d2",
+      true
+    ],
+    [
+      "the ",
+      "s3",
+      "s3",
+      true
+    ],
+    [
+      "the ",
+      "mcb",
+      "mcb",
+      true
+    ],
+    [
+      "the ",
+      "pd65",
+      "pd65",
+      true
+    ],
+    [
+      "the ",
+      "i2c",
+      "i2c",
+      true
+    ]
+  ],
+  "metadata": [
+    {
+      "case": 1,
+      "category": "clear",
+      "raw_length": 6
+    },
+    {
+      "case": 2,
+      "category": "clear",
+      "raw_length": 6
+    },
+    {
+      "case": 3,
+      "category": "clear",
+      "raw_length": 7
+    },
+    {
+      "case": 4,
+      "category": "clear",
+      "raw_length": 9
+    },
+    {
+      "case": 5,
+      "category": "clear",
+      "raw_length": 11
+    },
+    {
+      "case": 6,
+      "category": "clear",
+      "raw_length": 8
+    },
+    {
+      "case": 7,
+      "category": "clear",
+      "raw_length": 8
+    },
+    {
+      "case": 8,
+      "category": "clear",
+      "raw_length": 8
+    },
+    {
+      "case": 9,
+      "category": "clear",
+      "raw_length": 11
+    },
+    {
+      "case": 10,
+      "category": "clear",
+      "raw_length": 9
+    },
+    {
+      "case": 11,
+      "category": "clear",
+      "raw_length": 11
+    },
+    {
+      "case": 12,
+      "category": "clear",
+      "raw_length": 10
+    },
+    {
+      "case": 13,
+      "category": "clear",
+      "raw_length": 6
+    },
+    {
+      "case": 14,
+      "category": "clear",
+      "raw_length": 7
+    },
+    {
+      "case": 15,
+      "category": "clear",
+      "raw_length": 10
+    },
+    {
+      "case": 16,
+      "category": "clear",
+      "raw_length": 11
+    },
+    {
+      "case": 17,
+      "category": "clear",
+      "raw_length": 8
+    },
+    {
+      "case": 18,
+      "category": "clear",
+      "raw_length": 8
+    },
+    {
+      "case": 19,
+      "category": "clear",
+      "raw_length": 7
+    },
+    {
+      "case": 20,
+      "category": "clear",
+      "raw_length": 10
+    },
+    {
+      "case": 21,
+      "category": "clear",
+      "raw_length": 7
+    },
+    {
+      "case": 22,
+      "category": "clear",
+      "raw_length": 9
+    },
+    {
+      "case": 23,
+      "category": "clear",
+      "raw_length": 9
+    },
+    {
+      "case": 24,
+      "category": "clear",
+      "raw_length": 7
+    },
+    {
+      "case": 25,
+      "category": "clear",
+      "raw_length": 11
+    },
+    {
+      "case": 26,
+      "category": "clear",
+      "raw_length": 10
+    },
+    {
+      "case": 27,
+      "category": "clear",
+      "raw_length": 10
+    },
+    {
+      "case": 28,
+      "category": "clear",
+      "raw_length": 7
+    },
+    {
+      "case": 29,
+      "category": "clear",
+      "raw_length": 10
+    },
+    {
+      "case": 30,
+      "category": "clear",
+      "raw_length": 9
+    },
+    {
+      "case": 31,
+      "category": "ambiguous-manual",
+      "raw_length": 6
+    },
+    {
+      "case": 32,
+      "category": "ambiguous-manual",
+      "raw_length": 7
+    },
+    {
+      "case": 33,
+      "category": "ambiguous-manual",
+      "raw_length": 6
+    },
+    {
+      "case": 34,
+      "category": "ambiguous-manual",
+      "raw_length": 4
+    },
+    {
+      "case": 35,
+      "category": "ambiguous-manual",
+      "raw_length": 6
+    },
+    {
+      "case": 36,
+      "category": "ambiguous-manual",
+      "raw_length": 7
+    },
+    {
+      "case": 37,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 38,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 39,
+      "category": "ambiguous-manual",
+      "raw_length": 6
+    },
+    {
+      "case": 40,
+      "category": "ambiguous-manual",
+      "raw_length": 6
+    },
+    {
+      "case": 41,
+      "category": "ambiguous-manual",
+      "raw_length": 7
+    },
+    {
+      "case": 42,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 43,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 44,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 45,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 46,
+      "category": "ambiguous-manual",
+      "raw_length": 5
+    },
+    {
+      "case": 47,
+      "category": "protected",
+      "raw_length": 8
+    },
+    {
+      "case": 48,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 49,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 50,
+      "category": "protected",
+      "raw_length": 12
+    },
+    {
+      "case": 51,
+      "category": "protected",
+      "raw_length": 10
+    },
+    {
+      "case": 52,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 53,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 54,
+      "category": "protected",
+      "raw_length": 9
+    },
+    {
+      "case": 55,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 56,
+      "category": "protected",
+      "raw_length": 9
+    },
+    {
+      "case": 57,
+      "category": "protected",
+      "raw_length": 10
+    },
+    {
+      "case": 58,
+      "category": "protected",
+      "raw_length": 8
+    },
+    {
+      "case": 59,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 60,
+      "category": "protected",
+      "raw_length": 13
+    },
+    {
+      "case": 61,
+      "category": "protected",
+      "raw_length": 12
+    },
+    {
+      "case": 62,
+      "category": "protected",
+      "raw_length": 10
+    },
+    {
+      "case": 63,
+      "category": "protected",
+      "raw_length": 10
+    },
+    {
+      "case": 64,
+      "category": "protected",
+      "raw_length": 13
+    },
+    {
+      "case": 65,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 66,
+      "category": "protected",
+      "raw_length": 15
+    },
+    {
+      "case": 67,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 68,
+      "category": "protected",
+      "raw_length": 11
+    },
+    {
+      "case": 69,
+      "category": "protected",
+      "raw_length": 9
+    },
+    {
+      "case": 70,
+      "category": "protected",
+      "raw_length": 5
+    },
+    {
+      "case": 71,
+      "category": "protected",
+      "raw_length": 8
+    },
+    {
+      "case": 72,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 73,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 74,
+      "category": "protected",
+      "raw_length": 9
+    },
+    {
+      "case": 75,
+      "category": "protected",
+      "raw_length": 9
+    },
+    {
+      "case": 76,
+      "category": "protected",
+      "raw_length": 8
+    },
+    {
+      "case": 77,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 78,
+      "category": "protected",
+      "raw_length": 6
+    },
+    {
+      "case": 79,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 80,
+      "category": "protected",
+      "raw_length": 5
+    },
+    {
+      "case": 81,
+      "category": "protected",
+      "raw_length": 4
+    },
+    {
+      "case": 82,
+      "category": "protected",
+      "raw_length": 3
+    },
+    {
+      "case": 83,
+      "category": "protected",
+      "raw_length": 4
+    },
+    {
+      "case": 84,
+      "category": "protected",
+      "raw_length": 3
+    },
+    {
+      "case": 85,
+      "category": "protected",
+      "raw_length": 3
+    },
+    {
+      "case": 86,
+      "category": "protected",
+      "raw_length": 6
+    },
+    {
+      "case": 87,
+      "category": "protected",
+      "raw_length": 8
+    },
+    {
+      "case": 88,
+      "category": "protected",
+      "raw_length": 3
+    },
+    {
+      "case": 89,
+      "category": "protected",
+      "raw_length": 4
+    },
+    {
+      "case": 90,
+      "category": "protected",
+      "raw_length": 3
+    },
+    {
+      "case": 91,
+      "category": "protected",
+      "raw_length": 7
+    },
+    {
+      "case": 92,
+      "category": "protected",
+      "raw_length": 4
+    },
+    {
+      "case": 93,
+      "category": "protected",
+      "raw_length": 2
+    },
+    {
+      "case": 94,
+      "category": "protected",
+      "raw_length": 3
+    },
+    {
+      "case": 95,
+      "category": "protected",
+      "raw_length": 4
+    },
+    {
+      "case": 96,
+      "category": "protected",
+      "raw_length": 3
+    }
+  ],
+  "speed": {
+    "schedule": {
+      "seed": 260093,
+      "intervals_ms": [
+        60,
+        70,
+        110,
+        180,
+        247
+      ],
+      "mean_ms": 133.4,
+      "ideal_wpm": 89.955,
+      "hold_ms": 22,
+      "rotate_by_case_index": true,
+      "offset_scale": "visible key width/height",
+      "mode_and_shift_offsets": [
+        0,
+        0
+      ]
+    },
+    "literals": [
+      {
+        "id": "L1",
+        "raw": "the calibration engineer checks the photodiode and the oscillogram before the telemetry report goes to the team",
+        "expected": "the calibration engineer checks the photodiode and the oscillogram before the telemetry report goes to the team",
+        "required": true,
+        "offsets": [
+          [
+            -0.076,
+            0.374
+          ],
+          [
+            0.102,
+            0.054
+          ],
+          [
+            -0.008,
+            0.046
+          ],
+          [
+            -0.093,
+            -0.041
+          ],
+          [
+            -0.135,
+            -0.108
+          ],
+          [
+            -0.083,
+            -0.007
+          ],
+          [
+            0.015,
+            0.192
+          ],
+          [
+            0.429,
+            -0.003
+          ],
+          [
+            0.109,
+            -0.03
+          ],
+          [
+            0.024,
+            -0.022
+          ],
+          [
+            -0.028,
+            -0.153
+          ],
+          [
+            0.056,
+            0.194
+          ],
+          [
+            0.126,
+            -0.034
+          ],
+          [
+            -0.026,
+            -0.041
+          ],
+          [
+            -0.379,
+            -0.195
+          ],
+          [
+            -0.022,
+            0.138
+          ],
+          [
+            0.029,
+            0.153
+          ],
+          [
+            0.167,
+            -0.055
+          ],
+          [
+            0.016,
+            -0.046
+          ],
+          [
+            -0.204,
+            -0.126
+          ],
+          [
+            -0.047,
+            -0.16
+          ],
+          [
+            0.185,
+            0.391
+          ],
+          [
+            0.041,
+            0.177
+          ],
+          [
+            0.029,
+            0.042
+          ],
+          [
+            0.06,
+            -0.094
+          ],
+          [
+            -0.09,
+            0.145
+          ],
+          [
+            -0.072,
+            0.174
+          ],
+          [
+            -0.206,
+            0.205
+          ],
+          [
+            0.172,
+            0.422
+          ],
+          [
+            -0.057,
+            -0.195
+          ],
+          [
+            0.131,
+            -0.056
+          ],
+          [
+            -0.019,
+            0.04
+          ],
+          [
+            0.086,
+            0.201
+          ],
+          [
+            -0.17,
+            0.058
+          ],
+          [
+            0.008,
+            -0.212
+          ],
+          [
+            0.022,
+            -0.4
+          ],
+          [
+            0.111,
+            0.102
+          ],
+          [
+            0.029,
+            0.087
+          ],
+          [
+            0.066,
+            0.153
+          ],
+          [
+            0.16,
+            0.119
+          ],
+          [
+            0.008,
+            0.163
+          ],
+          [
+            0.018,
+            0.096
+          ],
+          [
+            0.425,
+            -0.017
+          ],
+          [
+            0.004,
+            0.095
+          ],
+          [
+            0.17,
+            0.07
+          ],
+          [
+            -0.092,
+            -0.052
+          ],
+          [
+            -0.095,
+            0.024
+          ],
+          [
+            -0.095,
+            -0.054
+          ],
+          [
+            -0.079,
+            -0.004
+          ],
+          [
+            -0.396,
+            0.159
+          ],
+          [
+            -0.191,
+            0.153
+          ],
+          [
+            -0.108,
+            0.005
+          ],
+          [
+            -0.044,
+            0.041
+          ],
+          [
+            -0.118,
+            0.145
+          ],
+          [
+            0.055,
+            -0.216
+          ],
+          [
+            0.018,
+            0.1
+          ],
+          [
+            0.392,
+            0.121
+          ],
+          [
+            -0.031,
+            -0.13
+          ],
+          [
+            0.037,
+            -0.069
+          ],
+          [
+            -0.192,
+            0.17
+          ],
+          [
+            -0.175,
+            -0.138
+          ],
+          [
+            0.15,
+            0.059
+          ],
+          [
+            -0.223,
+            0.168
+          ],
+          [
+            0.212,
+            -0.426
+          ],
+          [
+            0.139,
+            0.009
+          ],
+          [
+            0.03,
+            -0.034
+          ],
+          [
+            0.022,
+            0.142
+          ],
+          [
+            0.051,
+            -0.147
+          ],
+          [
+            0.253,
+            0
+          ],
+          [
+            0.029,
+            0.149
+          ],
+          [
+            0.402,
+            -0.045
+          ],
+          [
+            -0.023,
+            0.044
+          ],
+          [
+            0.058,
+            -0.023
+          ],
+          [
+            0.046,
+            -0.106
+          ],
+          [
+            -0.001,
+            -0.195
+          ],
+          [
+            0.152,
+            0.16
+          ],
+          [
+            0.055,
+            0.058
+          ],
+          [
+            0.397,
+            0.052
+          ],
+          [
+            0.06,
+            -0.211
+          ],
+          [
+            0.005,
+            0.056
+          ],
+          [
+            0.176,
+            0.14
+          ],
+          [
+            -0.103,
+            0.042
+          ],
+          [
+            -0.029,
+            0.175
+          ],
+          [
+            -0.184,
+            0.041
+          ],
+          [
+            0.407,
+            0.095
+          ],
+          [
+            0.055,
+            -0.137
+          ],
+          [
+            0.24,
+            0.134
+          ],
+          [
+            -0.014,
+            -0.067
+          ],
+          [
+            0.179,
+            -0.077
+          ],
+          [
+            0.22,
+            0.034
+          ],
+          [
+            0.165,
+            -0.015
+          ],
+          [
+            -0.411,
+            0.042
+          ],
+          [
+            0.048,
+            0.006
+          ],
+          [
+            -0.038,
+            -0.027
+          ],
+          [
+            -0.159,
+            -0.046
+          ],
+          [
+            -0.003,
+            0.008
+          ],
+          [
+            0.097,
+            0.002
+          ],
+          [
+            0.021,
+            0.064
+          ],
+          [
+            0.407,
+            0.094
+          ],
+          [
+            -0.186,
+            -0.051
+          ],
+          [
+            -0.081,
+            0.004
+          ],
+          [
+            0.085,
+            -0.007
+          ],
+          [
+            -0.012,
+            -0.185
+          ],
+          [
+            -0.229,
+            -0.139
+          ],
+          [
+            0.029,
+            -0.141
+          ],
+          [
+            0.425,
+            0.005
+          ],
+          [
+            0.193,
+            -0.074
+          ],
+          [
+            -0.035,
+            -0.037
+          ],
+          [
+            -0.049,
+            -0.021
+          ],
+          [
+            -0.005,
+            -0.069
+          ],
+          [
+            0.005,
+            0.163
+          ]
+        ]
+      },
+      {
+        "id": "L2",
+        "raw": "qa_067: verify 16A sockets at ₹1,480; allow 5% spare and preserve demo+qa@example.org exactly",
+        "expected": "qa_067: verify 16A sockets at ₹1,480; allow 5% spare and preserve demo+qa@example.org exactly",
+        "required": true,
+        "offsets": [
+          [
+            0.13,
+            0.384
+          ],
+          [
+            0.122,
+            0.053
+          ],
+          [
+            -0.15,
+            0.17
+          ],
+          [
+            0.172,
+            0.001
+          ],
+          [
+            0.046,
+            0.037
+          ],
+          [
+            0.067,
+            0.19
+          ],
+          [
+            0.051,
+            0.073
+          ],
+          [
+            -0.099,
+            -0.424
+          ],
+          [
+            0.125,
+            0.109
+          ],
+          [
+            -0.083,
+            -0.162
+          ],
+          [
+            0.224,
+            -0.124
+          ],
+          [
+            0.079,
+            0.115
+          ],
+          [
+            -0.198,
+            0.01
+          ],
+          [
+            -0.138,
+            0.116
+          ],
+          [
+            0.042,
+            -0.389
+          ],
+          [
+            0.049,
+            -0.178
+          ],
+          [
+            0.187,
+            -0.004
+          ],
+          [
+            -0.08,
+            0.111
+          ],
+          [
+            -0.176,
+            -0.188
+          ],
+          [
+            -0.024,
+            -0.142
+          ],
+          [
+            -0.185,
+            0.038
+          ],
+          [
+            -0.183,
+            0.429
+          ],
+          [
+            -0.097,
+            0.095
+          ],
+          [
+            -0.006,
+            0.043
+          ],
+          [
+            0.046,
+            -0.06
+          ],
+          [
+            -0.18,
+            -0.105
+          ],
+          [
+            -0.059,
+            -0.099
+          ],
+          [
+            0.132,
+            -0.154
+          ],
+          [
+            -0.127,
+            0.405
+          ],
+          [
+            0.039,
+            -0.018
+          ],
+          [
+            0.005,
+            0.126
+          ],
+          [
+            0.074,
+            0.186
+          ],
+          [
+            -0.148,
+            0.083
+          ],
+          [
+            0.013,
+            0.029
+          ],
+          [
+            -0.005,
+            -0.037
+          ],
+          [
+            -0.376,
+            0.091
+          ],
+          [
+            -0.043,
+            0.076
+          ],
+          [
+            0.186,
+            -0.058
+          ],
+          [
+            0.089,
+            -0.18
+          ],
+          [
+            0.175,
+            0.018
+          ],
+          [
+            0.257,
+            0.166
+          ],
+          [
+            -0.11,
+            0.075
+          ],
+          [
+            0.084,
+            -0.427
+          ],
+          [
+            0.001,
+            0.053
+          ],
+          [
+            0.066,
+            -0.206
+          ],
+          [
+            0.023,
+            0.11
+          ],
+          [
+            -0.007,
+            0.183
+          ],
+          [
+            -0.067,
+            0.094
+          ],
+          [
+            -0.098,
+            -0.153
+          ],
+          [
+            -0.392,
+            -0.07
+          ],
+          [
+            0.091,
+            0.199
+          ],
+          [
+            0.147,
+            0.046
+          ],
+          [
+            -0.019,
+            0.007
+          ],
+          [
+            -0.015,
+            -0.072
+          ],
+          [
+            -0.011,
+            -0.088
+          ],
+          [
+            -0.013,
+            0.08
+          ],
+          [
+            -0.41,
+            -0.207
+          ],
+          [
+            0.137,
+            0.173
+          ],
+          [
+            -0.138,
+            0.184
+          ],
+          [
+            0.134,
+            0.17
+          ],
+          [
+            -0.009,
+            -0.096
+          ],
+          [
+            0.07,
+            0.068
+          ],
+          [
+            -0.074,
+            0.001
+          ],
+          [
+            -0.39,
+            -0.087
+          ],
+          [
+            0.147,
+            0.005
+          ],
+          [
+            0.223,
+            -0.093
+          ],
+          [
+            -0.257,
+            -0.002
+          ],
+          [
+            0.17,
+            0.105
+          ],
+          [
+            0.019,
+            -0.046
+          ],
+          [
+            -0.015,
+            0.141
+          ],
+          [
+            0.084,
+            -0.428
+          ],
+          [
+            -0.039,
+            -0.02
+          ],
+          [
+            0.117,
+            0.07
+          ],
+          [
+            0.075,
+            0.149
+          ],
+          [
+            -0.119,
+            0.02
+          ],
+          [
+            0.064,
+            -0.259
+          ],
+          [
+            0.205,
+            0.075
+          ],
+          [
+            -0.406,
+            -0.043
+          ],
+          [
+            0.007,
+            -0.153
+          ],
+          [
+            -0.135,
+            0.07
+          ],
+          [
+            0.127,
+            0.043
+          ],
+          [
+            -0.258,
+            -0.026
+          ],
+          [
+            -0.117,
+            0.008
+          ],
+          [
+            -0.006,
+            0.063
+          ],
+          [
+            0.104,
+            -0.428
+          ],
+          [
+            0.222,
+            -0.103
+          ],
+          [
+            -0.036,
+            0
+          ],
+          [
+            0.02,
+            -0.098
+          ],
+          [
+            0.224,
+            0.007
+          ],
+          [
+            0.086,
+            0.195
+          ],
+          [
+            0.122,
+            -0.082
+          ],
+          [
+            0.131,
+            0.398
+          ],
+          [
+            -0.131,
+            0.131
+          ]
+        ]
+      }
+    ],
+    "corrections": [
+      {
+        "id": "C1",
+        "raw": "please confrm the deparure time and the final aproval before the team starts the weekly planning session ",
+        "expected": "please confirm the departure time and the final approval before the team starts the weekly planning session ",
+        "required": true,
+        "offsets": [
+          [
+            0.055,
+            -0.401
+          ],
+          [
+            0.127,
+            0.208
+          ],
+          [
+            0.043,
+            0.022
+          ],
+          [
+            -0.005,
+            0.043
+          ],
+          [
+            -0.057,
+            0.027
+          ],
+          [
+            -0.131,
+            -0.072
+          ],
+          [
+            -0.06,
+            0.119
+          ],
+          [
+            -0.383,
+            0.072
+          ],
+          [
+            0.176,
+            -0.17
+          ],
+          [
+            0.009,
+            0.101
+          ],
+          [
+            -0.019,
+            -0.086
+          ],
+          [
+            0.23,
+            -0.217
+          ],
+          [
+            0.034,
+            -0.236
+          ],
+          [
+            0.075,
+            -0.262
+          ],
+          [
+            -0.083,
+            -0.423
+          ],
+          [
+            0.079,
+            0.063
+          ],
+          [
+            0.017,
+            0.16
+          ],
+          [
+            0.11,
+            0.171
+          ],
+          [
+            -0.158,
+            -0.018
+          ],
+          [
+            -0.227,
+            -0.196
+          ],
+          [
+            0.069,
+            -0.096
+          ],
+          [
+            -0.065,
+            0.398
+          ],
+          [
+            0.256,
+            -0.23
+          ],
+          [
+            0.017,
+            -0.152
+          ],
+          [
+            -0.158,
+            0.02
+          ],
+          [
+            0.022,
+            -0.04
+          ],
+          [
+            -0.058,
+            -0.189
+          ],
+          [
+            0.131,
+            0.032
+          ],
+          [
+            0.06,
+            -0.38
+          ],
+          [
+            -0.007,
+            -0.172
+          ],
+          [
+            -0.134,
+            -0.046
+          ],
+          [
+            -0.028,
+            -0.105
+          ],
+          [
+            -0.004,
+            -0.184
+          ],
+          [
+            -0.118,
+            0.024
+          ],
+          [
+            0.061,
+            -0.025
+          ],
+          [
+            0.394,
+            0.01
+          ],
+          [
+            0.021,
+            -0.147
+          ],
+          [
+            -0.048,
+            0.081
+          ],
+          [
+            0.018,
+            0.126
+          ],
+          [
+            0.029,
+            -0.165
+          ],
+          [
+            -0.148,
+            0.004
+          ],
+          [
+            -0.107,
+            0.125
+          ],
+          [
+            -0.079,
+            0.386
+          ],
+          [
+            -0.253,
+            0.037
+          ],
+          [
+            -0.022,
+            -0.233
+          ],
+          [
+            -0.086,
+            0.121
+          ],
+          [
+            0.172,
+            0.103
+          ],
+          [
+            0.122,
+            0.129
+          ],
+          [
+            -0.123,
+            -0.003
+          ],
+          [
+            -0.215,
+            -0.413
+          ],
+          [
+            0.258,
+            0.125
+          ],
+          [
+            0.035,
+            0.026
+          ],
+          [
+            0.158,
+            -0.083
+          ],
+          [
+            -0.002,
+            -0.076
+          ],
+          [
+            -0.038,
+            -0.082
+          ],
+          [
+            -0.234,
+            -0.034
+          ],
+          [
+            -0.012,
+            0.424
+          ],
+          [
+            0.019,
+            -0.09
+          ],
+          [
+            0.034,
+            0.082
+          ],
+          [
+            0.136,
+            -0.068
+          ],
+          [
+            -0.011,
+            -0.081
+          ],
+          [
+            0.148,
+            -0.063
+          ],
+          [
+            -0.053,
+            -0.029
+          ],
+          [
+            -0.406,
+            0.059
+          ],
+          [
+            -0.127,
+            0.145
+          ],
+          [
+            0.126,
+            0.075
+          ],
+          [
+            -0.009,
+            -0.034
+          ],
+          [
+            -0.076,
+            0.042
+          ],
+          [
+            0.038,
+            0.033
+          ],
+          [
+            0.029,
+            0.002
+          ],
+          [
+            -0.142,
+            0.42
+          ],
+          [
+            0.012,
+            -0.112
+          ],
+          [
+            0.203,
+            -0.056
+          ],
+          [
+            0.113,
+            0.086
+          ],
+          [
+            -0.099,
+            -0.06
+          ],
+          [
+            -0.071,
+            -0.077
+          ],
+          [
+            -0.021,
+            -0.178
+          ],
+          [
+            -0.411,
+            -0.171
+          ],
+          [
+            0.023,
+            -0.147
+          ],
+          [
+            -0.061,
+            0.21
+          ],
+          [
+            -0.058,
+            -0.01
+          ],
+          [
+            -0.077,
+            -0.004
+          ],
+          [
+            0.141,
+            0.005
+          ],
+          [
+            0.098,
+            0.194
+          ],
+          [
+            -0.397,
+            -0.186
+          ],
+          [
+            -0.149,
+            0.011
+          ],
+          [
+            -0.163,
+            0.118
+          ],
+          [
+            -0.132,
+            0.185
+          ],
+          [
+            -0.013,
+            0.136
+          ],
+          [
+            -0.084,
+            0.019
+          ],
+          [
+            -0.077,
+            -0.016
+          ],
+          [
+            -0.421,
+            0.214
+          ],
+          [
+            -0.036,
+            -0.011
+          ],
+          [
+            -0.102,
+            0.004
+          ],
+          [
+            0.141,
+            0.028
+          ],
+          [
+            0.025,
+            0.025
+          ],
+          [
+            -0.048,
+            0.038
+          ],
+          [
+            0.161,
+            0.066
+          ],
+          [
+            0.004,
+            0.403
+          ],
+          [
+            -0.172,
+            0.056
+          ],
+          [
+            -0.07,
+            0.254
+          ],
+          [
+            0.127,
+            -0.235
+          ],
+          [
+            -0.009,
+            0.071
+          ],
+          [
+            -0.028,
+            -0.001
+          ],
+          [
+            -0.135,
+            -0.059
+          ]
+        ]
+      },
+      {
+        "id": "C2",
+        "raw": "haan bilkul kal milenge check qa_067 and the delivery estimete of ₹1,480 before the inspecion tomorrow ",
+        "expected": "haan bilkul kal milenge check qa_067 and the delivery estimate of ₹1,480 before the inspection tomorrow ",
+        "required": true,
+        "offsets": [
+          [
+            -0.386,
+            -0.139
+          ],
+          [
+            0.143,
+            -0.018
+          ],
+          [
+            0.152,
+            0.097
+          ],
+          [
+            0.006,
+            -0.174
+          ],
+          [
+            0.024,
+            -0.044
+          ],
+          [
+            0.13,
+            0.028
+          ],
+          [
+            0.177,
+            0.137
+          ],
+          [
+            -0.012,
+            -0.387
+          ],
+          [
+            -0.067,
+            0.016
+          ],
+          [
+            -0.046,
+            -0.101
+          ],
+          [
+            -0.013,
+            0.002
+          ],
+          [
+            0.016,
+            -0.076
+          ],
+          [
+            -0.13,
+            0.003
+          ],
+          [
+            -0.147,
+            -0.158
+          ],
+          [
+            0.381,
+            0.09
+          ],
+          [
+            0.165,
+            -0.081
+          ],
+          [
+            0.015,
+            -0.13
+          ],
+          [
+            -0.161,
+            0.029
+          ],
+          [
+            -0.13,
+            0.04
+          ],
+          [
+            0.066,
+            -0.045
+          ],
+          [
+            0.043,
+            -0.259
+          ],
+          [
+            -0.01,
+            0.417
+          ],
+          [
+            0.005,
+            -0.061
+          ],
+          [
+            -0.087,
+            -0.059
+          ],
+          [
+            -0.091,
+            -0.013
+          ],
+          [
+            -0.065,
+            0.021
+          ],
+          [
+            -0.043,
+            0.174
+          ],
+          [
+            -0.157,
+            -0.161
+          ],
+          [
+            0.186,
+            0.426
+          ],
+          [
+            0.033,
+            0.234
+          ],
+          [
+            0.004,
+            0.197
+          ],
+          [
+            0.041,
+            0.053
+          ],
+          [
+            0.018,
+            0.178
+          ],
+          [
+            0.048,
+            -0.063
+          ],
+          [
+            -0.083,
+            -0.044
+          ],
+          [
+            0.415,
+            0.193
+          ],
+          [
+            -0.051,
+            -0.006
+          ],
+          [
+            0.008,
+            -0.132
+          ],
+          [
+            -0.003,
+            -0.188
+          ],
+          [
+            -0.06,
+            -0.023
+          ],
+          [
+            0.159,
+            -0.076
+          ],
+          [
+            -0.044,
+            0.088
+          ],
+          [
+            0.18,
+            0.403
+          ],
+          [
+            0.202,
+            -0.002
+          ],
+          [
+            -0.045,
+            0.009
+          ],
+          [
+            -0.041,
+            0.025
+          ],
+          [
+            -0.151,
+            0.057
+          ],
+          [
+            0.236,
+            0.159
+          ],
+          [
+            -0.151,
+            0.014
+          ],
+          [
+            0.143,
+            -0.401
+          ],
+          [
+            0.052,
+            -0.006
+          ],
+          [
+            0.12,
+            0.125
+          ],
+          [
+            0.092,
+            0.237
+          ],
+          [
+            -0.123,
+            -0.043
+          ],
+          [
+            0.042,
+            -0.169
+          ],
+          [
+            -0.203,
+            0.005
+          ],
+          [
+            0.07,
+            -0.37
+          ],
+          [
+            0.073,
+            -0.153
+          ],
+          [
+            0.039,
+            -0.075
+          ],
+          [
+            -0.032,
+            -0.005
+          ],
+          [
+            -0.121,
+            0.155
+          ],
+          [
+            0.093,
+            0.228
+          ],
+          [
+            -0.216,
+            -0.055
+          ],
+          [
+            -0.402,
+            0.002
+          ],
+          [
+            0.012,
+            0.061
+          ],
+          [
+            0.117,
+            -0.03
+          ],
+          [
+            0.137,
+            0.092
+          ],
+          [
+            0.081,
+            -0.045
+          ],
+          [
+            0.006,
+            0.18
+          ],
+          [
+            -0.023,
+            0.25
+          ],
+          [
+            -0.408,
+            0.106
+          ],
+          [
+            -0.072,
+            -0.028
+          ],
+          [
+            0.191,
+            -0.117
+          ],
+          [
+            -0.239,
+            0.052
+          ],
+          [
+            0.018,
+            0.083
+          ],
+          [
+            0.08,
+            -0.072
+          ],
+          [
+            0.201,
+            0.154
+          ],
+          [
+            0.226,
+            0.395
+          ],
+          [
+            0.024,
+            -0.011
+          ],
+          [
+            -0.19,
+            0.031
+          ],
+          [
+            0.113,
+            0.03
+          ],
+          [
+            0.08,
+            -0.075
+          ],
+          [
+            0.037,
+            -0.084
+          ],
+          [
+            0.023,
+            -0.002
+          ],
+          [
+            0.403,
+            0.014
+          ],
+          [
+            -0.018,
+            -0.012
+          ],
+          [
+            -0.096,
+            -0.085
+          ],
+          [
+            -0.045,
+            0.058
+          ],
+          [
+            0.014,
+            -0.119
+          ],
+          [
+            -0.146,
+            -0.006
+          ],
+          [
+            0.069,
+            0.059
+          ],
+          [
+            -0.161,
+            0.385
+          ],
+          [
+            -0.179,
+            0.063
+          ],
+          [
+            0.132,
+            -0.052
+          ],
+          [
+            0.153,
+            0.137
+          ],
+          [
+            -0.069,
+            0.123
+          ],
+          [
+            0.027,
+            -0.026
+          ],
+          [
+            -0.064,
+            -0.095
+          ],
+          [
+            -0.008,
+            -0.374
+          ],
+          [
+            -0.035,
+            0
+          ],
+          [
+            0.03,
+            0.131
+          ],
+          [
+            -0.2,
+            -0.017
+          ],
+          [
+            -0.125,
+            0.027
+          ]
+        ]
+      }
+    ]
+  }
+}
