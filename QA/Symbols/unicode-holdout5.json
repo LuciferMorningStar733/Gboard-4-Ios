@@ -1,0 +1,101 @@
+{
+  "info": "Fresh independent Unicode #5, authored separately after revised symbol/emoji candidate freeze coordination. Required rows cover newly confirmed gaps and old quote/ASCII regressions; emoji rows separately assess picker entry and commit (entry alone is not typing). All synthetic, no personal text.",
+  "rows": [
+    {
+      "expected": "C:\\Docs\\invoice.txt",
+      "category": "backslash-drive-path",
+      "required": true
+    },
+    {
+      "expected": "assets\\icons\\switch.svg",
+      "category": "backslash-relative-path",
+      "required": true
+    },
+    {
+      "expected": "Measured 5.0 ± 0.2 V",
+      "category": "plus-minus-tolerance",
+      "required": true
+    },
+    {
+      "expected": "Tolerance: ±2%",
+      "category": "plus-minus-percent",
+      "required": true
+    },
+    {
+      "expected": "Wait… please",
+      "category": "ellipsis-one",
+      "required": true
+    },
+    {
+      "expected": "One… two… three.",
+      "category": "ellipsis-repeat",
+      "required": true
+    },
+    {
+      "expected": "‘Ready?’ “Yes…”",
+      "category": "curly-quotes-ellipsis",
+      "required": true
+    },
+    {
+      "expected": "It's fine… really.",
+      "category": "ascii-apostrophe-ellipsis",
+      "required": true
+    },
+    {
+      "expected": "She’s paid ₹2,049.50.",
+      "category": "curly-apostrophe-inr",
+      "required": true
+    },
+    {
+      "expected": "“Use A_B-12,” he said.",
+      "category": "curly-double-underscore",
+      "required": true
+    },
+    {
+      "expected": "₹75 + 18% = ₹88.50",
+      "category": "inr-percent",
+      "required": true
+    },
+    {
+      "expected": "6A / 16A; 230V/50Hz",
+      "category": "electrical-symbols",
+      "required": true
+    },
+    {
+      "expected": "ref#B42 @ 10:15",
+      "category": "ascii-symbols",
+      "required": true
+    },
+    {
+      "expected": "path/to/file",
+      "category": "slash-regression",
+      "required": true
+    },
+    {
+      "expected": "'straight' + \"quoted\"",
+      "category": "ascii-quotes-regression",
+      "required": true
+    },
+    {
+      "expected": "🙂 Hello",
+      "category": "emoji-entry",
+      "required": false,
+      "emoji_entry_expected": true,
+      "note": "Verify Smileys picker presence and actual emoji insertion separately; do not count static catalogue entry as OS typing."
+    },
+    {
+      "expected": "Done 🙂",
+      "category": "emoji-entry",
+      "required": false,
+      "emoji_entry_expected": true,
+      "note": "Verify Smileys picker presence and actual emoji insertion separately; do not count static catalogue entry as OS typing."
+    },
+    {
+      "expected": "🙂🙂",
+      "category": "emoji-entry-repeat",
+      "required": false,
+      "emoji_entry_expected": true,
+      "note": "Verify Smileys picker presence and actual emoji insertion separately; do not count static catalogue entry as OS typing."
+    }
+  ]
+}
