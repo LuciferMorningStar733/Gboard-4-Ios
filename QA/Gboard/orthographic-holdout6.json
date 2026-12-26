@@ -1,0 +1,1096 @@
+{
+  "info": "Fresh independent #6 after narrow orthographic candidate freeze. Synthetic long vowel/prolonged spelling variants 8–12 chars, exact valid rare words and UK spellings, names/technical/Hinglish/slang, ambiguous targets marked exploratory, email/identifier preservation. No exact words from implementation-specific internal study intentionally reused; candidate never tune on this dataset before score.",
+  "corrections": [
+    [
+      "the ",
+      "acheivement",
+      "achievement",
+      true
+    ],
+    [
+      "quite ",
+      "beleivable",
+      "believable",
+      true
+    ],
+    [
+      "the ",
+      "perseverence",
+      "perseverance",
+      true
+    ],
+    [
+      "an ",
+      "independant",
+      "independent",
+      true
+    ],
+    [
+      "the ",
+      "referance",
+      "reference",
+      true
+    ],
+    [
+      "my ",
+      "preferance",
+      "preference",
+      true
+    ],
+    [
+      "its ",
+      "existance",
+      "existence",
+      true
+    ],
+    [
+      "our ",
+      "experiance",
+      "experience",
+      true
+    ],
+    [
+      "a ",
+      "concievable",
+      "conceivable",
+      true
+    ],
+    [
+      "the ",
+      "recievable",
+      "receivable",
+      true
+    ],
+    [
+      "it is ",
+      "conceivible",
+      "conceivable",
+      true
+    ],
+    [
+      "the ",
+      "buisness",
+      "business",
+      true
+    ],
+    [
+      "our ",
+      "collegue",
+      "colleague",
+      true
+    ],
+    [
+      "a ",
+      "theoritical",
+      "theoretical",
+      true
+    ],
+    [
+      "a ",
+      "misterious",
+      "mysterious",
+      true
+    ],
+    [
+      "their ",
+      "intelligance",
+      "intelligence",
+      true
+    ],
+    [
+      "please reply ",
+      "immedietely",
+      "immediately",
+      true
+    ],
+    [
+      "the ",
+      "probablity",
+      "probability",
+      true
+    ],
+    [
+      "check ",
+      "availibility",
+      "availability",
+      true
+    ],
+    [
+      "a ",
+      "dependible",
+      "dependable",
+      true
+    ],
+    [
+      "that is ",
+      "unbeleivable",
+      "unbelievable",
+      true
+    ],
+    [
+      "a ",
+      "guarentee",
+      "guarantee",
+      true
+    ],
+    [
+      "the ",
+      "privilage",
+      "privilege",
+      true
+    ],
+    [
+      "a ",
+      "relevent",
+      "relevant",
+      true
+    ],
+    [
+      "the ",
+      "signifacant",
+      "significant",
+      true
+    ],
+    [
+      "we will ",
+      "accelarate",
+      "accelerate",
+      true
+    ],
+    [
+      "the ",
+      "consistant",
+      "consistent",
+      true
+    ],
+    [
+      "its ",
+      "resiliance",
+      "resilience",
+      true
+    ],
+    [
+      "a ",
+      "perminent",
+      "permanent",
+      true
+    ],
+    [
+      "an ",
+      "authantic",
+      "authentic",
+      true
+    ],
+    [
+      "the ",
+      "charactar",
+      "character",
+      true
+    ],
+    [
+      "the ",
+      "managament",
+      "management",
+      true
+    ],
+    [
+      "the ",
+      "invastment",
+      "investment",
+      true
+    ],
+    [
+      "the ",
+      "accumelation",
+      "accumulation",
+      true
+    ],
+    [
+      "their ",
+      "contrubution",
+      "contribution",
+      true
+    ],
+    [
+      "the ",
+      "appropreate",
+      "appropriate",
+      true
+    ],
+    [
+      "the ",
+      "architacture",
+      "architecture",
+      true
+    ],
+    [
+      "a ",
+      "perameter",
+      "parameter",
+      true
+    ],
+    [
+      "the ",
+      "transeaction",
+      "transaction",
+      true
+    ],
+    [
+      "please ",
+      "investegate",
+      "investigate",
+      true
+    ],
+    [
+      "better ",
+      "visability",
+      "visibility",
+      true
+    ],
+    [
+      "a ",
+      "tradetional",
+      "traditional",
+      true
+    ],
+    [
+      "a ",
+      "satisfactary",
+      "satisfactory",
+      true
+    ],
+    [
+      "quite ",
+      "inconvienent",
+      "inconvenient",
+      true
+    ],
+    [
+      "the ",
+      "preservetion",
+      "preservation",
+      true
+    ],
+    [
+      "very ",
+      "predectable",
+      "predictable",
+      true
+    ],
+    [
+      "the ",
+      "validetion",
+      "validation",
+      true
+    ],
+    [
+      "the ",
+      "evaluetion",
+      "evaluation",
+      true
+    ],
+    [
+      "the ",
+      "computetion",
+      "computation",
+      true
+    ],
+    [
+      "a ",
+      "compateble",
+      "compatible",
+      true
+    ],
+    [
+      "the ",
+      "resolutian",
+      "resolution",
+      true
+    ],
+    [
+      "a ",
+      "conversetion",
+      "conversation",
+      true
+    ],
+    [
+      "the ",
+      "constructian",
+      "construction",
+      true
+    ],
+    [
+      "the ",
+      "interfice",
+      "interface",
+      true
+    ],
+    [
+      "the ",
+      "compliment",
+      "compliment",
+      true
+    ],
+    [
+      "the ",
+      "complement",
+      "complement",
+      true
+    ],
+    [
+      "a ",
+      "discrete",
+      "discrete",
+      true
+    ],
+    [
+      "be ",
+      "discreet",
+      "discreet",
+      true
+    ],
+    [
+      "the ",
+      "licence",
+      "licence",
+      true
+    ],
+    [
+      "the ",
+      "license",
+      "license",
+      true
+    ],
+    [
+      "the ",
+      "practice",
+      "practice",
+      true
+    ],
+    [
+      "please ",
+      "practise",
+      "practise",
+      true
+    ],
+    [
+      "an ",
+      "independent",
+      "independent",
+      true
+    ],
+    [
+      "the ",
+      "dependant",
+      "dependant",
+      true
+    ],
+    [
+      "an ",
+      "affective",
+      "affective",
+      true
+    ],
+    [
+      "the ",
+      "effective",
+      "effective",
+      true
+    ],
+    [
+      "an ",
+      "eminent",
+      "eminent",
+      true
+    ],
+    [
+      "an ",
+      "imminent",
+      "imminent",
+      true
+    ],
+    [
+      "the ",
+      "fibre",
+      "fibre",
+      true
+    ],
+    [
+      "the ",
+      "fiber",
+      "fiber",
+      true
+    ],
+    [
+      "a ",
+      "metre",
+      "metre",
+      true
+    ],
+    [
+      "a ",
+      "meter",
+      "meter",
+      true
+    ],
+    [
+      "a ",
+      "programme",
+      "programme",
+      true
+    ],
+    [
+      "the ",
+      "program",
+      "program",
+      true
+    ],
+    [
+      "the ",
+      "deceivable",
+      "deceivable",
+      true
+    ],
+    [
+      "all ",
+      "receivable",
+      "receivable",
+      true
+    ],
+    [
+      "a ",
+      "permutable",
+      "permutable",
+      true
+    ],
+    [
+      "the ",
+      "kubernetes",
+      "kubernetes",
+      true
+    ],
+    [
+      "the ",
+      "postgresql",
+      "postgresql",
+      true
+    ],
+    [
+      "the ",
+      "typescript",
+      "typescript",
+      true
+    ],
+    [
+      "the ",
+      "libreoffice",
+      "libreoffice",
+      true
+    ],
+    [
+      "project ",
+      "zylorin",
+      "zylorin",
+      true
+    ],
+    [
+      "team ",
+      "aarvish",
+      "aarvish",
+      true
+    ],
+    [
+      "label ",
+      "novarix",
+      "novarix",
+      true
+    ],
+    [
+      "bhai ",
+      "samjhana",
+      "samjhana",
+      true
+    ],
+    [
+      "kal ",
+      "dekhte",
+      "dekhte",
+      true
+    ],
+    [
+      "yeh ",
+      "chhodna",
+      "chhodna",
+      true
+    ],
+    [
+      "arre ",
+      "karo",
+      "karo",
+      true
+    ],
+    [
+      "",
+      "smh",
+      "smh",
+      true
+    ],
+    [
+      "",
+      "ikr",
+      "ikr",
+      true
+    ],
+    [
+      "the ",
+      "descrete",
+      "discrete",
+      false
+    ],
+    [
+      "a ",
+      "complament",
+      "complement",
+      false
+    ],
+    [
+      "the ",
+      "licance",
+      "licence",
+      false
+    ],
+    [
+      "the ",
+      "councelor",
+      "counsellor",
+      false
+    ],
+    [
+      "an ",
+      "optimazation",
+      "optimisation",
+      false
+    ],
+    [
+      "the ",
+      "orginisation",
+      "organisation",
+      false
+    ],
+    [
+      "a ",
+      "imminance",
+      "imminence",
+      false
+    ],
+    [
+      "qa@",
+      "perameter",
+      "perameter",
+      true
+    ],
+    [
+      "item_",
+      "validetion",
+      "validetion",
+      true
+    ]
+  ],
+  "metadata": [
+    {
+      "case": 1,
+      "category": "long-vowel-transpose",
+      "raw_length": 11
+    },
+    {
+      "case": 2,
+      "category": "long-vowel-transpose",
+      "raw_length": 10
+    },
+    {
+      "case": 3,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 4,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 5,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 6,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 7,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 8,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 9,
+      "category": "long-vowel-transpose",
+      "raw_length": 11
+    },
+    {
+      "case": 10,
+      "category": "long-vowel-transpose",
+      "raw_length": 10
+    },
+    {
+      "case": 11,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 12,
+      "category": "long-vowel-transpose",
+      "raw_length": 8
+    },
+    {
+      "case": 13,
+      "category": "vowel-omission",
+      "raw_length": 8
+    },
+    {
+      "case": 14,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 15,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 16,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 17,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 18,
+      "category": "vowel-omission",
+      "raw_length": 10
+    },
+    {
+      "case": 19,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 20,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 21,
+      "category": "long-vowel-transpose",
+      "raw_length": 12
+    },
+    {
+      "case": 22,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 23,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 24,
+      "category": "far-vowel",
+      "raw_length": 8
+    },
+    {
+      "case": 25,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 26,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 27,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 28,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 29,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 30,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 31,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 32,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 33,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 34,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 35,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 36,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 37,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 38,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 39,
+      "category": "vowel-insertion",
+      "raw_length": 12
+    },
+    {
+      "case": 40,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 41,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 42,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 43,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 44,
+      "category": "long-vowel-transpose",
+      "raw_length": 12
+    },
+    {
+      "case": 45,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 46,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 47,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 48,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 49,
+      "category": "far-vowel",
+      "raw_length": 11
+    },
+    {
+      "case": 50,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 51,
+      "category": "far-vowel",
+      "raw_length": 10
+    },
+    {
+      "case": 52,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 53,
+      "category": "far-vowel",
+      "raw_length": 12
+    },
+    {
+      "case": 54,
+      "category": "far-vowel",
+      "raw_length": 9
+    },
+    {
+      "case": 55,
+      "category": "protected-valid",
+      "raw_length": 10
+    },
+    {
+      "case": 56,
+      "category": "protected-valid",
+      "raw_length": 10
+    },
+    {
+      "case": 57,
+      "category": "protected-valid",
+      "raw_length": 8
+    },
+    {
+      "case": 58,
+      "category": "protected-valid",
+      "raw_length": 8
+    },
+    {
+      "case": 59,
+      "category": "protected-valid-uk",
+      "raw_length": 7
+    },
+    {
+      "case": 60,
+      "category": "protected-valid",
+      "raw_length": 7
+    },
+    {
+      "case": 61,
+      "category": "protected-valid",
+      "raw_length": 8
+    },
+    {
+      "case": 62,
+      "category": "protected-valid-uk",
+      "raw_length": 8
+    },
+    {
+      "case": 63,
+      "category": "protected-valid",
+      "raw_length": 11
+    },
+    {
+      "case": 64,
+      "category": "protected-valid-uk",
+      "raw_length": 9
+    },
+    {
+      "case": 65,
+      "category": "protected-valid",
+      "raw_length": 9
+    },
+    {
+      "case": 66,
+      "category": "protected-valid",
+      "raw_length": 9
+    },
+    {
+      "case": 67,
+      "category": "protected-valid",
+      "raw_length": 7
+    },
+    {
+      "case": 68,
+      "category": "protected-valid",
+      "raw_length": 8
+    },
+    {
+      "case": 69,
+      "category": "protected-valid-uk",
+      "raw_length": 5
+    },
+    {
+      "case": 70,
+      "category": "protected-valid",
+      "raw_length": 5
+    },
+    {
+      "case": 71,
+      "category": "protected-valid-uk",
+      "raw_length": 5
+    },
+    {
+      "case": 72,
+      "category": "protected-valid",
+      "raw_length": 5
+    },
+    {
+      "case": 73,
+      "category": "protected-valid-uk",
+      "raw_length": 9
+    },
+    {
+      "case": 74,
+      "category": "protected-valid",
+      "raw_length": 7
+    },
+    {
+      "case": 75,
+      "category": "protected-valid-rare",
+      "raw_length": 10
+    },
+    {
+      "case": 76,
+      "category": "protected-valid",
+      "raw_length": 10
+    },
+    {
+      "case": 77,
+      "category": "protected-valid-rare",
+      "raw_length": 10
+    },
+    {
+      "case": 78,
+      "category": "protected-technical",
+      "raw_length": 10
+    },
+    {
+      "case": 79,
+      "category": "protected-technical",
+      "raw_length": 10
+    },
+    {
+      "case": 80,
+      "category": "protected-technical",
+      "raw_length": 10
+    },
+    {
+      "case": 81,
+      "category": "protected-technical",
+      "raw_length": 11
+    },
+    {
+      "case": 82,
+      "category": "protected-synthetic-name",
+      "raw_length": 7
+    },
+    {
+      "case": 83,
+      "category": "protected-synthetic-name",
+      "raw_length": 7
+    },
+    {
+      "case": 84,
+      "category": "protected-synthetic-name",
+      "raw_length": 7
+    },
+    {
+      "case": 85,
+      "category": "protected-hinglish",
+      "raw_length": 8
+    },
+    {
+      "case": 86,
+      "category": "protected-hinglish",
+      "raw_length": 6
+    },
+    {
+      "case": 87,
+      "category": "protected-hinglish",
+      "raw_length": 7
+    },
+    {
+      "case": 88,
+      "category": "protected-hinglish",
+      "raw_length": 4
+    },
+    {
+      "case": 89,
+      "category": "protected-slang",
+      "raw_length": 3
+    },
+    {
+      "case": 90,
+      "category": "protected-slang",
+      "raw_length": 3
+    },
+    {
+      "case": 91,
+      "category": "ambiguous-target-discrete/discreet",
+      "raw_length": 8
+    },
+    {
+      "case": 92,
+      "category": "ambiguous-compliment/complement",
+      "raw_length": 10
+    },
+    {
+      "case": 93,
+      "category": "ambiguous-uk/us",
+      "raw_length": 7
+    },
+    {
+      "case": 94,
+      "category": "ambiguous-variants",
+      "raw_length": 9
+    },
+    {
+      "case": 95,
+      "category": "ambiguous-uk/us",
+      "raw_length": 12
+    },
+    {
+      "case": 96,
+      "category": "ambiguous-uk/us",
+      "raw_length": 12
+    },
+    {
+      "case": 97,
+      "category": "ambiguous-imminence/eminence",
+      "raw_length": 9
+    },
+    {
+      "case": 98,
+      "category": "protected-email-context",
+      "raw_length": 9
+    },
+    {
+      "case": 99,
+      "category": "protected-identifier-context",
+      "raw_length": 10
+    }
+  ]
+}
