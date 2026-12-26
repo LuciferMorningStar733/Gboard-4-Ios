@@ -28,7 +28,9 @@ public class Main extends Activity {
    field.setTextColor(Color.BLACK);field.setBackgroundColor(Color.WHITE);field.setTextSize(23);field.setSingleLine(false);
    field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
     (getIntent().getBooleanExtra("literal",false)?InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:InputType.TYPE_TEXT_FLAG_AUTO_CORRECT));
-   field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+   boolean normalEditor=getIntent().getBooleanExtra("normalEditor",false);
+   field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|(normalEditor?0:EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING));
+   write("editor-options",Integer.toHexString(field.getImeOptions()));
    setContentView(field);
    field.setText(prefix());field.setSelection(field.length());latestText=field.getText().toString();write("field",latestText);
    field.addTextChangedListener(new TextWatcher(){
