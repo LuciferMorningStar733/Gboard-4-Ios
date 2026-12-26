@@ -619,7 +619,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     // Attested literal-only forms must not become automatic rewrites merely
     // because the frequency/ranking lexicon lacks them. Do not add them as
     // candidates, change index weights, or prevent an explicit user choice.
-    const bool preserve=max_out>0 && token.size()>=8 && token.size()<=12 &&
+    const bool preserve=max_out>0 && token.size()>=7 && token.size()<=13 &&
         attested_literals::contains(to_lower_ascii(token));
     if(preserve && max_out==1) return {{token,10,false}};
     auto results=suggest_internal(token,prev_word,max_out,taps);
