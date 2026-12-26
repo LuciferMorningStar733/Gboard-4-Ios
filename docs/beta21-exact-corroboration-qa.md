@@ -1,0 +1,11 @@
+# Synapse Beta 21: exact independent spelling corroboration
+
+A separate CC BY-SA 3.0 exact typo table (29,200 mappings; 788,400 static bytes) corroborates an existing sole spelling candidate only when both complete contact and spelling-only searches independently return the same non-proper ordinary word. It adds no ranked words, frequencies, candidates, network calls or personal data. Explicit user pin/reject and correction-off still win; no contact means no new automatic correction. The generator excludes existing ranked/attested words, published UK/US roots, public Indian place-name spellings and attested competing dialect suffixes. Source, modifications, license and attribution are reproduced in Shared/NOTICE.md.
+
+## Verification
+- Exact frozen candidate `048ddba07dda00c2266b2f457f315462feb4b511` versus Beta20 `63a1731ef518c35f5e044b3183526949e461f265`, hosted run https://github.com/LuciferMorningStar733/Gboard-4-Ios/actions/runs/51949012067, 11/11 XCTests per product. Shipped dictionary hash verified.
+- Controller contact #6 exact 66→73/99, #9 88→89/96; #7/#8 unchanged. Independent #11 104→106/123, clear 37→39/50; mandatory 91→93/108. Four pre-existing mandatory raw-word rewrites remained unchanged; no new wrong.
+- #11 810 chars 85.72 WPM aggregate, 2/2 exact literal passages, 8/10 intended typo repairs in two imperfect correction passages, zero hitbox errors; 43 reversed-lift overlaps, 212 chars exact at 90.52 WPM. 23/24 mixed swipe→tap words exact (one existing proper-case variant); all 24 subsequent tap streams preserved.
+- 22,979 fixed generated off-centre rows, 5,026 synthetic unknown rows, and 6,000 new disjoint public place-name rows were byte-identical to Beta20. Source-informed diagnostic 29,915 original mapping rows 18,023→21,545 source-target repairs; wrong-vs-source count unchanged264, native p95 0.652→0.702ms. This is source-covered evidence, not independent accuracy.
+- All eight native binaries passed. A permanent regression distinguishes actual automatic corroboration from no-contact/manual, pin, rejection and correction-off paths.
+- Simulator-hosted callback results are not physical iPhone touchscreen, haptic or actual OS keyboard-extension timing. Remaining spelling abstentions and four existing raw-word rewrites are explicit limitations, not a guarantee of perfect autocorrection.

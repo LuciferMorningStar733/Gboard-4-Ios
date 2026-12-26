@@ -143,6 +143,20 @@ int main(){
  assert(!e.suggest("maintenence","the",3,centredTaps("maintenence")).front().auto_apply);
  cout<<"Unique far-vowel spelling repair and protected input passed"<<endl;
 
+ // Curated one-to-one spelling data corroborates only a sole candidate
+ // independently found with contact and spelling. Preserve explicit choices.
+ auto explicitRepair=e.suggest("neccesity","the important ",3,centredTaps("neccesity"));
+ assert(explicitRepair.front().word=="necessity" && explicitRepair.front().auto_apply);
+ assert(!e.suggest("neccesity","the important ",3).front().auto_apply);
+ e.add_personal_word("neccesity",true);
+ assert(e.suggest("neccesity","the important ",3,centredTaps("neccesity")).front().word=="neccesity");
+ assert(!e.suggest("neccesity","the important ",3,centredTaps("neccesity")).front().auto_apply);
+ e.remove_personal_word("neccesity");
+ e.record_rejection("neccesity","necessity");
+ assert(!e.suggest("neccesity","the important ",3,centredTaps("neccesity")).front().auto_apply);
+ cout<<"Exact typo corroboration, explicit literal and rejection tests passed"<<endl;
+
+
  // Literal-only external attestation must not rank foreign vocabulary
  // as automatic replacements; retain user-entered spelling and alternatives.
  for(auto literal:{"receivable","ambience","multiline","artefact","acidemia"}){
