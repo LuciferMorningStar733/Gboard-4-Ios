@@ -1,0 +1,707 @@
+{
+  "info": "Independent fresh #22: written without inspecting candidate source or outcomes, broad old corpus token exclusion across published #1–19 fixtures. Frozen lower-case raw, contextual prefix, target, required categories. No private data. Clear English/technical and intentional technical/Hinglish/Dakhani/Roman Urdu/GenZ literal forms. Fixed true case-sensitive targets; valid spelling alternatives still nonexact, not necessarily semantic errors. Same corpus for native, iOS hosted and Android actual UI.",
+  "corrections": [
+    [
+      "she borrowed the ",
+      "stapller",
+      "stapler",
+      true
+    ],
+    [
+      "please fetch a ",
+      "teaspon",
+      "teaspoon",
+      true
+    ],
+    [
+      "they replaced the ",
+      "doorknbo",
+      "doorknob",
+      true
+    ],
+    [
+      "the river is ",
+      "shalow",
+      "shallow",
+      true
+    ],
+    [
+      "we packed the ",
+      "rucksakc",
+      "rucksack",
+      true
+    ],
+    [
+      "the pavement became ",
+      "slipery",
+      "slippery",
+      true
+    ],
+    [
+      "she folded the ",
+      "handkercheif",
+      "handkerchief",
+      true
+    ],
+    [
+      "they built a wooden ",
+      "bookshelff",
+      "bookshelf",
+      true
+    ],
+    [
+      "the bakery sold a ",
+      "croissnat",
+      "croissant",
+      true
+    ],
+    [
+      "the child was ",
+      "starteld",
+      "startled",
+      true
+    ],
+    [
+      "please repair the ",
+      "fauctet",
+      "faucet",
+      true
+    ],
+    [
+      "the route has a ",
+      "roundbaout",
+      "roundabout",
+      true
+    ],
+    [
+      "her answer sounded ",
+      "reassruing",
+      "reassuring",
+      true
+    ],
+    [
+      "they crossed the ",
+      "footbirdge",
+      "footbridge",
+      true
+    ],
+    [
+      "we watched the ",
+      "firewroks",
+      "fireworks",
+      true
+    ],
+    [
+      "his suitcase is ",
+      "overweigth",
+      "overweight",
+      true
+    ],
+    [
+      "the committee will ",
+      "adjorun",
+      "adjourn",
+      true
+    ],
+    [
+      "the artist drew a ",
+      "silhouete",
+      "silhouette",
+      true
+    ],
+    [
+      "please keep the ",
+      "dustpna",
+      "dustpan",
+      true
+    ],
+    [
+      "the fish are ",
+      "flourshing",
+      "flourishing",
+      true
+    ],
+    [
+      "our neighbour is a ",
+      "veterinairan",
+      "veterinarian",
+      true
+    ],
+    [
+      "the bus was ",
+      "overcorwded",
+      "overcrowded",
+      true
+    ],
+    [
+      "she bought a ",
+      "trampolnie",
+      "trampoline",
+      true
+    ],
+    [
+      "the student studied ",
+      "archaeolgy",
+      "archaeology",
+      true
+    ],
+    [
+      "we measured the ",
+      "photocurrrent",
+      "photocurrent",
+      true
+    ],
+    [
+      "the signal uses a ",
+      "demodluator",
+      "demodulator",
+      true
+    ],
+    [
+      "we designed an ",
+      "oscilltaor",
+      "oscillator",
+      true
+    ],
+    [
+      "use a calibrated ",
+      "densitomter",
+      "densitometer",
+      true
+    ],
+    [
+      "the array records ",
+      "interferomtery",
+      "interferometry",
+      true
+    ],
+    [
+      "the crystal exhibits ",
+      "birefringnce",
+      "birefringence",
+      true
+    ],
+    [
+      "the antenna has ",
+      "polariztaion",
+      "polarization",
+      true
+    ],
+    [
+      "the battery cell undergoes ",
+      "delithiatoin",
+      "delithiation",
+      true
+    ],
+    [
+      "the kernel handles ",
+      "preemptoin",
+      "preemption",
+      true
+    ],
+    [
+      "the software implements ",
+      "provisoining",
+      "provisioning",
+      true
+    ],
+    [
+      "the switch uses ",
+      "multiplexng",
+      "multiplexing",
+      true
+    ],
+    [
+      "the test checks ",
+      "hysteressis",
+      "hysteresis",
+      true
+    ],
+    [
+      "the plate undergoes ",
+      "passivatoin",
+      "passivation",
+      true
+    ],
+    [
+      "the screen supports ",
+      "ditherign",
+      "dithering",
+      true
+    ],
+    [
+      "the apparatus has a ",
+      "manomter",
+      "manometer",
+      true
+    ],
+    [
+      "the motor uses ",
+      "commutaiton",
+      "commutation",
+      true
+    ],
+    [
+      "the optics need ",
+      "collimaiton",
+      "collimation",
+      true
+    ],
+    [
+      "we use ",
+      "asynchronuos",
+      "asynchronous",
+      true
+    ],
+    [
+      "the buffer supports ",
+      "interleavign",
+      "interleaving",
+      true
+    ],
+    [
+      "we checked the ",
+      "refractivtiy",
+      "refractivity",
+      true
+    ],
+    [
+      "the software exposes ",
+      "websocketting",
+      "websocketting",
+      true
+    ],
+    [
+      "the board supports ",
+      "microstrip",
+      "microstrip",
+      true
+    ],
+    [
+      "the measurement is ",
+      "elastography",
+      "elastography",
+      true
+    ],
+    [
+      "the instrument reads ",
+      "spectroradiometry",
+      "spectroradiometry",
+      true
+    ],
+    [
+      "the material is ",
+      "antiferromagnetic",
+      "antiferromagnetic",
+      true
+    ],
+    [
+      "we study ",
+      "triboelectricity",
+      "triboelectricity",
+      true
+    ],
+    [
+      "the device supports ",
+      "sputtering",
+      "sputtering",
+      true
+    ],
+    [
+      "the battery chemistry is ",
+      "praseodymium",
+      "praseodymium",
+      true
+    ],
+    [
+      "the compound is ",
+      "polytetrafluoroethylene",
+      "polytetrafluoroethylene",
+      true
+    ],
+    [
+      "the optic uses ",
+      "polychromator",
+      "polychromator",
+      true
+    ],
+    [
+      "the firmware has ",
+      "watchpoints",
+      "watchpoints",
+      true
+    ],
+    [
+      "the database uses ",
+      "tombstoning",
+      "tombstoning",
+      true
+    ],
+    [
+      "kal thoda ",
+      "ghabraana",
+      "ghabraana",
+      true
+    ],
+    [
+      "bhai usko ",
+      "sametlo",
+      "sametlo",
+      true
+    ],
+    [
+      "aaj toh ",
+      "phursat",
+      "phursat",
+      true
+    ],
+    [
+      "yeh kaam ",
+      "niptaana",
+      "niptaana",
+      true
+    ],
+    [
+      "aap bas ",
+      "padhlo",
+      "padhlo",
+      true
+    ],
+    [
+      "isko thoda ",
+      "ghumaao",
+      "ghumaao",
+      true
+    ],
+    [
+      "kal milke ",
+      "suljhaayenge",
+      "suljhaayenge",
+      true
+    ],
+    [
+      "mera bhai ",
+      "ziddi",
+      "ziddi",
+      true
+    ],
+    [
+      "yeh sab ",
+      "uljhan",
+      "uljhan",
+      true
+    ],
+    [
+      "aaj ghar ka ",
+      "khaana",
+      "khaana",
+      true
+    ],
+    [
+      "mujhe bilkul ",
+      "thakaan",
+      "thakaan",
+      true
+    ],
+    [
+      "bhai zara ",
+      "sambhaal",
+      "sambhaal",
+      true
+    ],
+    [
+      "miyan yeh ",
+      "khaiku",
+      "khaiku",
+      true
+    ],
+    [
+      "arey bhai ",
+      "barabarich",
+      "barabarich",
+      true
+    ],
+    [
+      "wo to ",
+      "aisich",
+      "aisich",
+      true
+    ],
+    [
+      "aaj udhar ",
+      "kidharich",
+      "kidharich",
+      true
+    ],
+    [
+      "miyan zara ",
+      "baitho",
+      "baitho",
+      true
+    ],
+    [
+      "apun ko ",
+      "ichcha",
+      "ichcha",
+      true
+    ],
+    [
+      "arre bhai ",
+      "haukaa",
+      "haukaa",
+      true
+    ],
+    [
+      "ab toh ",
+      "chupich",
+      "chupich",
+      true
+    ],
+    [
+      "kya karre ",
+      "miyanji",
+      "miyanji",
+      true
+    ],
+    [
+      "arey thoda ",
+      "khajoor",
+      "khajoor",
+      true
+    ],
+    [
+      "har waqt ",
+      "rawaiya",
+      "rawaiya",
+      true
+    ],
+    [
+      "iska bohot ",
+      "ehtaraam",
+      "ehtaraam",
+      true
+    ],
+    [
+      "yeh pura ",
+      "afsana",
+      "afsana",
+      true
+    ],
+    [
+      "dil ki ",
+      "pareshani",
+      "pareshani",
+      true
+    ],
+    [
+      "yeh ek ",
+      "nishaani",
+      "nishaani",
+      true
+    ],
+    [
+      "ab toh ",
+      "masroofiyat",
+      "masroofiyat",
+      true
+    ],
+    [
+      "mera pura ",
+      "tajarba",
+      "tajarba",
+      true
+    ],
+    [
+      "bahut zaroori ",
+      "ehmiyat",
+      "ehmiyat",
+      true
+    ],
+    [
+      "yeh dil ki ",
+      "arzoo",
+      "arzoo",
+      true
+    ],
+    [
+      "unse kaafi ",
+      "mulaqaat",
+      "mulaqaat",
+      true
+    ],
+    [
+      "sabki alag ",
+      "shikayat",
+      "shikayat",
+      true
+    ],
+    [
+      "mujhe itni ",
+      "hairaani",
+      "hairaani",
+      true
+    ],
+    [
+      "that was so ",
+      "unserious",
+      "unserious",
+      true
+    ],
+    [
+      "its giving ",
+      "girlboss",
+      "girlboss",
+      true
+    ],
+    [
+      "bro got ",
+      "ratioing",
+      "ratioing",
+      true
+    ],
+    [
+      "his comment is ",
+      "based",
+      "based",
+      true
+    ],
+    [
+      "the stream is ",
+      "bussin",
+      "bussin",
+      true
+    ],
+    [
+      "that outfit is ",
+      "aestheticcore",
+      "aestheticcore",
+      true
+    ],
+    [
+      "bro just ",
+      "mogged",
+      "mogged",
+      true
+    ],
+    [
+      "we need ",
+      "lockin",
+      "lockin",
+      true
+    ],
+    [
+      "she is ",
+      "girlfailing",
+      "girlfailing",
+      true
+    ],
+    [
+      "the whole thread is ",
+      "cloutchasing",
+      "cloutchasing",
+      true
+    ]
+  ],
+  "categories": [
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "english",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-clear",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "technical-protected",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "genz"
+  ]
+}
