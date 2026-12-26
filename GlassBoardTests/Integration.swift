@@ -2325,8 +2325,24 @@ extension Integration {
         XCTAssertEqual(doc.text,"all receivables ")
         try tap("backspace")
         XCTAssertEqual(doc.text,"all receivable ")
+        // With learning explicitly disabled, undo restores the raw text
+        // but must not persist a new rejection into the user's profile.
+        XCTAssertNil(LocalProfile(defaults).value.rejected["receivable"])
+        // Test the persisted rejection separately with learning enabled,
+        // as required by the existing privacy setting.
+        let learning=LocalProfile(defaults)
+        learning.value.learn=true
+        board.useTestDefaults(defaults)
+        doc.documentIdentifier=UUID();doc.text="all ";board.textDidChange(nil)
+        try type("receivable")
+        XCTAssertEqual(doc.text,"all receivables ")
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"all receivable ")
         XCTAssertEqual(LocalProfile(defaults).value.rejected["receivable"],"receivables")
         try type("receivable")
         XCTAssertEqual(doc.text,"all receivable receivable ")
+        // A fresh controller/profile reload must preserve the rejection.
+        let restored=LocalProfile(defaults)
+        XCTAssertEqual(restored.value.rejected["receivable"],"receivables")
     }
 }
