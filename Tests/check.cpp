@@ -216,6 +216,24 @@ int main(){
    }
  }
  cout<<"SCOWL exact dialect literal gates passed"<<endl;
+ // Exact, unique source-attested tech words absent ranked index:
+ // empty-ranking recovery, independent full-contact/no-contact agreement,
+ // manual no-contact, protected personal literal, and rejection.
+ for(const auto& pair:vector<pair<string,string>>{{"mutlicast","multicast"},{"preprocesor","preprocessor"},{"derefernece","dereference"}}){
+   const auto manual=e.suggest(pair.first,"the",3);
+   assert(manual.size()==1 && manual.front().word==pair.second && !manual.front().auto_apply);
+   for(size_t limit:{1u,3u}){
+     const auto contact=e.suggest(pair.first,"the",limit,centredTaps(pair.first));
+     assert(contact.size()==1 && contact.front().word==pair.second && contact.front().auto_apply);
+   }
+   e.add_personal_word(pair.first,true);
+   assert(!e.suggest(pair.first,"the",3,centredTaps(pair.first)).front().auto_apply);
+   e.remove_personal_word(pair.first);
+   e.record_rejection(pair.first,pair.second);
+   assert(!e.suggest(pair.first,"the",3,centredTaps(pair.first)).front().auto_apply);
+ }
+ cout<<"Strict technical recovery and literal rejection passed"<<endl;
+
 
 
 

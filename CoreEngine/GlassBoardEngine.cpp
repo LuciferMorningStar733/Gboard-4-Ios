@@ -10,6 +10,7 @@
 #include "CuratedLiterals.hpp"
 #include "DialectLiterals.hpp"
 #include "ExplicitTypos.hpp"
+#include "TechnicalRecovery.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "Context12.hpp"
@@ -1336,6 +1337,27 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             auto spelling=suggest_internal(token,prev_word,3,{});
             if(spelling.size()==1 && spelling.front().word==target)
                 results.front().auto_apply=true;
+        }
+    }
+    // Recover a missing technical spelling only for exact source pairs
+    // whose one-edit target is uniquely attested against the full lexical
+    // universe. Never compete with any existing ranked result. The
+    // no-contact path is suggestion-only; the contact path requires that
+    // the full-width independent spelling search has no other candidate.
+    if(!valid && !keep && token==lower && results.empty() && scored.empty()) {
+        const auto listed=technical_recovery::target(lower);
+        if(listed && !lower_to_idx_.count(listed) && curated_literals::contains(listed)) {
+            if(max_out<3 && spatial) {
+                auto full=suggest_internal(token,prev_word,3,taps);
+                if(full.size()>max_out)full.resize(max_out);
+                return full;
+            }
+            bool apply=false;
+            if(spatial && autocorrect_enabled_ && max_out>=3) {
+                auto spelling=suggest_internal(token,prev_word,3,{});
+                apply=spelling.size()==1 && spelling.front().word==listed;
+            }
+            results.push_back({listed,0.f,apply});
         }
     }
     return results;
