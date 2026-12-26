@@ -1,0 +1,90 @@
+name: Gboard protection 8 verified correction speed retry
+on:
+  push:
+    branches: ['qa/gboard-android-protection8-speed-control']
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ['correction']
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Enable KVM on standard public runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build isolated Android fixture
+        run: |
+          set -euxo pipefail
+          mkdir -p qa-gboard/build/classes qa-gboard/build/dex
+          B=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          P="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [ ! -f "$P" ]; then sdkmanager 'platforms;android-35'; fi
+          cd qa-gboard/build
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="qa.gboard">
+            <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="32"/>
+            <application android:debuggable="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Synthetic Gboard benchmark">
+              <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="stateAlwaysVisible|adjustResize"/>
+            </application>
+            <instrumentation android:name=".TimedTapRunner" android:targetPackage="qa.gboard"/>
+          </manifest>
+          EOF
+          javac -source 8 -target 8 -cp "$P" -d classes ../../QA/Gboard/Main.java ../../QA/Gboard/TimedTapRunner.java
+          "$B/d8" --lib "$P" --output dex $(find classes -name '*.class')
+          "$B/aapt" package -f -M AndroidManifest.xml -I "$P" -F unsigned.apk
+          (cd dex && zip ../unsigned.apk classes.dex)
+          "$B/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -noprompt -keystore qa.jks -storepass android -keypass android -alias qa -keyalg RSA -keysize 2048 -validity 30 -dname CN=QA
+          "$B/apksigner" sign --ks qa.jks --ks-pass pass:android --out fixture.apk aligned.apk
+          "$B/apksigner" verify fixture.apk
+          mkdir -p driverclasses driverdex
+          javac -source 8 -target 8 -cp "$P" -d driverclasses ../../QA/Gboard/MotionDriver.java
+          "$B/d8" --lib "$P" --output driverdex $(find driverclasses -name '*.class')
+          (cd driverdex && zip ../gboard-motion-driver.jar classes.dex)
+      - name: Verify official stable SDK package availability
+        run: |
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)
+          test -x "$SDKM"
+          "$SDKM" --list --channel=0 > qa-gboard/sdk-packages.txt
+          grep -E 'system-images;android-(36|37)[^;]*;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt || true
+          grep 'system-images;android-37.2;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt
+      - name: Boot genuine Google Play system image and run benchmark
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          system-image-api-level: '37.2'
+          target: google_apis_playstore
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 900
+          script: |
+            adb shell getprop ro.build.version.sdk
+            adb shell getprop ro.build.version.release
+            adb install qa-gboard/build/fixture.apk
+            adb push qa-gboard/build/gboard-motion-driver.jar /data/local/tmp/gboard-motion-driver.jar
+            adb shell wm size 1080x1920
+            adb shell wm density 420
+            case '${{ matrix.mode }}' in literal|correction) TIMED_MODE=${{ matrix.mode }} GBENCH_CORPUS=QA/Gboard/protection-holdout8.json GBENCH_OUT=qa-gboard/${{ matrix.mode }} python3 -u QA/Gboard/protection8_controlled_speed.py ;; unicode) TIMED_MODE=unicode GBENCH_OUT=qa-gboard/unicode python3 -u QA/Gboard/final7_unicode.py ;; words) GBENCH_CORPUS=QA/Gboard/protection-holdout8.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/protection8_controlled_words.py ;; esac
+      - name: Export evidence even if blocked
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gboard-API37-protection8-controlled-${{ matrix.mode }}
+          path: |
+            qa-gboard/**/*.json
+            qa-gboard/**/*.txt
+            qa-gboard/**/*.png
+            qa-gboard/**/*.xml
