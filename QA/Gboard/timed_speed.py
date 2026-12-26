@@ -1,0 +1,70 @@
+# Official stock Gboard fresh no-snapshot AVD, real calibrated UI; no login.
+exec(open("QA/Gboard/holdout.py").read().split("# Corrections in original order")[0])
+import base64
+mode=os.environ.get("TIMED_MODE","literal");literal=mode!="correction"
+def tree(name):
+ shell('uiautomator dump /sdcard/settings-dump.xml',False)
+ x=shell('cat /sdcard/settings-dump.xml',False)
+ (D/(name+'.xml')).write_text(x);return ET.fromstring(x)
+def click_text(root,label):
+ n=next((v for v in root.iter('node') if v.get('text','').strip().lower()==label.lower()),None)
+ if n is None:return False
+ b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+ if len(b)!=4:return False
+ tap([((b[0]+b[2])//2,(b[1]+b[3])//2)]);time.sleep(.7);return True
+def switch_state(root,label):
+ nodes=list(root.iter('node'));parents={c:p for p in nodes for c in p if c.tag=='node'}
+ n=next((v for v in nodes if v.get('text','').strip().lower()==label.lower()),None)
+ if n is None:return None
+ while n is not None:
+  switches=[d for d in n.iter('node') if d.get('checkable')=='true' and d.get('checked') in ('true','false')]
+  if len(switches)==1:return switches[0].get('checked')
+  n=parents.get(n)
+ return None
+setting_control="stock default autocorrect (correction lane)"
+if literal:
+ g=start('',True);m=mFor(g);w,h,imeh,nav=g
+ tap([(round(w*.65),round(h-imeh+.065*(imeh-nav)))])
+ time.sleep(1.5)
+ try:
+  root=tree('settings')
+  label=next((n.get('text') for n in root.iter('node') if n.get('text','').strip().lower() in ('corrections & suggestions','text correction')),None)
+  assert label and click_text(root,label),"Corrections/settings row not visible"
+  root=tree('correction-options')
+  labels=[n.get('text','') for n in root.iter('node') if n.get('text')]
+  print("GBOARD CORRECTION LABELS",labels,flush=True)
+  for candidate in ["Auto-correction","Auto-correct","Auto-capitalization","Auto-capitalisation","Double-space period","Double space period"]:
+   root=tree('setting-'+candidate.replace(' ','-'))
+   state=switch_state(root,candidate)
+   if state=='true':
+    click_text(root,candidate);root=tree('setting-after-'+candidate.replace(' ','-'))
+   state2=switch_state(root,candidate)
+   if state is not None:print("GBOARD SETTINGS",candidate,state,state2,flush=True)
+  shot('correction-settings')
+ except Exception as ex:print("Gboard literal settings not fully verified",repr(ex),flush=True)
+ g=start('',True);m=mFor(g);enter("thats ",m);time.sleep(.65)
+ ctl=file('field')
+ setting_control="explicit settings attempt; actual no-correction control "+repr(ctl)
+ if ctl!="thats ":setting_control+="; NOT equivalent to correction-off, observed literal outputs only"
+ print("LITERAL CONTROL",setting_control,flush=True)
+speed=json.load(open("QA/Gboard/speed-holdout4.json"))
+if mode=="literal":cases=speed["literals"];rotation=0
+elif mode=="correction":cases=speed["corrections"];rotation=8
+else:
+ u=json.load(open("QA/Gboard/unicode-holdout3.json"))["rows"]
+ cases=[{"id":"U"+str(i+1),"raw":r["expected"],"expected":r["expected"],"required":r["required"],"offsets":[[0,0] for ch in r["expected"]]} for i,r in enumerate(u)];rotation=0
+g=start('',literal);w,h,imeh,nav=g
+encoded=base64.b64encode(json.dumps(cases,ensure_ascii=False).encode()).decode()
+cmd="am instrument -w -e literal "+str(literal).lower()+" -e w "+str(w)+" -e h "+str(h)+" -e top "+str(h-imeh)+" -e span "+str(imeh-nav)+" -e rotation "+str(rotation)+" -e cases "+shlex.quote(encoded)+" qa.gboard/.TimedTapRunner"
+out=shell(cmd,False);print("TIMED INSTRUMENTATION",out,flush=True);(D/'instrumentation.txt').write_text(out)
+for filename in ["timed-warm.json","timed-popup-validation.json","timed-result.json"]:
+ try:(D/filename).write_text(file(filename))
+ except Exception as ex:print("Missing artifact",filename,repr(ex),flush=True)
+rows=json.load(open(D/'timed-result.json'))
+tested=[r for r in rows if r["status"]=="tested" and r.get("all_events_injected")]
+intervals=sum(max(0,r["printable_chars"]-1) for r in tested)
+elapsed=sum(r["elapsed_ms"] for r in tested)
+summary={"mode":mode,"control":setting_control,"tested":len(tested),"total":len(cases),"exact":sum(r["exact"] for r in tested),"required_total":sum(r["required"] for r in tested),"required_exact":sum(r["required"] and r["exact"] for r in tested),"aggregate_achieved_wpm":intervals*12000/elapsed if elapsed else None,"target_wpm":89.955,"extra_mode_shift_taps":sum(r["extra_mode_shift_taps"] for r in tested),"within_target_80_90":sum(80<=r["achieved_wpm"]<=90 for r in tested),"unsupported_or_harness_invalid":len(cases)-len(tested)}
+for row in rows:
+ print("TIMED CASE",json.dumps({k:v for k,v in row.items() if k not in ("down_ms","boundaries")},ensure_ascii=False),flush=True)
+save_result("timed-summary.json",summary);print("GBENCH TIMED SUMMARY",json.dumps(summary),flush=True)
