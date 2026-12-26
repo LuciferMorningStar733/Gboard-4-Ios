@@ -13,6 +13,9 @@ import java.nio.charset.StandardCharsets;
 public class Main extends Activity {
  EditText field;
  volatile String latestText="";
+ android.os.Handler telemetryHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+ org.json.JSONArray telemetry=new org.json.JSONArray();
+ Runnable flush=()->{write("field",latestText);write("timed-telemetry.json",telemetry.toString());};
  boolean timed(){return getIntent().getBooleanExtra("timed",false);}
  void write(String name, String value) {
    try(FileOutputStream f=openFileOutput(name,MODE_PRIVATE)){f.write(value.getBytes(StandardCharsets.UTF_8));}catch(Exception e){throw new RuntimeException(e);}
@@ -30,7 +33,7 @@ public class Main extends Activity {
    field.setText(prefix());field.setSelection(field.length());latestText=field.getText().toString();write("field",latestText);
    field.addTextChangedListener(new TextWatcher(){
      public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-     public void onTextChanged(CharSequence s,int st,int before,int count){latestText=s.toString();if(!timed())write("field",latestText);}
+     public void onTextChanged(CharSequence s,int st,int before,int count){latestText=s.toString();if(!timed())write("field",latestText);else{try{telemetry.put(new org.json.JSONObject().put("uptime_ms",android.os.SystemClock.uptimeMillis()).put("text",latestText));}catch(Exception ignored){}telemetryHandler.removeCallbacks(flush);telemetryHandler.postDelayed(flush,300);}}
      public void afterTextChanged(Editable e){}
    });
    field.getViewTreeObserver().addOnGlobalLayoutListener(()->{
