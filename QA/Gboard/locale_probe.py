@@ -1,5 +1,5 @@
 # Separate official first-party locale profile. No account, no network, no APK source.
-exec(open("QA/Gboard/holdout.py").read().split("# Corrections in original order")[0])
+exec(open("QA/Gboard/holdout.py").read().split("g=start('',False);shot('keyboard-correction')")[0])
 target=os.environ.get("LOCALE_TARGET","en-IN")
 def tree(name):
  shell('uiautomator dump /sdcard/locale-dump.xml',False)
