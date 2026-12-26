@@ -25,9 +25,10 @@ public class GestureRunner extends Instrumentation {
    if(coords.length!=26)throw new IllegalArgumentException("Need 26 validated coordinates");
    for(int i=0;i<26;i++){String[] p=coords[i].split(",");keys.put(alphabet.charAt(i),new float[]{Float.parseFloat(p[0]),Float.parseFloat(p[1])});}
    String[] words=args.getString("words").split(",");
-   int duration=Integer.parseInt(args.getString("duration","350"));
+   int targetMode=Integer.parseInt(args.getString("duration","0"));
    StringBuilder out=new StringBuilder("word\tactual\ttarget_duration_ms\tactual_duration_ms\tinjected_all\n");
    for(String word:words){
+    int duration=targetMode==0?Math.max(250,Math.min(1800,word.length()*120)):targetMode;
     runOnMainSync(()->{
       activity.field.setText("");activity.field.setSelection(0);activity.field.requestFocus();
       InputMethodManager imm=(InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -52,13 +53,13 @@ public class GestureRunner extends Instrumentation {
      float[] pos=p.get(i);int action=i==0?MotionEvent.ACTION_DOWN:(i==p.size()-1?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE);
      ending=SystemClock.uptimeMillis();
      MotionEvent event=MotionEvent.obtain(down,ending,action,pos[0],pos[1],0);event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-     all&=automation.injectInputEvent(event,true);event.recycle();
+     all&=automation.injectInputEvent(event,i==0||i==p.size()-1);event.recycle();
     }
     SystemClock.sleep(650);
     final String[] actual={""};
     runOnMainSync(()->actual[0]=activity.field.getText().toString());
     out.append(word).append('\t').append(actual[0].replace("\t"," ").replace("\n"," ")).append('\t').append(duration).append('\t').append(ending-down).append('\t').append(all).append('\n');
-    activity.write("swipes-"+duration+".tsv",out.toString());
+    activity.write("swipes-"+targetMode+".tsv",out.toString());
    }
    result.putString("stream",out.toString());
    finish(Activity.RESULT_OK,result);
