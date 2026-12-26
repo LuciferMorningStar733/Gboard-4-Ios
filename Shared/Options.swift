@@ -160,6 +160,8 @@ struct RouteCounts:Codable {
 }
 struct LocalCounts:Codable {
     var routes:RouteCounts?
+    // Optional for backward-compatible decoding of existing local diagnostics.
+    var guardedRollovers:Int?
     var taps=0, swipes=0, words=0, corrections=0, undos=0, stalls=0, launches=0
     var worst=0.0
     var keys:[String:TapCloud]=[:]

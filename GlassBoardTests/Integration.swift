@@ -67,6 +67,64 @@ final class Integration: XCTestCase {
         XCTAssertEqual(output.last,102)
     }
 
+    @MainActor func testRapidOverlapRevokesProvisionalGlide() throws {
+        let a=NSObject(), b=NSObject(), c=NSObject()
+        let first=ObjectIdentifier(a), second=ObjectIdentifier(b), third=ObjectIdentifier(c)
+        let spec=LayoutSpec.loadBundled()
+        let canvas=KeyboardCanvasView(spec:spec)
+        let keys=spec.keys(for:.letters)
+        let q=try XCTUnwrap(keys.first{$0.id=="char_q"})
+        let w=try XCTUnwrap(keys.first{$0.id=="char_w"})
+        // A smooth 120 ms loop across just one adjacent key can pass the
+        // existing motion gate even in a typing burst. UIKit may report the
+        // second thumb landing only after this provisional swipe is visible.
+        let route=[q,w,q]
+        var points=[CGPoint]()
+        for (start,end) in zip(route,route.dropFirst()) {
+            for i in 0..<4 {
+                let t=CGFloat(i)/4
+                points.append(CGPoint(x:start.cx+(end.cx-start.cx)*t,y:start.cy+(end.cy-start.cy)*t))
+            }
+        }
+        points.append(CGPoint(x:q.cx,y:q.cy))
+        XCTAssertTrue(canvas.isSwipe(points,durationMs:120,multi:false,key:q,burst:true))
+        var rollover=TouchRollover<ObjectIdentifier>()
+        rollover.establish(first)
+        XCTAssertTrue(rollover.beginOverlap([first,second],establishedStart:1,at:1.13))
+        XCTAssertNil(rollover.establishedGlide)
+        XCTAssertTrue(rollover.contains(first))
+        XCTAssertTrue(rollover.contains(second))
+        XCTAssertFalse(canvas.isSwipe(points,durationMs:140,multi:rollover.contains(first),key:q,burst:true))
+        // Later movement or a third finger must not revive this false glide.
+        rollover.establish(first)
+        XCTAssertNil(rollover.establishedGlide)
+        XCTAssertFalse(rollover.beginOverlap([first,second,third],establishedStart:nil,at:1.4))
+        XCTAssertTrue(rollover.contains(first))
+        // End in reverse order, as with alternating thumbs. Insert each
+        // original key once, in touch-down order, not a decoded ghost word.
+        let sequence=TapSequence()
+        var output=""
+        sequence.begin(first); sequence.begin(second); sequence.begin(third)
+        XCTAssertTrue(rollover.finish(third)); sequence.finish(third) { output+="e" }
+        XCTAssertTrue(rollover.finish(second)); sequence.finish(second) { output+="w" }
+        XCTAssertTrue(output.isEmpty)
+        XCTAssertTrue(rollover.finish(first)); sequence.finish(first) { output+="q" }
+        XCTAssertEqual(output,"qwe")
+
+        // The original key can be recycled as a fresh gesture; no stale
+        // overlap flags. A deliberate longer swipe may finish before a tap.
+        XCTAssertFalse(rollover.contains(first))
+        rollover.establish(first)
+        XCTAssertFalse(rollover.beginOverlap([first,second],establishedStart:2,at:2.35))
+        XCTAssertEqual(rollover.establishedGlide,first)
+        XCTAssertFalse(rollover.finish(first))
+        XCTAssertTrue(rollover.finish(second))
+        rollover.establish(first)
+        rollover.clear()
+        XCTAssertNil(rollover.establishedGlide)
+        XCTAssertFalse(rollover.contains(first))
+    }
+
     @MainActor func testSearchSelectionDuringDeleteAndMemoryWarning() throws {
         let suite=UUID().uuidString
         let isolated=try XCTUnwrap(UserDefaults(suiteName:suite))

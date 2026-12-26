@@ -198,6 +198,7 @@ struct TapReport:View {
             Text("\(data.corrections) corrections • \(data.undos) undone")
             Text("Diagnostics").font(.headline)
             Text("\(data.launches) sessions • \(data.stalls) stalls over 150 ms • \(Int(data.worst*1000)) ms worst delay")
+            Text("Rapid rollovers protected: \(data.guardedRollovers ?? 0)")
             Button("Reset counters",role:.destructive){
                 let keys=data.keys, letters=data.letters
                 metrics.value=LocalCounts();metrics.value.keys=keys;metrics.value.letters=letters;metrics.save()

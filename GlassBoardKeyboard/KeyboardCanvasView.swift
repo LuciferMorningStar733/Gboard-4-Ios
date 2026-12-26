@@ -125,8 +125,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         draggedDelete=nil
         previousDown = nil
         activeTouches.removeAll()
-        overlapping.removeAll()
-        establishedGlide=nil
+        rollover.clear()
         sequence.clear()
         popupKey = nil
         swipeTrail.removeAll()
@@ -170,7 +169,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     func beginsInBurst(at now:TimeInterval) -> Bool {
         defer { previousDown=now }
         guard let prior=previousDown else {return false}
-        return now >= prior && now-prior < 0.30
+        return now >= prior && now-prior < TouchRollover<ObjectIdentifier>.rapidWindow
     }
 
     // The live trail and the final commit share one intent gate. A fast
@@ -228,10 +227,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         }
     }
 
-    // Lock in a clearly established one-finger trace before another thumb
-    // lands. A tap that started during overlap can never gain this exemption.
-    private var establishedGlide:ObjectIdentifier?
-    private var overlapping = Set<ObjectIdentifier>()
+    // Keep overlap arbitration independent of the visual swipe trail.
+    private var rollover = TouchRollover<ObjectIdentifier>()
     private let sequence = TapSequence()
     public override func layoutSubviews() {
         super.layoutSubviews()
@@ -336,7 +333,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         cursorAnchor = point
         let timer = Timer(timeInterval:max(0.22,options.hold-0.1),repeats:false) { [weak self] _ in
             guard let self, self.activeTouches.count == 1,
-                  self.activeTouches[id]?.key.id == "space", !self.overlapping.contains(id) else { return }
+                  self.activeTouches[id]?.key.id == "space", !self.rollover.contains(id) else { return }
             self.beginCursor(id)
         }
         spaceHold = timer
@@ -412,9 +409,15 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             pulse()
             sequence.begin(id)
             if activeTouches.count > 1 {
-                overlapping.formUnion(activeTouches.keys)
-                if let establishedGlide { overlapping.remove(establishedGlide) }
+                let glideStart=rollover.establishedGlide.flatMap { activeTouches[$0]?.startTime }
+                if rollover.beginOverlap(activeTouches.keys, establishedStart:glideStart, at:touch.timestamp),
+                   options.diagnostics {
+                    let metrics=Metrics.shared
+                    metrics.value.guardedRollovers=min(1_000_000,(metrics.value.guardedRollovers ?? 0)+1)
+                    metrics.schedule()
+                }
                 swipeTrail.removeAll()
+                trailTimes.removeAll()
                 spaceHold?.invalidate()
             } else if key.id == "space" { armSpace(id,at:pt) }
             popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
@@ -441,7 +444,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             if entry.key.id=="backspace" {
                 let dx=entry.start.x-touch.location(in:self).x
-                if options.deleteDrag != false,!repeatingDelete,!overlapping.contains(id),
+                if options.deleteDrag != false,!repeatingDelete,!rollover.contains(id),
                    dx>=28 || draggedDelete==id {
                     draggedDelete=id
                     stopBackspaceRepeat()
@@ -463,7 +466,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                     entry.times.append(ms)
                 }
             }
-            if !overlapping.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
+            if !rollover.contains(id), swipeEnabled, page == .letters, entry.key.id.hasPrefix("char_") {
                 if !swipeTrail.isEmpty {
                     if swipeTrail.count != trailTimes.count {swipeTrail.removeAll();trailTimes.removeAll()}
                     if swipeTrail.count >= 128 { swipeTrail.removeFirst(32); trailTimes.removeFirst(32) }
@@ -472,7 +475,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 } else if isSwipe(entry.path,durationMs:(touch.timestamp-entry.startTime)*1000,
                                   multi:false,key:entry.key,burst:entry.burst) {
                     popupKey=nil
-                    establishedGlide=id
+                    rollover.establish(id)
                     trailTimes=Array(entry.times.suffix(128))
                     swipeTrail=entry.path.suffix(128).map { CGPoint(x:$0.x*bounds.width,y:$0.y*bounds.height) }
                 }
@@ -486,8 +489,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
-            if establishedGlide==id { establishedGlide=nil }
-            let multi = overlapping.remove(id) != nil
+            let multi = rollover.finish(id)
             if entry.key.id == "space" {
                 if cursorTouch == id { dragCursor(to:touch.location(in:self)) }
                 if endSpace(id) {
@@ -558,9 +560,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 draggedDelete=nil
                 delegate?.canvasDeleteDrag(0,commit:true)
             }
-            if establishedGlide==id { establishedGlide=nil }
             activeTouches.removeValue(forKey:id)
-            overlapping.remove(id)
+            _ = rollover.finish(id)
             sequence.finish(id)
         }
         stopBackspaceRepeat()
@@ -573,7 +574,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         stopBackspaceRepeat()
         backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
             guard let self, self.activeTouches.count==1,let id=self.activeTouches.keys.first,
-                  self.activeTouches[id]?.key.id=="backspace",!self.overlapping.contains(id) else {return}
+                  self.activeTouches[id]?.key.id=="backspace",!self.rollover.contains(id) else {return}
             self.repeatingDelete=true
             self.delegate?.canvasDidRequestRepeatBackspace()
         }
