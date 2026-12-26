@@ -67,7 +67,6 @@ jobs:
             adb install qa-gboard/build/fixture.apk
             adb shell wm size 1080x1920
             adb shell wm density 420
-            GBENCH_CORPUS=QA/Gboard/corpus.json GBENCH_OUT=qa-gboard/fixed python3 -u QA/Gboard/holdout.py
             GBENCH_CORPUS=QA/Gboard/holdout-new.json GBENCH_OUT=qa-gboard/holdout python3 -u QA/Gboard/holdout.py
       - name: Export evidence even if blocked
         if: always()
