@@ -18,3 +18,5 @@ Ordinary compiled native test passed: five malformed cases including finite-over
 Product candidates are QA-only, not installable. Do not confuse optimization or corrupt-input guards with actual physical touch responsiveness.
 Combined safety+prefix candidate also returned zero changed ranked candidate words, scores or flags versus base on all 2,080 #29 paths. All 1,908 fresh subset paths identical.
 All eight fixed native release suites passed again with the combined prefix+finite-coordinate candidate, including the added overflow test; exact mapped index unchanged.
+
+AddressSanitizer + UndefinedBehaviorSanitizer: engine and all vendored C++ compiled with -O1 -g -fsanitize=address,undefined; 5 malformed, 64 more corrupted finite and 150 varied valid-sized cases executed successfully (exit 0), no ASan or UBSan diagnostics. Initial leak-enabled run completed inputs but LeakSanitizer failed at exit under ptrace; rerun disabled leak detection only. Leak safety remains unverified, no physical iPhone claim.
