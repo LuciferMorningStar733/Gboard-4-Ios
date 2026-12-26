@@ -27,6 +27,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
     var testStrip:[UIButton] { candidateButtons }
+    private(set) var testCandidateStyleUpdates=0
+    func testRerenderCandidates() { updateCandidates() }
     func selectForTest(_ tool:BoardTool) { runTool(tool) }
     func useWritingDraftForTest(_ model:WritingDraft) {draft=model}
     var testCanvas: KeyboardCanvasView { canvasView }
@@ -149,7 +151,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // One in-flight decode per document. Preserve input order even when
     // a second gesture or a space arrives before the worker returns.
     private enum FollowingInput {
-        case tap(KeySpec, CGPoint?, TapPoint?)
+        case tap(KeySpec, CGPoint?, TapPoint?, CFTimeInterval?)
         case glide([CGPoint], Double, [Double], Float)
         case accent(KeySpec, String)
         case repeatDelete
@@ -177,7 +179,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard connected, appearanceEpoch==epoch, documentID==origin else {break}
             if enqueue(event) {continue}
             switch event {
-            case let .tap(key,contact,tap): applyKey(key,contact:contact,tap:tap)
+            case let .tap(key,contact,tap,queuedAt):
+                if let queuedAt {
+                    metrics.recordLatency(.swipeBarrier,ms:(CACurrentMediaTime()-queuedAt)*1000)
+                }
+                applyKey(key,contact:contact,tap:tap)
             case let .glide(points,ms,times,aspect): canvasDidCommitSwipe(points:points,durationMs:ms,times:times,aspect:aspect)
             case let .accent(key,accent): canvasDidLongPressKey(key,accent:accent)
             case .repeatDelete: canvasDidRequestRepeatBackspace()
@@ -818,6 +824,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var cachedToolPage: KeyboardPage?
     private var swipeStrip=false
     private var candidateButtons=[UIButton]()
+    private struct CandidateStyle:Equatable {
+        let theme:KeyboardTheme
+        let size:Double
+        let marked:Bool
+        let highlighted:Bool
+    }
+    private var candidateStyles=[CandidateStyle?]()
     private func updateCandidates() {
         UIView.performWithoutAnimation { renderCandidates() }
     }
@@ -830,23 +843,37 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let center=correcting || isSwipeResult || currentToken.isEmpty ? 0 : (literal==0 && suggestions.count>1 ? 1 : 0)
         let left=literal.flatMap{$0 != center ? $0 : nil} ?? (center==0 ? 1 : 0)
         let order=[left,center,3-left-center]
+        if candidateStyles.count != candidateButtons.count {
+            candidateStyles=Array(repeating:nil,count:candidateButtons.count)
+        }
         for (slot,button) in candidateButtons.enumerated() {
             let index=order[slot]
             let item=suggestions.indices.contains(index) ? suggestions[index] : nil
             let word=item?.word ?? ""
             let marked=slot==1 && o.highlight && !word.isEmpty
             let highlighted=marked && correcting
-            let tint=style.isLight ? UIColor(red:0.02,green:0.28,blue:0.66,alpha:1) : UIColor(red:0.65,green:0.86,blue:1,alpha:1)
-            button.tag=index
-            button.isEnabled=item != nil
-            button.titleLabel?.font = .systemFont(ofSize:CGFloat(o.barSize),weight:marked ? .semibold : .regular)
-            button.backgroundColor=marked ? (highlighted ? tint : style.ink).withAlphaComponent(highlighted ? 0.14 : 0.07) : .clear
-            button.layer.borderWidth=highlighted ? 0.55 : 0
-            button.layer.borderColor=tint.withAlphaComponent(0.24).cgColor
-            if button.currentTitle != word {button.setTitle(word,for:.normal)}
-            button.setTitleColor(highlighted ? tint : style.ink,for:.normal)
-            button.accessibilityLabel=word
-            button.accessibilityHint=item?.replacesSuffix != nil ? "Join the previous two parts" : highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
+            // A literal and its worker result arrive separately. Keep every
+            // target/tag synchronous, but don't invalidate UIKit font/layout,
+            // border and color state if the visual treatment is identical.
+            let visual=CandidateStyle(theme:style,size:o.barSize,marked:marked,highlighted:highlighted)
+            if candidateStyles[slot] != visual {
+                let tint=style.isLight ? UIColor(red:0.02,green:0.28,blue:0.66,alpha:1) : UIColor(red:0.65,green:0.86,blue:1,alpha:1)
+                button.titleLabel?.font = .systemFont(ofSize:CGFloat(o.barSize),weight:marked ? .semibold : .regular)
+                button.backgroundColor=marked ? (highlighted ? tint : style.ink).withAlphaComponent(highlighted ? 0.14 : 0.07) : .clear
+                button.layer.borderWidth=highlighted ? 0.55 : 0
+                button.layer.borderColor=tint.withAlphaComponent(0.24).cgColor
+                button.setTitleColor(highlighted ? tint : style.ink,for:.normal)
+                candidateStyles[slot]=visual
+                #if DEBUG
+                testCandidateStyleUpdates+=1
+                #endif
+            }
+            if button.tag != index {button.tag=index}
+            if button.isEnabled != (item != nil) {button.isEnabled=item != nil}
+            if button.title(for:.normal) != word {button.setTitle(word,for:.normal)}
+            if button.accessibilityLabel != word {button.accessibilityLabel=word}
+            let hint=item?.replacesSuffix != nil ? "Join the previous two parts" : highlighted ? "Space applies this correction" : (word==currentToken ? "Keep original spelling" : "Insert suggestion")
+            if button.accessibilityHint != hint {button.accessibilityHint=hint}
         }
     }
     @objc private func hideKeyboardNow() { dismissKeyboard() }
@@ -876,6 +903,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         swipeStrip=isSwipeResult
         candidateButtons.removeAll()
+        candidateStyles.removeAll()
         toolbarContainer.subviews.forEach { $0.removeFromSuperview() }
         let stack = UIStackView()
         stack.axis = .horizontal
@@ -1109,10 +1137,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidTapKey(_ key: KeySpec) {
         guard readyForChanges,connected,!editingHost else {return}
         let point=canvasView.contact, tap=canvasView.lastTap
-        if enqueue(.tap(key,point,tap)) {return}
+        let queuedAt=pendingGlide != nil && profile.value.options.diagnostics ? CACurrentMediaTime():nil
+        if enqueue(.tap(key,point,tap,queuedAt)) {return}
         applyKey(key,contact:point,tap:tap)
     }
     private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?) {
+        let measure=profile.value.options.diagnostics && key.kind=="char" && key.label.first?.isLetter==true
+        let began=measure ? CACurrentMediaTime():nil
         if resizeBar != nil {return}
         if let draft {liveKey(key,draft);return}
         if restoredChoice != nil {resetEditing()}
@@ -1126,8 +1157,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){return}
         var outstanding: CursorStamp?
+        var verifiedLiteralContext:CursorStamp?
         if let expected=stamp {
             let actual=cursor()
+            if actual==expected, !currentToken.isEmpty, !isSwipeResult,
+               pendingPeriod==nil, key.kind=="char", key.label.first?.isLetter==true {
+                // Already verified the same uninterrupted in-word cursor.
+                // There is no host edit before the literal insert below.
+                // Reuse only the exact match; delayed echoes and boundaries
+                // keep their fresh reads and existing guards.
+                verifiedLiteralContext=actual
+            }
             if expected != actual {
                 if key.kind=="char", key.label.first?.isLetter==true, awaitingEcho(actual,expected:expected) {
                     outstanding=expected
@@ -1214,9 +1254,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             break
         }
 
-        let before=profile.value.options.capitalize ? (inputProxy.documentContextBeforeInput ?? "") : ""
-        let cap=profile.value.options.capitalize && proseField && canvasView.shiftState==0 && currentToken.isEmpty && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
-            (before.isEmpty || before.hasSuffix("\n") || [". ","! ","? "].contains(where:before.hasSuffix))
+        let wantsCap=key.kind=="char" && profile.value.options.capitalize && canvasView.shiftState==0 &&
+            currentToken.isEmpty && proseField && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none
+        // Capitalization needs the context only at the start of a token.
+        let before=wantsCap ? (inputProxy.documentContextBeforeInput ?? "") : ""
+        let cap=wantsCap && (before.isEmpty || before.hasSuffix("\n") || [". ","! ","? "].contains(where:before.hasSuffix))
         let ch = (key.kind == "char" && (canvasView.shiftState > 0 || cap)) ? key.label.uppercased() : key.label
         // A dot can start a domain. Delay correction until a following space.
         if ch==".",let expected=stamp,expected==cursor(),expected.permits(currentToken),
@@ -1228,16 +1270,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             return
         }
         if [",","!","?",";"].contains(ch) { commitBoundary(separator:ch); return }
-        let acknowledged = cursor()
+        let acknowledged = verifiedLiteralContext ?? cursor()
         var prior = outstanding ?? acknowledged
         if prior == nil, currentToken.isEmpty, inputProxy.selectedText?.isEmpty != false,
            inputProxy.documentContextBeforeInput == nil, let id=documentID {
             // Empty fields can return nil until their first edit is reflected.
             prior = CursorStamp(id:id,before:"",after:String((inputProxy.documentContextAfterInput ?? "").prefix(32)))
         }
+        let insertingAt=began.map { _ in CACurrentMediaTime() }
         sendingLiteral = true
         inputProxy.insertText(ch)
         sendingLiteral = false
+        if let began, let insertingAt {
+            let returned=CACurrentMediaTime()
+            metrics.recordLatency(.beforeInsert,ms:(insertingAt-began)*1000)
+            metrics.recordLatency(.proxyInsert,ms:(returned-insertingAt)*1000)
+        }
         lastAutoUndo = nil
         undoStamp = nil
         if key.kind == "char" && ch.first?.isLetter == true {
@@ -1265,6 +1313,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             // intended suffix, then require an exact live match before deleting.
             let observed = cursor()
             let expected = prior?.appending(ch) ?? observed
+            if measure,let expected,prior != nil {
+                metrics.recordEchoMatch(observed==expected)
+            }
             let behind = outstanding != nil && observed == acknowledged
             pendingEcho = behind ? acknowledged : ((observed == nil || observed == prior) ? prior : nil)
             if let prior, observed != nil, observed != prior, observed != expected, !behind {

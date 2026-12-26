@@ -206,6 +206,11 @@ public final class OfflineEngineWrapper {
     }
     #endif
 
+    private func isCurrentRanking(_ ticket:UInt64)->Bool {
+        revisionLock.lock()
+        defer {revisionLock.unlock()}
+        return latest==ticket
+    }
     public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], joinLeft:String? = nil, completion: @escaping ([SuggestionItem]) -> Void) {
         revisionLock.lock()
         latest &+= 1
@@ -215,11 +220,11 @@ public final class OfflineEngineWrapper {
         // Drop superseded tickets on the serial queue without delaying the final tap.
         queue.async { [weak self] in
             guard let self else { return }
-            self.revisionLock.lock()
-            let current = self.latest == ticket
-            self.revisionLock.unlock()
-            guard current else { return }
+            guard self.isCurrentRanking(ticket) else {return}
             var items = self.rankReadOnly(token: token, prevWord: prevWord, maxOut: 3, points:points)
+            // A newer touch may have superseded this request during ranking.
+            // The expensive optional joined-word lookup is pointless then.
+            guard self.isCurrentRanking(ticket) else {return}
             if let left=joinLeft, !token.isEmpty, left.count>=2, token.count>=2 {
                 let span=left+" "+token
                 if var joined=self.rankReadOnly(token:span,prevWord:"",maxOut:1).first,
@@ -230,11 +235,19 @@ public final class OfflineEngineWrapper {
                 }
             }
             self.revisionLock.lock()
-            if self.latest==ticket, !token.isEmpty, let first=items.first {
+            let current=self.latest==ticket
+            if current, !token.isEmpty, let first=items.first {
                 self.readyItem=(token,prevWord,points,first)
             }
             self.revisionLock.unlock()
-            DispatchQueue.main.async { completion(items) }
+            guard current else {return}
+            // A callback can sit on Main even after a newer key has arrived.
+            // Never dispatch its obsolete candidate presentation at all.
+            let rankedItems=items
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.isCurrentRanking(ticket) else {return}
+                completion(rankedItems)
+            }
         }
     }
 

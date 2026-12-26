@@ -129,7 +129,7 @@ struct Controls:View {
             case .data:
                 Toggle("Local typing statistics",isOn:opt.stats)
                 Toggle("Adaptive tap map",isOn:opt.adapt)
-                Toggle("Measure stalls and swipe routing",isOn:opt.diagnostics)
+                Toggle("Measure stalls, input timing and swipe routing",isOn:opt.diagnostics)
                 TapReport(profile:profile)
             }
         }.buttonStyle(.borderless)
@@ -199,10 +199,18 @@ struct TapReport:View {
             Text("Diagnostics").font(.headline)
             Text("\(data.launches) sessions • \(data.stalls) stalls over 150 ms • \(Int(data.worst*1000)) ms worst delay")
             Text("Rapid rollovers protected: \(data.guardedRollovers ?? 0)")
-            Button("Reset counters",role:.destructive){
-                let keys=data.keys, letters=data.letters
-                metrics.value=LocalCounts();metrics.value.keys=keys;metrics.value.letters=letters;metrics.save()
+            if let latency=data.inputLatency {
+                ForEach(InputLatencyStage.allCases,id:\.self) { stage in
+                    if let bucket=latency.stages[stage.rawValue],bucket.samples>0 {
+                        Text("\(stage.label): \(bucket.meanMs, specifier: "%.1f") ms avg · \(bucket.peakMs, specifier: "%.1f") ms max · \(bucket.overFrame)/\(bucket.samples) over 16.7 ms")
+                    }
+                }
+                if latency.echoChecks>0 {
+                    Text("Immediate proxy context matches: \(latency.echoMatches)/\(latency.echoChecks)")
+                }
+                Text("Finger contact uses UIKit's touch timestamps. The other stages measure keyboard processing and proxy calls, not physical haptic onset or host text rendering. Context mismatches may also be caused by bounded or unavailable host text. Only aggregate timings are stored.").font(.caption)
             }
+            Button("Reset counters",role:.destructive){ metrics.resetCounters() }
         }.font(.subheadline)
     }
 }

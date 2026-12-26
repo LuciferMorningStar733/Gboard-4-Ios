@@ -161,10 +161,80 @@ struct RouteCounts:Codable {
         milliseconds+=elapsed
     }
 }
+// Counts and durations only: no keystrokes, words, touch coordinates,
+// exact timestamps, host identity or cursor data are recorded here.
+enum InputLatencyStage:String,CaseIterable {
+    case feedback, contactDuration, orderedRelease, beforeInsert, proxyInsert, swipeBarrier
+    var label:String {
+        switch self {
+        case .feedback:return "Touch-down handling"
+        case .contactDuration:return "Finger contact before release"
+        case .orderedRelease:return "Release to ordered delivery"
+        case .beforeInsert:return "Before literal insertion"
+        case .proxyInsert:return "Host insertion call"
+        case .swipeBarrier:return "Waiting for swipe result"
+        }
+    }
+}
+struct LatencyBucket:Codable,Equatable {
+    var samples=0, overFrame=0, over50ms=0
+    var totalMs=0.0, peakMs=0.0
+    var meanMs:Double {samples>0 ? totalMs/Double(samples):0}
+    var valid:Bool {
+        (0...1_000_000).contains(samples) && (0...samples).contains(overFrame) &&
+        (0...overFrame).contains(over50ms) && (0...60_000).contains(peakMs) &&
+        (0...60_000*Double(samples)).contains(totalMs)
+    }
+    mutating func add(_ ms:Double) {
+        guard ms.isFinite,(0...60_000).contains(ms) else {return}
+        if !valid || samples>=1_000_000 { self=LatencyBucket() }
+        samples+=1
+        totalMs+=ms
+        peakMs=max(peakMs,ms)
+        if ms>16.67 {overFrame+=1}
+        if ms>50 {over50ms+=1}
+    }
+    mutating func merge(_ other:Self) {
+        guard other.valid,other.samples>0 else {return}
+        if !valid || samples+other.samples>1_000_000 {self=other;return}
+        samples+=other.samples
+        overFrame+=other.overFrame
+        over50ms+=other.over50ms
+        totalMs+=other.totalMs
+        peakMs=max(peakMs,other.peakMs)
+    }
+}
+struct InputLatencyCounts:Codable,Equatable {
+    var stages:[String:LatencyBucket]=[:]
+    var echoChecks=0, echoMatches=0
+    var valid:Bool {
+        (0...1_000_000).contains(echoChecks) && (0...echoChecks).contains(echoMatches) &&
+        stages.count<=InputLatencyStage.allCases.count &&
+        stages.allSatisfy{InputLatencyStage(rawValue:$0.key) != nil && $0.value.valid}
+    }
+    mutating func add(_ stage:InputLatencyStage,ms:Double) {
+        guard ms.isFinite,(0...60_000).contains(ms) else {return}
+        stages[stage.rawValue,default:LatencyBucket()].add(ms)
+    }
+    mutating func recordEchoMatch(_ matched:Bool) {
+        if !valid || echoChecks>=1_000_000 {echoChecks=0;echoMatches=0}
+        echoChecks+=1
+        if matched {echoMatches+=1}
+    }
+    mutating func merge(_ other:Self) {
+        guard other.valid else {return}
+        if !valid { self=InputLatencyCounts() }
+        if echoChecks+other.echoChecks>1_000_000 {echoChecks=0;echoMatches=0}
+        echoChecks+=other.echoChecks
+        echoMatches+=other.echoMatches
+        for (name,bucket) in other.stages { stages[name,default:LatencyBucket()].merge(bucket) }
+    }
+}
 struct LocalCounts:Codable {
     var routes:RouteCounts?
     // Optional for backward-compatible decoding of existing local diagnostics.
     var guardedRollovers:Int?
+    var inputLatency:InputLatencyCounts?
     var taps=0, swipes=0, words=0, corrections=0, undos=0, stalls=0, launches=0
     var worst=0.0
     var keys:[String:TapCloud]=[:]
@@ -207,6 +277,17 @@ final class Metrics:ObservableObject {
     private let key="gb.private.counts"
     @Published var value:LocalCounts
     private var scheduled=false
+    // Buffer timing samples for the existing periodic save so enabling
+    // diagnostics doesn't publish a SwiftUI model change on every tap.
+    private var pendingLatency=InputLatencyCounts()
+    func recordLatency(_ stage:InputLatencyStage,ms:Double) {
+        pendingLatency.add(stage,ms:ms)
+        schedule()
+    }
+    func recordEchoMatch(_ matched:Bool) {
+        pendingLatency.recordEchoMatch(matched)
+        schedule()
+    }
     init(){
         value=UserDefaults.standard.data(forKey:key).flatMap { try? JSONDecoder().decode(LocalCounts.self,from:$0) } ?? LocalCounts()
     }
@@ -217,7 +298,19 @@ final class Metrics:ObservableObject {
     }
     func save(){
         scheduled=false
+        if !pendingLatency.stages.isEmpty || pendingLatency.echoChecks>0 {
+            var merged=value.inputLatency ?? InputLatencyCounts()
+            merged.merge(pendingLatency)
+            pendingLatency=InputLatencyCounts()
+            value.inputLatency=merged
+        }
         UserDefaults.standard.set(try? JSONEncoder().encode(value),forKey:key)
+    }
+    func resetCounters(){
+        pendingLatency=InputLatencyCounts()
+        let keys=value.keys, letters=value.letters
+        var reset=LocalCounts(); reset.keys=keys; reset.letters=letters
+        value=reset;save()
     }
     func resetMap(){
         value.keys=[:]; value.letters=TapCloud(); save()
@@ -238,6 +331,8 @@ extension LocalCounts {
             guard (0...1000000).contains(r.total), (0...1e12).contains(r.milliseconds),
                   [r.neural,r.sparse,r.empty,r.fast,r.dense,r.protected,r.uncertain,r.attempted].allSatisfy({(0...r.total).contains($0)}) else {return nil}
         }
+        guard value.inputLatency?.valid != false,
+              value.guardedRollovers.map({(0...1_000_000).contains($0)}) != false else {return nil}
         let ids=Set(LayoutSpec.loadBundled().keys(for:.letters).map(\.id))
         guard Set(value.keys.keys).isSubset(of:ids) else {return nil}
         for cloud in Array(value.keys.values)+[value.letters] {

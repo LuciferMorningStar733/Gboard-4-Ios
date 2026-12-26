@@ -72,7 +72,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
               candidate.kind=="char" else { return key }
         return candidate
     }
-    func deliver(_ key:KeySpec,at point:CGPoint) {
+    func deliver(_ key:KeySpec,at point:CGPoint,contactMs:Double?=nil) {
         let r=key.rect(in:bounds)
         if options.adapt && page == .letters {
             lastTap=TapPoint(id:key.id,x:(point.x-r.midX)/max(1,r.width),y:(point.y-r.midY)/max(1,r.height))
@@ -86,6 +86,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         delegate?.canvasDidTapKey(key)
         contact=nil
         lastTap=nil
+        if options.diagnostics, key.kind=="char",let contactMs {
+            Metrics.shared.recordLatency(.contactDuration,ms:contactMs)
+        }
     }
     public weak var delegate: KeyboardCanvasDelegate?
 
@@ -404,6 +407,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     // MARK: - Multi-Touch Rollover Handling
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let began=options.diagnostics ? CACurrentMediaTime():nil
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             guard cursorTouch == nil else { continue }
             let pt = touch.location(in: self)
@@ -421,7 +425,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 if rollover.beginOverlap(activeTouches.keys, establishedStart:glideStart, at:touch.timestamp),
                    options.diagnostics {
                     let metrics=Metrics.shared
-                    metrics.value.guardedRollovers=min(1_000_000,(metrics.value.guardedRollovers ?? 0)+1)
+                    metrics.value.guardedRollovers=min(999_999,max(0,metrics.value.guardedRollovers ?? 0))+1
                     metrics.schedule()
                 }
                 swipeTrail.removeAll()
@@ -438,6 +442,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
         }
         refreshFeedback()
+        if let began {
+            Metrics.shared.recordLatency(.feedback,ms:(CACurrentMediaTime()-began)*1000)
+        }
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -460,6 +467,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 }
                 continue
             }
+            // An overlapping tap can never become a glide, even if the
+            // other finger lifts first. Avoid allocating/retaining its unused
+            // coalesced path. Digits and symbols never go through swipe decode.
+            guard !rollover.contains(id), swipeEnabled, page == .letters,
+                  entry.key.id.hasPrefix("char_") else { continue }
             let samples = event?.coalescedTouches(for:touch) ?? [touch]
             for sample in samples {
                 let pt = sample.location(in:self)
@@ -494,6 +506,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let releasedAt=options.diagnostics ? CACurrentMediaTime():nil
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
@@ -518,6 +531,19 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 continue
             }
             let durationMs = (touch.timestamp - entry.startTime) * 1000.0
+            if multi {
+                // Rollover arbitration has already excluded swipe, flick
+                // and long hold. Deliver exactly the original key on release
+                // in the same touch-down order, with no path copying.
+                sequence.finish(id) { [weak self] in
+                    guard let self else {return}
+                    if let releasedAt {
+                        Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
+                    }
+                    self.deliver(entry.key,at:entry.start,contactMs:durationMs)
+                }
+                continue
+            }
             let endPt = touch.location(in: self)
             let moved = hypot(endPt.x - entry.start.x, endPt.y - entry.start.y)
 
@@ -540,6 +566,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let path=samples
             sequence.finish(id) { [weak self] in
                 guard let self else { return }
+                if let releasedAt {
+                    Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
+                }
                 if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
                     self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs,times:times,aspect:aspect)
                 } else if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
@@ -554,8 +583,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                     } else if let choices=Self.accentMap[entry.key.label] {
                         let index=min(choices.count-1,Int((durationMs-self.options.hold*1000)/280))
                         self.delegate?.canvasDidLongPressKey(entry.key,accent:choices[index])
-                    } else { self.deliver(entry.key,at:entry.start) }
-                } else { self.deliver(entry.key,at:entry.start) }
+                    } else { self.deliver(entry.key,at:entry.start,contactMs:durationMs) }
+                } else { self.deliver(entry.key,at:entry.start,contactMs:durationMs) }
             }
         }
         swipeTrail.removeAll()
@@ -835,7 +864,9 @@ final class KeycapView: UIView {
             let animation = CABasicAnimation(keyPath:"transform.scale")
             animation.fromValue = pressed ? 1.0 : 0.94
             animation.toValue = pressed ? 0.94 : 1.0
-            animation.duration = pressed ? 0.055 : 0.115
+            // Feedback begins on touch-down. Keep the brief depth effect
+            // closer to the cadence of alternating thumbs at 60 Hz.
+            animation.duration = pressed ? 0.033 : 0.066
             animation.fillMode = .forwards
             animation.isRemovedOnCompletion = !pressed
             layer.add(animation,forKey:"keyDepth")

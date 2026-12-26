@@ -161,6 +161,92 @@ final class Integration: XCTestCase {
         XCTAssertEqual(doc.text,"25%%__Δ")
     }
 
+    @MainActor func testFastLiteralPathUsesTwoContextReadsAndKeepsStripStable() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(defaults)
+        profile.value.options.capitalize=true
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ c:Character)throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="char_"+String(c)}))
+        }
+        // The first character may need a capitalization/context check. Once
+        // inside an acknowledged word each tap reads before and after exactly
+        // once; the old path also read capitalization and the same cursor again.
+        try tap("n")
+        for c in "etwork" {
+            doc.contextReads=0
+            try tap(c)
+            XCTAssertEqual(doc.contextReads,2,"Duplicate proxy context read during the in-word literal path")
+        }
+        XCTAssertEqual(doc.text.lowercased(),"network")
+        XCTAssertEqual(board.testStrip.count,3)
+        let before=board.testCandidateStyleUpdates
+        board.testRerenderCandidates()
+        board.testRerenderCandidates()
+        XCTAssertEqual(board.testCandidateStyleUpdates,before,"Identical candidate appearance should not invalidate UIKit styles")
+        // The strip is still active and its actual targets survive the cache.
+        XCTAssertTrue(board.testStrip.contains{$0.currentTitle=="Network" || $0.currentTitle=="network"})
+        // Host context mutations still take the slow, safe path.
+        doc.documentIdentifier=UUID()
+        doc.text="unrelated "
+        try tap("x")
+        XCTAssertEqual(doc.text.lowercased(),"unrelated x")
+    }
+
+    func testInputLatencyAggregationIsBoundedAndBackwardCompatible()throws {
+        var first=InputLatencyCounts(), second=InputLatencyCounts()
+        first.add(.feedback,ms:2)
+        first.add(.feedback,ms:20)
+        first.add(.feedback,ms:.nan)
+        first.add(.feedback,ms:-1)
+        second.add(.feedback,ms:60)
+        second.add(.proxyInsert,ms:5)
+        first.recordEchoMatch(true)
+        second.recordEchoMatch(false)
+        first.merge(second)
+        let feedback=try XCTUnwrap(first.stages[InputLatencyStage.feedback.rawValue])
+        XCTAssertEqual(feedback.samples,3)
+        XCTAssertEqual(feedback.overFrame,2)
+        XCTAssertEqual(feedback.over50ms,1)
+        XCTAssertEqual(feedback.peakMs,60)
+        XCTAssertEqual(feedback.meanMs,82.0/3.0,accuracy:0.001)
+        XCTAssertEqual(first.echoChecks,2)
+        XCTAssertEqual(first.echoMatches,1)
+        XCTAssertTrue(first.valid)
+        let old=LocalCounts()
+        XCTAssertNil(try JSONDecoder().decode(LocalCounts.self,from:JSONEncoder().encode(old)).inputLatency)
+        var updated=old;updated.inputLatency=first
+        XCTAssertEqual(LocalCounts.read(updated.export)?.inputLatency,first)
+        var invalid=first
+        invalid.stages["unknown"]=LatencyBucket()
+        updated.inputLatency=invalid
+        XCTAssertNil(LocalCounts.read(updated.export))
+    }
+
+    @MainActor func testSupersededRankingDoesNotRunStaleMainCallback()async {
+        let engine=OfflineEngineWrapper()
+        _ = engine.suggestSync(token:"ready")
+        var results=[String]()
+        engine.suggestAsync(token:"typing") { _ in results.append("superseded") }
+        // Drain the worker without yielding Main: its first callback is queued
+        // but not yet able to execute. A newer input invalidates that callback.
+        _ = engine.suggestSync(token:"ready")
+        engine.suggestAsync(token:"network") { _ in results.append("current") }
+        _ = engine.suggestSync(token:"ready")
+        for _ in 0..<50 {
+            if !results.isEmpty {break}
+            try? await Task.sleep(nanoseconds:5_000_000)
+        }
+        XCTAssertEqual(results,["current"])
+    }
+
     @MainActor func testSearchSelectionDuringDeleteAndMemoryWarning() throws {
         let suite=UUID().uuidString
         let isolated=try XCTUnwrap(UserDefaults(suiteName:suite))
