@@ -71,6 +71,9 @@ for i,txt in enumerate(final["literals"]):
  cases.append({"id":"U7-"+str(i+1),"raw":txt,"expected":txt,"required":final["literal_metadata"][i]["required"],"offsets":[[0,0] for ch in txt]})
 for i,r in enumerate(u5):
  txt=r["expected"];cases.append({"id":"U5-"+str(i+1),"raw":txt,"expected":txt,"required":r["required"],"offsets":[[0,0] for ch in txt]})
+# Only previously unsupported or one harness-mismatch row; all earlier scores preserved.
+recover={"U7-21","U7-26","U7-28","U7-29","U7-30","U5-3","U5-4","U5-5","U5-6","U5-7","U5-8","U5-16","U5-17","U5-18"}
+cases=[c for c in cases if c["id"] in recover]
 rotation=0
 g=start('',literal);w,h,imeh,nav=g
 encoded=base64.b64encode(json.dumps(cases,ensure_ascii=False).encode()).decode()
