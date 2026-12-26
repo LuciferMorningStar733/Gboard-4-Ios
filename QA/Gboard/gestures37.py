@@ -16,18 +16,18 @@ def gestures(words,dur,name):
  rows=[]
  for line in data.splitlines()[1:]:
   word,actual,target_ms,actual_ms,injected=line.split("\t")
-  valid=injected=="true" and abs(int(actual_ms)-dur)<=max(100,dur*.2)
+  valid=injected=="true" and abs(int(actual_ms)-int(target_ms))<=max(75,int(target_ms)*.2)
   rows.append({"expected":word,"actual":actual,"target_ms":int(target_ms),"actual_ms":int(actual_ms),"injected_all":injected=="true","valid_timing":valid,"match":actual.strip().lower()==word,"empty":not bool(actual.strip()),"exact":actual.strip()==word})
  save_result(name+".json",rows)
  return rows
-warm=gestures(["hello","world","keyboard","quick","typing"],1100,"warm-1100")
+warm=gestures(["hello","world","keyboard","quick","typing"],0,"warm-adaptive")
 warmvalid=[r for r in warm if r["valid_timing"]]
 warmgood=sum(r["match"] for r in warmvalid)
 print("GESTURE WARM",warmgood,"/",len(warmvalid),"total",len(warm),flush=True)
 assert len(warmvalid)>=4 and warmgood>=3,"Warm gesture failed; no valid accuracy comparison"
-for dur in [700,1100]:
+for dur in [0]:
  rows=gestures(words,dur,"swipes-"+str(dur))
  valid=[r for r in rows if r["valid_timing"]]
- summary={"duration_ms":dur,"total":len(rows),"valid":len(valid),"top1_case_insensitive":sum(r["match"] for r in valid),"exact_case":sum(r["exact"] for r in valid),"empty":sum(r["empty"] for r in valid),"nonmatching_nonempty":sum(not r["empty"] and not r["match"] for r in valid),"invalid_timing_or_injection":len(rows)-len(valid)}
+ summary={"duration_ms":"adaptive 120 ms/letter (250-1800ms)","total":len(rows),"valid":len(valid),"top1_case_insensitive":sum(r["match"] for r in valid),"exact_case":sum(r["exact"] for r in valid),"empty":sum(r["empty"] for r in valid),"nonmatching_nonempty":sum(not r["empty"] and not r["match"] for r in valid),"invalid_timing_or_injection":len(rows)-len(valid)}
  save_result("gesture-summary-"+str(dur)+".json",summary)
  print("GBENCH GESTURE",json.dumps(summary),flush=True)
