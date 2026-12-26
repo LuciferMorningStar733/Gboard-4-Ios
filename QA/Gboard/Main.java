@@ -31,6 +31,7 @@ public class Main extends Activity {
    boolean normalEditor=getIntent().getBooleanExtra("normalEditor",false);
    field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|(normalEditor?0:EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING));
    write("editor-options",Integer.toHexString(field.getImeOptions()));
+   write("editor-type",Integer.toHexString(field.getInputType()));
    setContentView(field);
    field.setText(prefix());field.setSelection(field.length());latestText=field.getText().toString();write("field",latestText);
    field.addTextChangedListener(new TextWatcher(){
