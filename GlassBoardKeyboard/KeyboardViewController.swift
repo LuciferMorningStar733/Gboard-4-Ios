@@ -1607,7 +1607,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p=profile.value
         guard p.rejected[lookup]==nil,p.rejected[typed]==nil,
               !p.pins.contains(typed),!p.pins.contains(lookup) else {return false}
-        return Self.coldCorrection(lookup) != nil || p.approvedFixes?[lookup] != nil ||
+        // Explicitly reviewed user fixes still win. Independently attested
+        // literals must be protected even during the cold/native-busy path;
+        // the static lookup does not need to load the ranking engine.
+        if p.approvedFixes?[lookup] != nil {return true}
+        if lookup.utf8.count>=8,lookup.utf8.count<=12,
+           lookup.withCString({gb_engine_is_attested_literal($0)}) {return false}
+        return Self.coldCorrection(lookup) != nil ||
             ((p.words[lookup] ?? 0)<3 && (p.words[typed] ?? 0)<3)
     }
     private static let immediateCorrections = [

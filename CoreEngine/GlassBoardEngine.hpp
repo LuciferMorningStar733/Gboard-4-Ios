@@ -57,6 +57,7 @@ public:
     static std::string to_lower_ascii(const std::string& s);
 
 private:
+    std::vector<Candidate> suggest_internal(const std::string&, const std::string&, size_t, const std::vector<Point2D>&) const;
     std::string modelPath_;
     mutable std::shared_ptr<swipekb::SwipeNet> network_;
     mutable bool modelMissing_=false;

@@ -2286,3 +2286,47 @@ extension Integration {
         XCTAssertTrue(EmojiCatalog.categories.flatMap{$0.emojis}.contains("⚡"))
     }
 }
+
+extension Integration {
+    @MainActor func testAttestedLiteralProtectionAndReviewedUserOverride() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.correct=true
+        local.value.learn=false
+        local.value.options.capitalize=false
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        let doc=Document()
+        let board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
+        let canvas=board.testCanvas
+        func tap(_ id:String)throws {
+            canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+            let k=try XCTUnwrap(keys.first{$0.id==id})
+            let point=CGPoint(x:k.cx*canvas.bounds.width,y:k.cy*canvas.bounds.height)
+            canvas.deliver(try XCTUnwrap(canvas.keyAt(point:point)),at:point);board.textDidChange(nil)
+        }
+        func type(_ word:String)throws {
+            for c in word {try tap("char_"+String(c))}
+            try tap("space")
+        }
+        for word in ["receivable","ambience","multiline","artefact","acidemia"]{
+            doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
+            try type(word)
+            XCTAssertEqual(doc.text,"the "+word+" ")
+        }
+        // Recreate the keyboard as a real profile reload; the explicit
+        // reviewed mapping overrides attestation, but undo still rejects it.
+        let reviewed=LocalProfile(defaults)
+        reviewed.value.rememberFix("receivable","receivables")
+        board.useTestDefaults(defaults)
+        doc.documentIdentifier=UUID();doc.text="all ";board.textDidChange(nil)
+        try type("receivable")
+        XCTAssertEqual(doc.text,"all receivables ")
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"all receivable ")
+        XCTAssertEqual(LocalProfile(defaults).value.rejected["receivable"],"receivables")
+        try type("receivable")
+        XCTAssertEqual(doc.text,"all receivable receivable ")
+    }
+}
