@@ -6,7 +6,7 @@ public class TransitionRunner extends Instrumentation{
  boolean inject(long d,int action,float x,float y,boolean sync){MotionEvent e=MotionEvent.obtain(d,SystemClock.uptimeMillis(),action,x,y,0);e.setSource(InputDevice.SOURCE_TOUCHSCREEN);boolean ok=ui.injectInputEvent(e,sync);e.recycle();return ok;}
  String value(){final String[] v={""};runOnMainSync(()->v[0]=a.field.getText().toString());return v[0];}
  void reset(){runOnMainSync(()->{a.field.setText("");a.field.setSelection(0);a.field.requestFocus();InputMethodManager m=(InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);m.restartInput(a.field);m.showSoftInput(a.field,InputMethodManager.SHOW_IMPLICIT);});SystemClock.sleep(1000);}
- float[] p(char c,JSONArray off)throws JSONException{float[] k=keys.get(c);return new float[]{k[0]+keyW*(float)off.getDouble(0),k[1]+keyH*(float)off.getDouble(1)};}
+ float[] p(char c,JSONArray off)throws JSONException{float[] k=keys.get(c);return new float[]{k[0]+(c==32?keyW*(.383f/.086f):keyW)*(float)off.getDouble(0),k[1]+keyH*(float)off.getDouble(1)};}
  JSONObject measure(JSONObject c,int rotation)throws Exception{
   reset();String word=c.getString("word"),suffix=c.getString("after_tap");JSONArray so=c.getJSONArray("swipeOffsets"),to=c.getJSONArray("tapOffsets");int duration=Math.max(250,Math.min(1800,word.length()*120));
   ArrayList<float[]> points=new ArrayList<>();float[] old=p(word.charAt(0),so.getJSONArray(0));points.add(old);
