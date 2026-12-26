@@ -35,6 +35,9 @@ public class TimedTapRunner extends Instrumentation{
   popup(0x201c,map.get((int)34),209f/1080f,(1370f-1048f)/809f);popup(0x201d,map.get((int)34),325f/1080f,(1370f-1048f)/809f);
   popup(0x2014,map.get((int)'-'),476f/1080f,(1234f-1048f)/809f);popup(0x2013,map.get((int)'-'),708f/1080f,(1234f-1048f)/809f);
   popup(0xe9,map.get((int)'e'),388f/1080f,(1080f-1048f)/809f);popup(0xef,map.get((int)'i'),807f/1080f,(961f-1048f)/809f);popup(0xf1,map.get((int)'n'),753f/1080f,(1385f-1048f)/809f);
+  popup(0xb1,map.get((int)'+'),700f/1080f,(1233f-1048f)/809f);
+  popup(0x2026,key(1,.797f,.8195f),860f/1080f,(1542f-1048f)/809f);
+  map.put(0x1f642,key(0,.30f,.8195f));
  }
  boolean event(long d,int action,float x,float y,boolean sync){MotionEvent e=MotionEvent.obtain(d,SystemClock.uptimeMillis(),action,x,y,0);e.setSource(InputDevice.SOURCE_TOUCHSCREEN);boolean b=ui.injectInputEvent(e,sync);e.recycle();all &= b;return b;}
  long tap(float x,float y,boolean sync){long d=SystemClock.uptimeMillis();event(d,MotionEvent.ACTION_DOWN,x,y,false);SystemClock.sleep(22);event(d,MotionEvent.ACTION_UP,x,y,sync);return d;}
@@ -70,6 +73,14 @@ public class TimedTapRunner extends Instrumentation{
  K find(int cp){return map.get(Character.isUpperCase(cp)?Character.toLowerCase(cp):cp);}
  long printable(int cp,double dx,double dy,long planned){
   K k=find(cp);if(k==null)throw new RuntimeException("Unsupported char "+new String(Character.toChars(cp)));
+  if(cp==0x1f642){
+   need(0);modeTap(.30f,.8195f);SystemClock.sleep(250);
+   tap(w*.535f,h*.405f,true);extra++;SystemClock.sleep(250);
+   long now=SystemClock.uptimeMillis();if(planned>now)SystemClock.sleep(planned-now);
+   long d=tap(w*.562f,h*.645f,true);SystemClock.sleep(300);
+   tap(w*.078f,h*.90f,true);extra++;SystemClock.sleep(300);detect();
+   return d;
+  }
   need(k.mode);
   boolean capital=Character.isUpperCase(cp);
   if(k.mode==0&&capital&&!upper){modeTap(.078f,.6279f);upper=true;}
@@ -116,7 +127,7 @@ public class TimedTapRunner extends Instrumentation{
    activity.write("timed-warm.json",control.toString(2));
    if(!control.optBoolean("exact"))throw new RuntimeException("Real touch alphabet calibration failed: "+control);
    JSONArray cases=new JSONArray(new String(Base64.decode(args.getString("cases"),Base64.DEFAULT),StandardCharsets.UTF_8));int offset=Integer.parseInt(args.getString("rotation","0"));
-   Set<Integer> needed=new HashSet<>();for(int i=0;i<cases.length();i++)for(int cp:cases.getJSONObject(i).getString("raw").codePoints().toArray())if(find(cp)!=null&&find(cp).popupX!=null)needed.add(cp);
+   Set<Integer> needed=new HashSet<>();for(int i=0;i<cases.length();i++)for(int cp:cases.getJSONObject(i).getString("raw").codePoints().toArray())if(find(cp)!=null&&(find(cp).popupX!=null||cp==0x1f642))needed.add(cp);
    JSONArray popupTests=new JSONArray();for(int cp:needed){String ch=new String(Character.toChars(cp));JSONObject v=runCase(warm("popup-"+cp,ch),0,false);popupTests.put(v);if(!v.optBoolean("exact"))failedPopup.add(cp);}activity.write("timed-popup-validation.json",popupTests.toString(2));
    JSONArray results=new JSONArray();for(int i=0;i<cases.length();i++){JSONObject row=runCase(cases.getJSONObject(i),offset+i,true);results.put(row);activity.write("timed-result.json",results.toString(2));}
    res.putString("stream","Timed rows complete "+results.length());finish(Activity.RESULT_OK,res);
