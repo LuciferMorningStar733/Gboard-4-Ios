@@ -1,0 +1,494 @@
+{
+  "literals": [
+    "we should leave after lunch",
+    "turn the monitor on first",
+    "can you check the address",
+    "the parcel should arrive tomorrow",
+    "please confirm the schedule",
+    "this plan needs one more review",
+    "bhai kal subah milenge",
+    "haan yaar abhi busy hu",
+    "acha chalo baad mein",
+    "arre mujhe bata dena",
+    "lol wait one sec",
+    "omg brb need coffee",
+    "yep idk about that",
+    "nah i will ask later",
+    "please add one more line",
+    "2.5% discount",
+    "₹1,899.75 per box",
+    "65W/100W USB-C",
+    "Room B-204 (West)",
+    "AC 230V @ 50Hz",
+    "model AB_204",
+    "qa+test@example.org",
+    "35°C & 80% RH",
+    "A/B test #7",
+    "6A -> 16A",
+    "£12.50 + €9",
+    "(5*3)=15",
+    "don’t change it",
+    "“yes”, she said",
+    "ETA: 11:45 AM"
+  ],
+  "corrections": [
+    [
+      "the ",
+      "adress",
+      "address",
+      true
+    ],
+    [
+      "please ",
+      "confrim",
+      "confirm",
+      true
+    ],
+    [
+      "we can ",
+      "definately",
+      "definitely",
+      true
+    ],
+    [
+      "a quick ",
+      "responce",
+      "response",
+      true
+    ],
+    [
+      "the ",
+      "occurence",
+      "occurrence",
+      true
+    ],
+    [
+      "an ",
+      "apointment",
+      "appointment",
+      true
+    ],
+    [
+      "the ",
+      "enviroment",
+      "environment",
+      true
+    ],
+    [
+      "please ",
+      "seperate",
+      "separate",
+      true
+    ],
+    [
+      "we need ",
+      "equipement",
+      "equipment",
+      true
+    ],
+    [
+      "the ",
+      "delivary",
+      "delivery",
+      true
+    ],
+    [
+      "very ",
+      "necesary",
+      "necessary",
+      true
+    ],
+    [
+      "she ",
+      "beleives",
+      "believes",
+      true
+    ],
+    [
+      "my ",
+      "freind",
+      "friend",
+      true
+    ],
+    [
+      "a ",
+      "suprise",
+      "surprise",
+      true
+    ],
+    [
+      "the ",
+      "littel",
+      "little",
+      true
+    ],
+    [
+      "your ",
+      "reqeust",
+      "request",
+      true
+    ],
+    [
+      "the ",
+      "maintenence",
+      "maintenance",
+      true
+    ],
+    [
+      "please ",
+      "recomend",
+      "recommend",
+      true
+    ],
+    [
+      "an ",
+      "intersting",
+      "interesting",
+      true
+    ],
+    [
+      "the ",
+      "reciept",
+      "receipt",
+      true
+    ],
+    [
+      "the ",
+      "calender",
+      "calendar",
+      false
+    ],
+    [
+      "the ",
+      "calue",
+      "value",
+      false
+    ],
+    [
+      "at the ",
+      "tine",
+      "time",
+      false
+    ],
+    [
+      "we are ",
+      "leavimg",
+      "leaving",
+      false
+    ],
+    [
+      "please ",
+      "checl",
+      "check",
+      false
+    ],
+    [
+      "this is ",
+      "reallt",
+      "really",
+      false
+    ],
+    [
+      "more ",
+      "impirtant",
+      "important",
+      false
+    ],
+    [
+      "do it ",
+      "quicjly",
+      "quickly",
+      false
+    ],
+    [
+      "go ",
+      "straigjt",
+      "straight",
+      false
+    ],
+    [
+      "the ",
+      "conection",
+      "connection",
+      false
+    ],
+    [
+      "I will ",
+      "accept",
+      "accept",
+      true
+    ],
+    [
+      "everyone ",
+      "except",
+      "except",
+      true
+    ],
+    [
+      "your ",
+      "advice",
+      "advice",
+      true
+    ],
+    [
+      "please ",
+      "advise",
+      "advise",
+      true
+    ],
+    [
+      "a ",
+      "stationary",
+      "stationary",
+      true
+    ],
+    [
+      "the ",
+      "stationery",
+      "stationery",
+      true
+    ],
+    [
+      "they ",
+      "lead",
+      "lead",
+      true
+    ],
+    [
+      "she ",
+      "led",
+      "led",
+      true
+    ],
+    [
+      "the ",
+      "dessert",
+      "dessert",
+      true
+    ],
+    [
+      "a ",
+      "desert",
+      "desert",
+      true
+    ],
+    [
+      "this is ",
+      "quite",
+      "quite",
+      true
+    ],
+    [
+      "stay ",
+      "quiet",
+      "quiet",
+      true
+    ],
+    [
+      "the ",
+      "affect",
+      "affect",
+      true
+    ],
+    [
+      "some ",
+      "effect",
+      "effect",
+      true
+    ],
+    [
+      "the ",
+      "principal",
+      "principal",
+      true
+    ],
+    [
+      "the ",
+      "principle",
+      "principle",
+      true
+    ],
+    [
+      "bhai ",
+      "sunna",
+      "sunna",
+      true
+    ],
+    [
+      "kal ",
+      "subah",
+      "subah",
+      true
+    ],
+    [
+      "haan ",
+      "theek",
+      "theek",
+      true
+    ],
+    [
+      "mujhe ",
+      "batana",
+      "batana",
+      true
+    ],
+    [
+      "abhi ",
+      "rukna",
+      "rukna",
+      true
+    ],
+    [
+      "yeh ",
+      "matlab",
+      "matlab",
+      true
+    ],
+    [
+      "arre ",
+      "chalo",
+      "chalo",
+      true
+    ],
+    [
+      "okay ",
+      "yaaron",
+      "yaaron",
+      true
+    ],
+    [
+      "",
+      "iykyk",
+      "iykyk",
+      true
+    ],
+    [
+      "",
+      "imo",
+      "imo",
+      true
+    ],
+    [
+      "we ",
+      "shouldnt",
+      "shouldn't",
+      true
+    ],
+    [
+      "I ",
+      "didnt",
+      "didn't",
+      true
+    ],
+    [
+      "",
+      "wont",
+      "won't",
+      false
+    ],
+    [
+      "she ",
+      "isnt",
+      "isn't",
+      true
+    ],
+    [
+      "",
+      "youll",
+      "you'll",
+      false
+    ],
+    [
+      "",
+      "were",
+      "were",
+      true
+    ],
+    [
+      "we will ",
+      "pickup",
+      "pickup",
+      true
+    ],
+    [
+      "please ",
+      "pickitup",
+      "pick it up",
+      false
+    ],
+    [
+      "the ",
+      "website",
+      "website",
+      true
+    ],
+    [
+      "please ",
+      "checkin",
+      "check in",
+      false
+    ],
+    [
+      "today ",
+      "rightnow",
+      "right now",
+      false
+    ],
+    [
+      "",
+      "nevermind",
+      "never mind",
+      false
+    ],
+    [
+      "case_",
+      "confrim",
+      "confrim",
+      true
+    ],
+    [
+      "qa@",
+      "adress",
+      "adress",
+      true
+    ]
+  ],
+  "swipes": [
+    "quotation",
+    "percentage",
+    "temperature",
+    "procurement",
+    "electrical",
+    "apartment",
+    "schedule",
+    "supplier",
+    "authentic",
+    "wireless",
+    "charger",
+    "installation",
+    "planning",
+    "tomorrow",
+    "browser",
+    "connection",
+    "documentation",
+    "silently",
+    "delivery",
+    "receipt",
+    "availability",
+    "counter",
+    "serviceable",
+    "enquiry",
+    "refurbish",
+    "catalogue",
+    "designer",
+    "inspection",
+    "carefully",
+    "recommendation",
+    "maintenance",
+    "configuration"
+  ],
+  "info": {
+    "source": "New synthetic QA prompts authored independently after candidate freeze coordination; no private chat text. Existing tests remain separate.",
+    "scheme": "Correction rows [prefix, raw, expected, required]; required = intended straightforward spelling correction or literal protection, exploratory = ambiguous/contextual. Some literal symbols may not be exposed on default layout; mark unsupported explicitly rather than silently omitting. Same English locale test on both, mixed-language performance tracked separately."
+  }
+}
