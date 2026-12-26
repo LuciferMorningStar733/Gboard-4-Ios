@@ -1,0 +1,69 @@
+name: Synapse frozen protection-only holdout
+on:
+  push:
+    branches: ['qa/synapse-protection-holdout8']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: AttestedProtection
+            sha: 55c56c95069fd3328a71fe4a0cd95d528459e4f9
+          - name: Beta18Candidate
+            sha: 326d3b816351b21aacbcf93f77fd034d0cf64453
+    defaults:
+      run:
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: product
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Pin exact candidate and actual shipped dictionary
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          mkdir -p qa
+          curl -fsSL --retry 3 "https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/synapse-ota/Synapse-2.0.14-d60378ec9cf5.ipa" -o qa/Beta15.ipa
+          echo "d60378ec9cf5a4e511eb644c7085637d3af2416dff9edf62cefb370cfdbfd91d  qa/Beta15.ipa" | shasum -a 256 -c -
+          unzip -p qa/Beta15.ipa Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex/deletes.gbidx > Shared/deletes.gbidx
+          echo "274f89d9019eb26408ba7230e240dde5e044fd825aee9685b2df1970c197e5b1  Shared/deletes.gbidx" | shasum -a 256 -c -
+          cp ../harness/QA/Protection/*.swift GlassBoardTests/
+          shasum -a 256 ../harness/QA/Protection/*.json
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Score unseen holdout with isolated profiles
+        run: |
+          set -o pipefail
+          python3 Tests/simulator.py > qa/udid
+          UDID=$(cat qa/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          EXTRA=()
+          if [ "${{ matrix.name }}" = "AttestedProtection" ]; then EXTRA+=(-only-testing:GlassBoardTests/Integration/testAttestedLiteralProtectionAndReviewedUserOverride); fi
+          xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" -resultBundlePath qa/Holdout.xcresult -parallel-testing-enabled NO -only-testing:GlassBoardTests/OrthographicHoldout -only-testing:GlassBoardTests/FinalLiteralProbe -only-testing:GlassBoardTests/FinalCorrectionProbe -only-testing:GlassBoardTests/ProtectionHoldout -only-testing:GlassBoardTests/ProtectionPacedProbe -only-testing:GlassBoardTests/AProtectionStartupProbe "${EXTRA[@]}" | tee qa/holdout.log
+      - name: Record benchmark output
+        if: always()
+        run: |
+          grep -E "SYNAPSE_(ORTHO|FINAL_|PROTECTION)" qa/holdout.log > qa/corpus.log || true
+          xcrun xcresulttool get test-results summary --path qa/Holdout.xcresult > qa/summary.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Synapse-${{ matrix.name }}-protection-holdout8
+          path: |
+            product/qa/holdout.log
+            product/qa/corpus.log
+            product/qa/summary.json
