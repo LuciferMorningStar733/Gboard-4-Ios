@@ -33,7 +33,7 @@ public class PopupProbe extends Instrumentation {
      im.restartInput(a.field);im.showSoftInput(a.field,InputMethodManager.SHOW_IMPLICIT);
     });
     SystemClock.sleep(1000);
-    if(page==1){tap(ui,modeX,modeY);SystemClock.sleep(600);}
+    if(page>=1){tap(ui,modeX,modeY);SystemClock.sleep(600);} if(page==2){tap(ui,modeX,Float.parseFloat(args.getString("toggleY")));SystemClock.sleep(600);}
     long d=SystemClock.uptimeMillis();boolean ok=event(ui,d,MotionEvent.ACTION_DOWN,x,y);
     SystemClock.sleep(700);
     Bitmap b=ui.takeScreenshot();
