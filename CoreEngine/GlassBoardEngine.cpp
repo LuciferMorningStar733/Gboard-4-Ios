@@ -8,6 +8,7 @@
 #include "GlassBoardEngine.hpp"
 #include "AttestedLiterals.hpp"
 #include "CuratedLiterals.hpp"
+#include "DialectLiterals.hpp"
 #include "ExplicitTypos.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
@@ -621,7 +622,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     // because the frequency/ranking lexicon lacks them. Do not add them as
     // candidates, change index weights, or prevent an explicit user choice.
     const bool preserve=max_out>0 && token.size()>=3 && token.size()<=20 &&
-        (attested_literals::contains(to_lower_ascii(token)) || curated_literals::contains(to_lower_ascii(token)));
+        (attested_literals::contains(to_lower_ascii(token)) || curated_literals::contains(to_lower_ascii(token)) || dialect_literals::contains(to_lower_ascii(token)));
     if(preserve && max_out==1) return {{token,10,false}};
     auto results=suggest_internal(token,prev_word,max_out,taps);
     if(preserve){
@@ -1905,7 +1906,7 @@ size_t gb_engine_decode_timed(GBEngineHandle* engine,const GBPoint* points,size_
 bool gb_engine_is_attested_literal(const char* token) {
     if (!token) return false;
     const auto lower=glassboard::Engine::to_lower_ascii(token);
-    return attested_literals::contains(lower) || curated_literals::contains(lower);
+    return attested_literals::contains(lower) || curated_literals::contains(lower) || dialect_literals::contains(lower);
 }
 bool gb_engine_is_protected_token(const char* token) {
     return token ? glassboard::Engine::is_protected_token(token) : true;
