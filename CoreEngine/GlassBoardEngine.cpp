@@ -1446,15 +1446,21 @@ static thread_local unsigned routeFlags=0;
 std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out, const double* times, float canvasAspect) const {
     std::vector<Candidate> results;
     routeFlags=0;
+    // Coordinates are normalized to the keyboard's width and height.
+    // Permit generous off-key drags, but reject corrupted finite extremes
+    // before length accumulation, resampling or NaN candidate ranking.
     if(!std::isfinite(duration_ms) || raw_points.size()>2048 ||
-       std::any_of(raw_points.begin(),raw_points.end(),[](auto p){return !std::isfinite(p.x)||!std::isfinite(p.y);}))return results;
+       std::any_of(raw_points.begin(),raw_points.end(),[](auto p){
+           return !std::isfinite(p.x)||!std::isfinite(p.y)||
+                  std::abs(p.x)>16.f||std::abs(p.y)>16.f;
+       }))return results;
     if (!swipe_enabled_ || raw_points.size() < 3 || duration_ms < 60.0 || max_out == 0) return results;
 
     float path_len = 0.0f;
     for (size_t i = 1; i < raw_points.size(); ++i) {
         path_len += std::hypot(raw_points[i].x - raw_points[i - 1].x, raw_points[i].y - raw_points[i - 1].y);
     }
-    if (path_len < 0.085f) return results;
+    if (!std::isfinite(path_len) || path_len < 0.085f) return results;
 
     auto loc = resample_path(raw_points);
     auto shape = normalize_shape(loc);
@@ -1933,13 +1939,27 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             for(const auto& kv:custom_)inspect(kv.first.c_str());
             // Static source provenance and licenses remain separate. Do not
             // insert these words into the ranking index or personal profile.
-            for(const auto& w:attested_literals::entries)inspect(w);
-            for(const auto& w:attested_literals::entries7)inspect(w);
-            for(const auto& w:attested_literals::entries13)inspect(w);
-            for(const auto& w:attested_literals::entriesLong)inspect(w);
-            for(const auto& w:curated_literals::wiktionary)inspect(w);
-            for(const auto& w:curated_literals::llvm)inspect(w);
-            for(const auto& w:dialect_literals::entries)inspect(w);
+            // These generated exact-literal tables are lexicographically
+            // sorted (the same invariant used by their binary membership
+            // lookup). Visit only matching initial-letter ranges, retaining
+            // the original per-table order, endpoint checks, tie order and
+            // 4096 unique-candidate bound. No persistent index allocation.
+            auto inspectSorted=[&](const auto& words){
+                const auto end=std::end(words);
+                for(int k=0;k<26 && bounded;++k)if(first[k]){
+                    const char letter=static_cast<char>('a'+k);
+                    auto it=std::lower_bound(std::begin(words),end,letter,
+                        [](const auto& word,char initial){return word[0]<initial;});
+                    for(;it!=end && (*it)[0]==letter && bounded;++it)inspect(*it);
+                }
+            };
+            inspectSorted(attested_literals::entries);
+            inspectSorted(attested_literals::entries7);
+            inspectSorted(attested_literals::entries13);
+            inspectSorted(attested_literals::entriesLong);
+            inspectSorted(curated_literals::wiktionary);
+            inspectSorted(curated_literals::llvm);
+            inspectSorted(dialect_literals::entries);
             if(bounded && best.size()>=6 && best.size()<=20 &&
                !lower_to_idx_.count(best) && !personal_words_.count(best) &&
                !rejected_pairs_.count(best) &&

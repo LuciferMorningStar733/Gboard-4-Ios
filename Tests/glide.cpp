@@ -3,6 +3,7 @@
 #include <sstream>
 #include <cassert>
 #include <cmath>
+#include <limits>
 using namespace glassboard;
 int main(){
  Engine e;
@@ -172,5 +173,17 @@ int main(){
   assert(timedPath(route,540)!="optimized");
   precise.clear_personal_words();
  }
+ // Finite corrupt coordinates can still overflow length accumulation.
+ // Reject the gesture before it produces non-finite candidate scores.
+ const float tooLarge=std::numeric_limits<float>::max();
+ const std::vector<Point2D> corrupt={{.2f,.4f},{tooLarge,tooLarge},{-tooLarge,-tooLarge},{.7f,.6f}};
+ const double clock[]={0,90,180,270};
+ assert(precise.decode_swipe(corrupt,360,"",3,clock,.62f).empty());
+ const std::vector<Point2D> corruptOne={{.2f,.4f},{tooLarge,tooLarge},{.7f,.6f}};
+ assert(precise.decode_swipe(corruptOne,360,"",3,nullptr,.62f).empty());
+ const std::vector<Point2D> outside={{.2f,.4f},{-.18f,.42f},{.7f,.6f}};
+ for(const auto& candidate:precise.decode_swipe(outside,360,"",3))
+   assert(std::isfinite(candidate.score));
+ std::cout<<"Corrupt finite swipe coordinates rejected, ordinary off-key drag allowed\n";
  std::cout<<"Unique timed swipe and rejection regressions passed\n";
 }
