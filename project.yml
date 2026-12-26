@@ -93,13 +93,26 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.synapse.tests
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/GlassBoard.app/GlassBoard"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  GlassBoardUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: GlassBoardUITests
+    dependencies:
+      - target: GlassBoard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.synapse.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: GlassBoard
 schemes:
   GlassBoard:
     build:
       targets:
         GlassBoard: all
         GlassBoardTests: [test]
+        GlassBoardUITests: [test]
     test:
-      targets: [GlassBoardTests]
+      targets: [GlassBoardTests, GlassBoardUITests]
     archive:
       config: Release
