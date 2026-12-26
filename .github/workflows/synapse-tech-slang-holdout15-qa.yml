@@ -1,0 +1,70 @@
+name: Synapse independent extreme typing holdouts 14 and 15
+on:
+  push:
+    branches: ['qa/synapse-tech-slang-holdout15']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: CuratedProtectionCandidate
+            sha: d34d9cc0f18336304c2c59a7715e62f3c753481e
+          - name: ReleasedBeta23Baseline
+            sha: 61cfbdc4538a6ae1b794a87e780a0c46a46e48e0
+    defaults:
+      run:
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: product
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Pin exact release dictionary and holdout provenance
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          mkdir -p qa
+          curl -fsSL --retry 3 "https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/synapse-ota/Synapse-2.0.22-4013ed3e2c9d.ipa" -o qa/Beta23.ipa
+          echo "4013ed3e2c9dd4f5599b34a77706e7506a6f8e05c0de76b2609854cd72d361b2  qa/Beta23.ipa" | shasum -a 256 -c -
+          unzip -p qa/Beta23.ipa Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex/deletes.gbidx > Shared/deletes.gbidx
+          echo "274f89d9019eb26408ba7230e240dde5e044fd825aee9685b2df1970c197e5b1  Shared/deletes.gbidx" | shasum -a 256 -c -
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/LuciferMorningStar733/Gboard-4-Ios/8ff58099418b28daf1de8f84b372b96ed428c536/QA/Gboard/extreme-holdout14.json" -o qa/holdout14.json
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/LuciferMorningStar733/Gboard-4-Ios/17e4e19c9711dfc357a582a0581190001020c099/QA/Gboard/tech-slang-holdout15.json" -o qa/holdout15.json
+          echo "24634ffbf62b2a1ac1ccf2119cbf9a57bee683aa0f5b1c3b0eec8ba72d9a2482  qa/holdout14.json" | shasum -a 256 -c -
+          echo "cee267eca30930aca974b6534e2d63032eea1c9bc92efa971aa59c5d4eade54c  qa/holdout15.json" | shasum -a 256 -c -
+          cp ../harness/QA/Hard15/*.swift GlassBoardTests/
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Real hosted controller recording
+        run: |
+          set -o pipefail
+          python3 Tests/simulator.py > qa/udid
+          UDID=$(cat qa/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" -resultBundlePath qa/Holdout.xcresult -parallel-testing-enabled NO -only-testing:GlassBoardTests/Hard14Holdout -only-testing:GlassBoardTests/Hard15Holdout -only-testing:GlassBoardTests/Hard14PacedProbe -only-testing:GlassBoardTests/Hard15PacedProbe -only-testing:GlassBoardTests/Hard15OverlapProbe -only-testing:GlassBoardTests/Hard14GestureProbe -only-testing:GlassBoardTests/AHard15StartupProbe -only-testing:GlassBoardTests/Integration/testAttestedLiteralProtectionAndReviewedUserOverride | tee qa/holdout.log
+      - name: Record benchmark output
+        if: always()
+        run: |
+          grep -E "SYNAPSE_(HARD14|HARD15)" qa/holdout.log > qa/corpus.log || true
+          xcrun xcresulttool get test-results summary --path qa/Holdout.xcresult > qa/summary.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Synapse-${{ matrix.name }}-tech-slang-holdouts
+          path: |
+            product/qa/holdout.log
+            product/qa/corpus.log
+            product/qa/summary.json
