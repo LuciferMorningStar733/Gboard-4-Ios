@@ -1,0 +1,1001 @@
+{
+  "info": "All lowercase ASCII letter-only cases from frozen Synapse holdout19 tap.tsv, no post-result selection. Same seeded prefix and correction target; centered Android UI taps vs iOS native engine off-centre synthetic offsets. No speed claim. Excludes 27 upper-case/digit/punctuation/emoji rows by input capability. Raw delivery exact before boundary required for scoring.",
+  "corrections": [
+    [
+      "the ",
+      "timpass",
+      "timepass",
+      true
+    ],
+    [
+      "the ",
+      "secconds",
+      "seconds",
+      true
+    ],
+    [
+      "the ",
+      "progarmme",
+      "programme",
+      true
+    ],
+    [
+      "the ",
+      "lsmba",
+      "lamba",
+      true
+    ],
+    [
+      "the ",
+      "criney",
+      "cringey",
+      true
+    ],
+    [
+      "the ",
+      "flexxing",
+      "flexing",
+      true
+    ],
+    [
+      "the ",
+      "prepnoe",
+      "prepone",
+      true
+    ],
+    [
+      "the ",
+      "rstioed",
+      "ratioed",
+      true
+    ],
+    [
+      "the ",
+      "neche",
+      "neeche",
+      true
+    ],
+    [
+      "the ",
+      "preponned",
+      "preponed",
+      true
+    ],
+    [
+      "the ",
+      "qlroa",
+      "qlora",
+      true
+    ],
+    [
+      "the ",
+      "wramgler",
+      "wrangler",
+      true
+    ],
+    [
+      "the ",
+      "bangr",
+      "banger",
+      true
+    ],
+    [
+      "the ",
+      "ipaddos",
+      "ipados",
+      true
+    ],
+    [
+      "the ",
+      "votle",
+      "volte",
+      true
+    ],
+    [
+      "the ",
+      "legemd",
+      "legend",
+      true
+    ],
+    [
+      "the ",
+      "jada",
+      "jyada",
+      true
+    ],
+    [
+      "the ",
+      "dictiionary",
+      "dictionary",
+      true
+    ],
+    [
+      "the ",
+      "fiels",
+      "files",
+      true
+    ],
+    [
+      "the ",
+      "trafgic",
+      "traffic",
+      true
+    ],
+    [
+      "the ",
+      "claue",
+      "claude",
+      true
+    ],
+    [
+      "the ",
+      "rattio",
+      "ratio",
+      true
+    ],
+    [
+      "the ",
+      "opeani",
+      "openai",
+      true
+    ],
+    [
+      "the ",
+      "mszaa",
+      "mazaa",
+      true
+    ],
+    [
+      "the ",
+      "prolem",
+      "problem",
+      true
+    ],
+    [
+      "the ",
+      "bantaai",
+      "bantai",
+      true
+    ],
+    [
+      "the ",
+      "pytroch",
+      "pytorch",
+      true
+    ],
+    [
+      "the ",
+      "drkha",
+      "dekha",
+      true
+    ],
+    [
+      "the ",
+      "andr",
+      "andar",
+      true
+    ],
+    [
+      "the ",
+      "puraana",
+      "purana",
+      true
+    ],
+    [
+      "the ",
+      "mboile",
+      "mobile",
+      true
+    ],
+    [
+      "the ",
+      "gkass",
+      "glass",
+      true
+    ],
+    [
+      "the ",
+      "oencv",
+      "opencv",
+      true
+    ],
+    [
+      "the ",
+      "hyyped",
+      "hyped",
+      true
+    ],
+    [
+      "the ",
+      "clucth",
+      "clutch",
+      true
+    ],
+    [
+      "the ",
+      "gudsa",
+      "gussa",
+      true
+    ],
+    [
+      "the ",
+      "godwn",
+      "godown",
+      true
+    ],
+    [
+      "the ",
+      "offlline",
+      "offline",
+      true
+    ],
+    [
+      "the ",
+      "vecrel",
+      "vercel",
+      true
+    ],
+    [
+      "the ",
+      "licenve",
+      "licence",
+      true
+    ],
+    [
+      "the ",
+      "huara",
+      "humara",
+      true
+    ],
+    [
+      "the ",
+      "maacha",
+      "macha",
+      true
+    ],
+    [
+      "the ",
+      "chtoa",
+      "chota",
+      true
+    ],
+    [
+      "the ",
+      "deadsss",
+      "deadass",
+      true
+    ],
+    [
+      "the ",
+      "isse",
+      "issue",
+      true
+    ],
+    [
+      "the ",
+      "trollsttore",
+      "trollstore",
+      true
+    ],
+    [
+      "the ",
+      "vcsode",
+      "vscode",
+      true
+    ],
+    [
+      "the ",
+      "badhoya",
+      "badhiya",
+      true
+    ],
+    [
+      "the ",
+      "sweetshp",
+      "sweetshop",
+      true
+    ],
+    [
+      "the ",
+      "peesthouse",
+      "pesthouse",
+      true
+    ],
+    [
+      "the ",
+      "mpeeridine",
+      "meperidine",
+      true
+    ],
+    [
+      "the ",
+      "rougjhewn",
+      "roughhewn",
+      true
+    ],
+    [
+      "the ",
+      "dockwoker",
+      "dockworker",
+      true
+    ],
+    [
+      "the ",
+      "summiitry",
+      "summitry",
+      true
+    ],
+    [
+      "the ",
+      "intremit",
+      "intermit",
+      true
+    ],
+    [
+      "the ",
+      "magnifivence",
+      "magnificence",
+      true
+    ],
+    [
+      "the ",
+      "entopy",
+      "entropy",
+      true
+    ],
+    [
+      "the ",
+      "prelatissm",
+      "prelatism",
+      true
+    ],
+    [
+      "the ",
+      "sacntness",
+      "scantness",
+      true
+    ],
+    [
+      "the ",
+      "rrtractor",
+      "retractor",
+      true
+    ],
+    [
+      "the ",
+      "recncy",
+      "recency",
+      true
+    ],
+    [
+      "the ",
+      "perjurre",
+      "perjure",
+      true
+    ],
+    [
+      "the ",
+      "detxerous",
+      "dexterous",
+      true
+    ],
+    [
+      "the ",
+      "knpbbed",
+      "knobbed",
+      true
+    ],
+    [
+      "the ",
+      "transntional",
+      "transnational",
+      true
+    ],
+    [
+      "the ",
+      "dipolle",
+      "dipole",
+      true
+    ],
+    [
+      "the ",
+      "ovretrade",
+      "overtrade",
+      true
+    ],
+    [
+      "the ",
+      "headquaryers",
+      "headquarters",
+      true
+    ],
+    [
+      "the ",
+      "plehora",
+      "plethora",
+      true
+    ],
+    [
+      "the ",
+      "magiccked",
+      "magicked",
+      true
+    ],
+    [
+      "the ",
+      "roundpu",
+      "roundup",
+      true
+    ],
+    [
+      "the ",
+      "scarinrss",
+      "scariness",
+      true
+    ],
+    [
+      "the ",
+      "knukleduster",
+      "knuckleduster",
+      true
+    ],
+    [
+      "the ",
+      "ochhlocrat",
+      "ochlocrat",
+      true
+    ],
+    [
+      "the ",
+      "soalr",
+      "solar",
+      true
+    ],
+    [
+      "the ",
+      "botrl",
+      "botel",
+      true
+    ],
+    [
+      "the ",
+      "paache",
+      "panache",
+      true
+    ],
+    [
+      "the ",
+      "baackblocks",
+      "backblocks",
+      true
+    ],
+    [
+      "the ",
+      "incautiousnses",
+      "incautiousness",
+      true
+    ],
+    [
+      "the ",
+      "bounvily",
+      "bouncily",
+      true
+    ],
+    [
+      "the ",
+      "spinstr",
+      "spinster",
+      true
+    ],
+    [
+      "the ",
+      "disppread",
+      "dispread",
+      true
+    ],
+    [
+      "the ",
+      "teratogne",
+      "teratogen",
+      true
+    ],
+    [
+      "the ",
+      "invarcerate",
+      "incarcerate",
+      true
+    ],
+    [
+      "the ",
+      "homemakig",
+      "homemaking",
+      true
+    ],
+    [
+      "the ",
+      "reefrigeration",
+      "refrigeration",
+      true
+    ],
+    [
+      "the ",
+      "housheusband",
+      "househusband",
+      true
+    ],
+    [
+      "the ",
+      "grimbler",
+      "grumbler",
+      true
+    ],
+    [
+      "the ",
+      "thaumatrge",
+      "thaumaturge",
+      true
+    ],
+    [
+      "the ",
+      "deeadlight",
+      "deadlight",
+      true
+    ],
+    [
+      "the ",
+      "tyrpanosome",
+      "trypanosome",
+      true
+    ],
+    [
+      "the ",
+      "euthenivs",
+      "euthenics",
+      true
+    ],
+    [
+      "the ",
+      "cadate",
+      "caudate",
+      true
+    ],
+    [
+      "the ",
+      "lifeeblood",
+      "lifeblood",
+      true
+    ],
+    [
+      "the ",
+      "teachbaility",
+      "teachability",
+      true
+    ],
+    [
+      "the ",
+      "nonvorroding",
+      "noncorroding",
+      true
+    ],
+    [
+      "check the ",
+      "photolithgraphy",
+      "photolithography",
+      true
+    ],
+    [
+      "check the ",
+      "eleectroluminescence",
+      "electroluminescence",
+      true
+    ],
+    [
+      "check the ",
+      "potemtiometric",
+      "potentiometric",
+      true
+    ],
+    [
+      "check the ",
+      "photoconductiity",
+      "photoconductivity",
+      true
+    ],
+    [
+      "check the ",
+      "paramaagnetic",
+      "paramagnetic",
+      true
+    ],
+    [
+      "check the ",
+      "ferrimagnetims",
+      "ferrimagnetism",
+      true
+    ],
+    [
+      "check the ",
+      "ekectromechanical",
+      "electromechanical",
+      true
+    ],
+    [
+      "check the ",
+      "spectrohotometer",
+      "spectrophotometer",
+      true
+    ],
+    [
+      "check the ",
+      "electtroplating",
+      "electroplating",
+      true
+    ],
+    [
+      "check the ",
+      "nebuliastion",
+      "nebulisation",
+      true
+    ],
+    [
+      "check the ",
+      "photovolyaics",
+      "photovoltaics",
+      true
+    ],
+    [
+      "check the ",
+      "transconductnce",
+      "transconductance",
+      true
+    ],
+    [
+      "check the ",
+      "photogrammetrci",
+      "photogrammetric",
+      true
+    ],
+    [
+      "check the ",
+      "pseuforandomness",
+      "pseudorandomness",
+      true
+    ],
+    [
+      "check the ",
+      "seriailzability",
+      "serializability",
+      true
+    ],
+    [
+      "check the ",
+      "bckpressure",
+      "backpressure",
+      true
+    ],
+    [
+      "check the ",
+      "dedupliccation",
+      "deduplication",
+      true
+    ],
+    [
+      "check the ",
+      "bitmadking",
+      "bitmasking",
+      true
+    ],
+    [
+      "check the ",
+      "multitnancy",
+      "multitenancy",
+      true
+    ],
+    [
+      "kal ",
+      "jugaadu",
+      "jugaadu",
+      true
+    ],
+    [
+      "kal ",
+      "mastikhor",
+      "mastikhor",
+      true
+    ],
+    [
+      "kal ",
+      "chaltey",
+      "chaltey",
+      true
+    ],
+    [
+      "kal ",
+      "bhejna",
+      "bhejna",
+      true
+    ],
+    [
+      "kal ",
+      "samjhaao",
+      "samjhaao",
+      true
+    ],
+    [
+      "kal ",
+      "karwaana",
+      "karwaana",
+      true
+    ],
+    [
+      "kal ",
+      "pakkaaa",
+      "pakkaaa",
+      true
+    ],
+    [
+      "kal ",
+      "dhundhna",
+      "dhundhna",
+      true
+    ],
+    [
+      "kal ",
+      "khatarnak",
+      "khatarnak",
+      true
+    ],
+    [
+      "kal ",
+      "houu",
+      "houu",
+      true
+    ],
+    [
+      "kal ",
+      "hauu",
+      "hauu",
+      true
+    ],
+    [
+      "kal ",
+      "miyaa",
+      "miyaa",
+      true
+    ],
+    [
+      "kal ",
+      "khairiyat",
+      "khairiyat",
+      true
+    ],
+    [
+      "kal ",
+      "itminaan",
+      "itminaan",
+      true
+    ],
+    [
+      "kal ",
+      "bhaijaan",
+      "bhaijaan",
+      true
+    ],
+    [
+      "kal ",
+      "maamu",
+      "maamu",
+      true
+    ],
+    [
+      "kal ",
+      "doomscrolling",
+      "doomscrolling",
+      true
+    ],
+    [
+      "kal ",
+      "ragebait",
+      "ragebait",
+      true
+    ],
+    [
+      "kal ",
+      "loremaxxing",
+      "loremaxxing",
+      true
+    ],
+    [
+      "kal ",
+      "unhinged",
+      "unhinged",
+      true
+    ],
+    [
+      "kal ",
+      "khamoshi",
+      "khamoshi",
+      true
+    ],
+    [
+      "kal ",
+      "afsos",
+      "afsos",
+      true
+    ],
+    [
+      "kal ",
+      "intezaar",
+      "intezaar",
+      true
+    ],
+    [
+      "kal ",
+      "mehfil",
+      "mehfil",
+      true
+    ],
+    [
+      "kal ",
+      "koshish",
+      "koshish",
+      true
+    ],
+    [
+      "kal ",
+      "lajawab",
+      "lajawab",
+      true
+    ],
+    [
+      "kal ",
+      "mehrbaani",
+      "mehrbaani",
+      true
+    ]
+  ],
+  "categories": [
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "ordinary",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "rare-ranked",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "tech",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "hinglish",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "dakhani",
+    "genz",
+    "genz",
+    "genz",
+    "genz",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu",
+    "roman-urdu"
+  ]
+}
