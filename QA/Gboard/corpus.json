@@ -1,0 +1,336 @@
+{
+  "literals": [
+    "the quick brown fox",
+    "pack my bag now",
+    "watch the clock",
+    "network is stable",
+    "hello from office",
+    "typing super fast today",
+    "switch the light off",
+    "hold on a second",
+    "jump off the bus",
+    "close the door please",
+    "lol bro idk",
+    "lmao that was wild",
+    "omg brb ttyl",
+    "yep thats fine",
+    "nah not today",
+    "haan bhai kya scene",
+    "kal milte hain",
+    "aaj bahut busy hu",
+    "yeh sahi hai yaar",
+    "main abhi aata hu",
+    "arre mast hai",
+    "acha theek hai",
+    "chalo phir milenge",
+    "bhai dekhunga kal",
+    "haan bilkul karunga",
+    "kya hua bro",
+    "yaar wait kar",
+    "sahi bola boss",
+    "bas ho gaya lol",
+    "thoda ruk please",
+    "25% off",
+    "₹450 per unit",
+    "16A to 6A",
+    "230V/50Hz",
+    "100W + 65W",
+    "abc_123",
+    "test@example.com",
+    "#room2",
+    "a+b=12",
+    "5*8=40",
+    "Room 12 (East)",
+    "USB-C PD 3.0",
+    "Model 204A",
+    "AC/DC",
+    "Wi-Fi 5",
+    "hi, are you there?",
+    "yes! absolutely.",
+    "don't stop",
+    "it's ok; go",
+    "say \"hello\"",
+    "A B C 123",
+    "ETA 5:30 PM",
+    "UPI pending",
+    "CPU 95%",
+    "GPU 60%",
+    "30°C",
+    "£20 & €40",
+    "a|b",
+    "a~b",
+    "₹1,250.50"
+  ],
+  "corrections": [
+    [
+      "",
+      "teh",
+      "the",
+      true
+    ],
+    [
+      "",
+      "recieve",
+      "receive",
+      true
+    ],
+    [
+      "",
+      "mesage",
+      "message",
+      true
+    ],
+    [
+      "",
+      "sugestion",
+      "suggestion",
+      true
+    ],
+    [
+      "",
+      "corection",
+      "correction",
+      true
+    ],
+    [
+      "",
+      "setings",
+      "settings",
+      true
+    ],
+    [
+      "",
+      "diferent",
+      "different",
+      true
+    ],
+    [
+      "",
+      "dont",
+      "don't",
+      true
+    ],
+    [
+      "",
+      "cant",
+      "can't",
+      true
+    ],
+    [
+      "please ",
+      "tyoinh",
+      "typing",
+      false
+    ],
+    [
+      "this is ",
+      "suoer",
+      "super",
+      false
+    ],
+    [
+      "going to ",
+      "jumpoff",
+      "jump off",
+      false
+    ],
+    [
+      "look ",
+      "uo",
+      "up",
+      false
+    ],
+    [
+      "over ",
+      "thetes",
+      "there",
+      false
+    ],
+    [
+      "this is ",
+      "rihht",
+      "right",
+      false
+    ],
+    [
+      "",
+      "bjt",
+      "but",
+      false
+    ],
+    [
+      "",
+      "manully",
+      "manually",
+      false
+    ],
+    [
+      "",
+      "aftrr",
+      "after",
+      false
+    ],
+    [
+      "",
+      "bettrr",
+      "better",
+      false
+    ],
+    [
+      "",
+      "huse",
+      "house",
+      false
+    ],
+    [
+      "",
+      "maket",
+      "market",
+      false
+    ],
+    [
+      "",
+      "pacel",
+      "parcel",
+      false
+    ],
+    [
+      "",
+      "sevice",
+      "service",
+      false
+    ],
+    [
+      "",
+      "bahi",
+      "bhai",
+      false
+    ],
+    [
+      "haan ",
+      "yaar",
+      "yaar",
+      true
+    ],
+    [
+      "main ",
+      "karunga",
+      "karunga",
+      true
+    ],
+    [
+      "kal ",
+      "dekhunga",
+      "dekhunga",
+      true
+    ],
+    [
+      "",
+      "lol",
+      "lol",
+      true
+    ],
+    [
+      "",
+      "lmao",
+      "lmao",
+      true
+    ],
+    [
+      "",
+      "idk",
+      "idk",
+      true
+    ],
+    [
+      "",
+      "brb",
+      "brb",
+      false
+    ],
+    [
+      "",
+      "omg",
+      "omg",
+      false
+    ],
+    [
+      "",
+      "bhai",
+      "bhai",
+      true
+    ],
+    [
+      "",
+      "haan",
+      "haan",
+      true
+    ],
+    [
+      "",
+      "yaar",
+      "yaar",
+      true
+    ],
+    [
+      "the ",
+      "form",
+      "form",
+      true
+    ],
+    [
+      "the ",
+      "then",
+      "then",
+      true
+    ],
+    [
+      "a ",
+      "trial",
+      "trial",
+      true
+    ],
+    [
+      "and ",
+      "then",
+      "then",
+      true
+    ],
+    [
+      "the ",
+      "quiet",
+      "quiet",
+      true
+    ],
+    [
+      "",
+      "loose",
+      "loose",
+      true
+    ],
+    [
+      "",
+      "desert",
+      "desert",
+      true
+    ],
+    [
+      "",
+      "from",
+      "from",
+      true
+    ],
+    [
+      "",
+      "quite",
+      "quite",
+      true
+    ],
+    [
+      "user@",
+      "recieve",
+      "recieve",
+      true
+    ]
+  ]
+}
