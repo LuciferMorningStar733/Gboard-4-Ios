@@ -1256,6 +1256,38 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                    lexicon_[a->second].log_freq<3.3f &&
                    lexicon_[b->second].log_freq>4.25f)auto_ok=false;
             }
+            // A rare single interior deletion and a competing same-length
+            // vowel spelling can both explain identical raw taps. If the
+            // independent spelling-only search still withholds a decision,
+            // favour manual suggestions; taps did not prove the deletion.
+            if(auto_ok && spatial && lower.size()>=7 && leader.lower.size()+1==lower.size() &&
+               !everyday_.count(leader.lower)) {
+                const auto id=lower_to_idx_.find(leader.lower);
+                if(id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper &&
+                   lexicon_[id->second].log_freq<3.7f) {
+                    bool deletion=false;
+                    for(size_t k=1;k+1<lower.size();++k)
+                        if(lower.substr(0,k)+lower.substr(k+1)==leader.lower){deletion=true;break;}
+                    const auto competing=[&](const std::string& word){
+                        if(word.size()!=lower.size())return false;
+                        const auto alt=lower_to_idx_.find(word);
+                        if(alt==lower_to_idx_.end() || lexicon_[alt->second].is_proper ||
+                           lexicon_[alt->second].log_freq<lexicon_[id->second].log_freq)return false;
+                        size_t changes=0,position=0;
+                        for(size_t k=0;k<lower.size();++k)if(lower[k]!=word[k]){changes++;position=k;}
+                        const auto vowel=[](char c){return std::string("aeiou").find(c)!=std::string::npos;};
+                        return changes==1 && position>0 && position+1<lower.size() &&
+                               vowel(lower[position]) && vowel(word[position]) &&
+                               key_sub_cost(lower[position],word[position])>=0.9f;
+                    };
+                    if(deletion && std::any_of(scored.begin()+1,scored.end(),[&](const Scored& other){return competing(other.lower);})){
+                        auto spelling=suggest_internal(token,prev_word,3,{});
+                        if(!spelling.empty() && !spelling.front().auto_apply &&
+                           std::any_of(spelling.begin(),spelling.end(),[&](const Candidate& other){return competing(to_lower_ascii(other.word));}))
+                            auto_ok=false;
+                    }
+                }
+            }
         }
         if(std::any_of(results.begin(),results.end(),[&](const auto& c){return c.word==scored[i].word;})) continue;
         results.push_back({scored[i].word, scored[i].score, auto_ok});

@@ -156,6 +156,15 @@ int main(){
  assert(any_of(manual.begin(),manual.end(),[](const Candidate& c){return c.word=="receivables"&&!c.auto_apply;}));
  cout<<"Attested raw literals preserved without ranking additions"<<endl;
 
+ // A rare deletion competing with an equally plausible distant-vowel
+ // spelling has no positive evidence for automatic replacement.
+ for(auto sample:vector<pair<string,string>>{{"visability","better"},{"conveniance","the"}}){
+   auto options=e.suggest(sample.first,sample.second,3,centredTaps(sample.first));
+   assert(options.size()>=2 && none_of(options.begin(),options.end(),[](const Candidate& c){return c.auto_apply;}));
+ }
+ cout<<"Competing deletion/vowel spellings withheld automatically"<<endl;
+
+
 
 
  ifstream input("Tests/heldout.tsv"), protectedWords("Tests/protected.txt");

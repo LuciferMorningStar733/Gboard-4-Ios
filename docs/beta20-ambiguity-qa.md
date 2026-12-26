@@ -1,0 +1,13 @@
+# Synapse Beta 20: conservative ambiguous spelling abstention
+
+Reject an automatic rare single interior deletion only when a competing same-length distant-vowel spelling has at least as strong lexical evidence, and the independent no-contact three-candidate search still withholds a decision. This does not force a different word or change candidate order, frequency weights, touch/swipe routing, settings, or attested literal protection. Manual suggestions remain available.
+
+## Verification
+
+- All eight native tests passed, including the new competing-deletion regression, existing correction precision, learning, fallback and swipe tests. 22,979 broad synthetic actual off-centre error rows were output-identical to the protection baseline. 1,500 intentionally ambiguous lexical pairs without supplied valid intent: 531 fewer automatic choices (734 to 203), zero introduced replacements; these are ambiguous rather than proven errors. Trigger-heavy native p95 median 0.665ms to 0.748ms on alternating runs.
+- Exact final [independent hosted #9 matrix](https://github.com/LuciferMorningStar733/Gboard-4-Ios/actions/runs/51938262323) passed all nine tests in each job. Prior #6 contact retained 66/99 exact, known wrong 1 to 0, 38/38 protected; prior #8 retained 83/88 exact, wrong 1 to 0, 65/65 protected. #7 retained 29/29 required literals, 25/30 contact correction outcomes, zero wrong. Reviewed user overrides and rejection tests remain green.
+- Fresh #9 contact 88/96 exact, 75/80 required, 25/30 clear intended typo repairs, 50/50 required protected text, zero wrong mandatory outcomes; remaining clear typos were withheld, not forced. Three exploratory raw-preferred ambiguous replacements are unchanged and are not counted as mandatory successes. No claim of 100% spelling recall.
+- Four fresh paced passages: two literal exact at 90.61 and 79.52 WPM (mixed symbols count mode-key overhead); plain corrected passage exact at 90.24 WPM; mixed corrected passage at 85.38 WPM with one typo withheld and Hinglish/identifier text preserved. Zero geometry misses, every designed raw key selected, 22 reversed-lift overlap pairs exact at 90.62 WPM. Retained #8 four paced passages were all exact. These measured hosted controller callbacks are not physical touchscreen latency or claims of actual human/device parity.
+- Paired real Android stock Gboard #9 controlled repeated tests: 85–87/96 exact, 72–76/80 required, 49–50/50 mandatory protected, 23–26/30 clear repairs. Device/platform input mechanisms differ, so this is a benchmark reference and not a universal ranking.
+
+No stable/master change; preceding immutable versioned assets remain rollback. Continue physical iPhone verification before treating any simulated performance as real hardware accuracy.
