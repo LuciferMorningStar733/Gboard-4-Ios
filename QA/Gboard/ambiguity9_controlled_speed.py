@@ -1,5 +1,4 @@
 exec(open("QA/Gboard/ensure_correction_on.py").read())
-speed=json.load")[0])
 speed=json.load(open("QA/Gboard/ambiguity-holdout9.json"))["speed"]
 cases=speed["literals"] if literal else speed["corrections"]
 base=0 if literal else len(speed["literals"])
