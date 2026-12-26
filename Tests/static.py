@@ -14,6 +14,12 @@ for name,page in layout['pages'].items():
 s=layout['pages']['symbols']['keys']
 assert s[12]['label']=='₹' and s[27]['label']=='?' and s[28]['id']=='backspace'
 assert layout['pages']['numpad']['keys'][11]['id']=='space'
+# Stable legacy IDs keep saved key arrangements compatible, even when a
+# default symbol label has moved to make frequently used percent accessible.
+assert next(k for k in s if k['id']=='symbol__')['label']=='%'
+assert next(k for k in layout['pages']['symbols2']['keys'] if k['id']=='symbol_Δ')['label']=='_'
+assert any(k['label']=='%' for k in layout['pages']['numpad']['keys'])
+
 ext=plistlib.loads((root/'GlassBoardKeyboard/Info.plist').read_bytes())['NSExtension']
 assert ext['NSExtensionPointIdentifier']=='com.apple.keyboard-service' and ext['NSExtensionAttributes']['RequestsOpenAccess']
 print('Symbol slots, pad space, source plist, attached dictionary SHA-256 passed')

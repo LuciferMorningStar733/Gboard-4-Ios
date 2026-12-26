@@ -51,6 +51,9 @@ struct Options: Codable,Equatable {
         if !night { return chosen.isGlass ? .frost : .white }
         return chosen.isGlass ? (chosen.isLight ? .graphite : chosen) : .dark
     }
+    // Preserve the existing slot IDs/widths and make percent easy to type.
+    // Less frequent symbols remain available through explicit holds.
+    static let quickHolds=["5":"%","%":"_","_":"Δ"]
     static let symbols=Dictionary(uniqueKeysWithValues:zip(Array("qwertyuiopasdfghjklzxcvbnm").map(String.init),
        ["%","`","~","=","[","]","<",">","{","}","@","#","₹","_","&","-","+","(",")","*","\"","'",":",";","!","?"]))
 }

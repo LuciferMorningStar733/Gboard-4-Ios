@@ -125,6 +125,42 @@ final class Integration: XCTestCase {
         XCTAssertFalse(rollover.contains(first))
     }
 
+    @MainActor func testPercentAndPreservedSymbolAlternates() throws {
+        let spec=LayoutSpec.loadBundled()
+        let primary=spec.keys(for:.symbols), secondary=spec.keys(for:.symbols2)
+        let percent=try XCTUnwrap(primary.first{$0.id=="symbol__"})
+        let underscore=try XCTUnwrap(secondary.first{$0.id=="symbol_Δ"})
+        let five=try XCTUnwrap(primary.first{$0.id=="digit_5"})
+        let two=try XCTUnwrap(primary.first{$0.id=="digit_2"})
+        XCTAssertEqual(percent.label,"%")
+        XCTAssertEqual(underscore.label,"_")
+        XCTAssertEqual(Options.quickHolds[five.label],"%")
+        XCTAssertEqual(Options.quickHolds[percent.label],"_")
+        XCTAssertEqual(Options.quickHolds[underscore.label],"Δ")
+        // Existing imported arrangements retain the exact slot IDs/widths.
+        XCTAssertTrue(KeyArrangement(primary).valid(primary))
+        XCTAssertTrue(KeyArrangement(secondary).valid(secondary))
+        XCTAssertTrue(spec.keys(for:.numpad).contains{$0.label=="%"})
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let board=KeyboardViewController(), doc=Document()
+        board.testProxy=doc
+        board.useTestDefaults(defaults)
+        board.loadViewIfNeeded()
+        board.testCanvas.page = .symbols
+        board.canvasDidTapKey(two)
+        board.canvasDidTapKey(five)
+        board.canvasDidTapKey(percent)
+        XCTAssertEqual(doc.text,"25%")
+        board.canvasDidLongPressKey(five,accent:try XCTUnwrap(Options.quickHolds[five.label]))
+        board.canvasDidLongPressKey(percent,accent:try XCTUnwrap(Options.quickHolds[percent.label]))
+        board.testCanvas.page = .symbols2
+        board.canvasDidTapKey(underscore)
+        board.canvasDidLongPressKey(underscore,accent:try XCTUnwrap(Options.quickHolds[underscore.label]))
+        XCTAssertEqual(doc.text,"25%%__Δ")
+    }
+
     @MainActor func testSearchSelectionDuringDeleteAndMemoryWarning() throws {
         let suite=UUID().uuidString
         let isolated=try XCTUnwrap(UserDefaults(suiteName:suite))
