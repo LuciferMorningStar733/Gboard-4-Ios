@@ -2346,3 +2346,40 @@ extension Integration {
         XCTAssertEqual(restored.value.rejected["receivable"],"receivables")
     }
 }
+
+extension Integration {
+    @MainActor func testShortCuratedLiteralAndExplicitReviewOverride() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let data=LocalProfile(defaults)
+        data.value.correct=true;data.value.learn=true;data.value.options.capitalize=false
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let canvas=board.testCanvas,keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ label:String)throws {
+            canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+            let key=try XCTUnwrap(keys.first{$0.id==label})
+            let point=CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height)
+            canvas.deliver(try XCTUnwrap(canvas.keyAt(point:point)),at:point);board.textDidChange(nil)
+        }
+        func type(_ word:String)throws{
+            for ch in word{try tap("char_"+String(ch))}
+            try tap("space")
+        }
+        // First literal arrives before the explicit engine wait.
+        doc.text="the ";board.textDidChange(nil);try type("fopen")
+        XCTAssertEqual(doc.text,"the fopen ")
+        board.waitForTestEngine()
+        for word in ["const","mimo","oomf","ikr","bitrate"] {
+            doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
+            try type(word);XCTAssertEqual(doc.text,"the "+word+" ")
+        }
+        let reviewed=LocalProfile(defaults)
+        reviewed.value.rememberFix("fopen","open")
+        board.useTestDefaults(defaults)
+        doc.documentIdentifier=UUID();doc.text="the ";board.textDidChange(nil)
+        try type("fopen");XCTAssertEqual(doc.text,"the open ")
+        try tap("backspace");XCTAssertEqual(doc.text,"the fopen ")
+        XCTAssertEqual(LocalProfile(defaults).value.rejected["fopen"],"open")
+    }
+}

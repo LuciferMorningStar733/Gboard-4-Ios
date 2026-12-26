@@ -1,4 +1,5 @@
 #include "../CoreEngine/GlassBoardEngine.hpp"
+#include "../CoreEngine/GlassBoardBridge.h"
 #include <fstream>
 #include <iostream>
 #include <cassert>
@@ -191,6 +192,21 @@ int main(){
  auto manual=e.suggest("receivable","all",3,centredTaps("receivable"));
  assert(any_of(manual.begin(),manual.end(),[](const Candidate& c){return c.word=="receivables"&&!c.auto_apply;}));
  cout<<"Attested raw literals preserved without ranking additions"<<endl;
+ // Source-backed technical and casual words protect literal intent in both
+ // full and limited suggestions, and the static gate does not need engine load.
+ for(const auto& word:{"const","fopen","mimo","oomf","ikr","bitrate"}){
+   assert(gb_engine_is_attested_literal(word));
+   for(size_t limit:{1u,3u}){
+     for(bool contact:{false,true}){
+       auto items=e.suggest(word,"the",limit,contact ? centredTaps(word):vector<Point2D>{});
+       assert(!items.empty() && items.front().word==word);
+       assert(none_of(items.begin(),items.end(),[](const Candidate& c){return c.auto_apply;}));
+     }
+   }
+ }
+ assert(!gb_engine_is_attested_literal("neccesity"));
+ cout<<"Curated technical and informal literal gates passed"<<endl;
+
 
  // A rare deletion competing with an equally plausible distant-vowel
  // spelling has no positive evidence for automatic replacement.
