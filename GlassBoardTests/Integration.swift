@@ -2203,11 +2203,15 @@ extension Integration {
         canvas.frame=CGRect(x:0,y:0,width:428,height:248)
         var timing=[Double](), presses=0, passed=0
         func hit(_ key:KeySpec)throws {
-            canvas.setNeedsLayout();canvas.layoutIfNeeded()
+            // The attached controller's Auto Layout is not hosted by a window.
+            // Layout on the orphaned view can collapse its frame to zero.
+            // Set the same explicit canvas frame as the established geometry test.
+            canvas.frame=CGRect(x:0,y:0,width:428,height:248)
             let point=CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height)
-            XCTAssertEqual(canvas.keyAt(point:point)?.id,key.id,"coordinate resolve")
+            let resolved=try XCTUnwrap(canvas.keyAt(point:point),"coordinate resolve")
+            XCTAssertEqual(resolved.id,key.id,"coordinate resolve")
             let begin=CACurrentMediaTime()
-            board.canvasDidTapKey(key)
+            canvas.deliver(resolved,at:point)
             timing.append((CACurrentMediaTime()-begin)*1000)
             presses+=1
         }
@@ -2266,7 +2270,18 @@ extension Integration {
         p.value.options.capitalize=false
         let board=KeyboardViewController(),doc=Document(),keys=LayoutSpec.loadBundled().keys(for:.letters)
         board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded();board.waitForTestEngine()
-        func tap(_ id:String)throws {board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}));doc.acknowledge();board.textDidChange(nil)}
+        var points=false
+        func tap(_ id:String)throws {
+            let key=try XCTUnwrap(keys.first{$0.id==id})
+            if points {
+                let canvas=board.testCanvas
+                canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+                let pt=CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height)
+                let resolved=try XCTUnwrap(canvas.keyAt(point:pt))
+                canvas.deliver(resolved,at:pt)
+            } else {board.canvasDidTapKey(key)}
+            doc.acknowledge();board.textDidChange(nil)
+        }
         let cases:[(String,String,String,Bool)]=[
             ("", "teh","the",true),("","recieve","receive",true),("","mesage","message",true),
             ("","sugestion","suggestion",true),("","corection","correction",true),("","setings","settings",true),
@@ -2283,10 +2298,12 @@ extension Integration {
             ("","lmao","lmao",true),("","idk","idk",true),
             ("","brb","brb",false),("","omg","omg",false),
             ("","bhai","bhai",true),("","haan","haan",true),("","yaar","yaar",true),
-            ("the ","form","form",true),("the ","then","then",true),("a ","trial","trial",true),
+            ("the ","form","form",true),("the ","then","then",true),("a ","trial","trial",true),("and ","then","then",true),
             ("the ","quiet","quiet",true),("","loose","loose",true),("","desert","desert",true),
             ("","from","from",true),("","quite","quite",true),("user@","recieve","recieve",true)
         ]
+        for pointed in [false,true] {
+        points=pointed
         var exact=0, required=0, requiredPass=0
         for (i,entry) in cases.enumerated() {
             let (prefix,raw,target,mustMatch)=entry
@@ -2301,9 +2318,10 @@ extension Integration {
                 if good {requiredPass+=1}
                 XCTAssertEqual(doc.text,prefix+target+" ","required case \(i+1): \(raw)")
             }
-            print("SYNAPSE_CORPUS correction \(i+1) \(good ? "PASS":"MISS") raw=\(raw) target=\(target) actual=\(String(doc.text.dropFirst(prefix.count))) required=\(mustMatch)")
+            print("SYNAPSE_CORPUS correction points=\(points) \(i+1) \(good ? "PASS":"MISS") raw=\(raw) target=\(target) actual=\(String(doc.text.dropFirst(prefix.count))) required=\(mustMatch)")
         }
-        print("SYNAPSE_CORPUS correction \(exact)/\(cases.count); required \(requiredPass)/\(required); exploratory mismatches may be intentional conservative non-edits")
+        print("SYNAPSE_CORPUS correction points=\(points) \(exact)/\(cases.count); required \(requiredPass)/\(required); exploratory mismatches may be intentional conservative non-edits")
+        }
     }
 
     @MainActor func testInsaneOverlapReplayAndUnicodeDeletion() async throws {
