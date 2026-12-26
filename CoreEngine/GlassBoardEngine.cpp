@@ -1122,6 +1122,37 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                 if(!candidate.is_proper && (candidate.log_freq>=3.75f || everyday_.count(leader.lower)) &&
                    misses>=2 && misses<=3 && worst<0.51f && total<0.32f*misses)auto_ok=true;
             }
+            // Two near-row substitutions can be real fast-thumb errors
+            // even if the accidental key was hit centrally. Do not let the
+            // spatial penalty alone veto an exceptionally strong ordinary
+            // word: demand two exact horizontal neighbours, a matching
+            // opening, high frequency, a clear lead, and coherent contacts.
+            // Never broaden this to short strings, proper names, valid
+            // literals, arbitrary edits or learned/rejected vocabulary.
+            if(spatial && !auto_ok && lower.size()>=6 &&
+               leader.lower.size()==lower.size() && leader.dist>=0.80f && leader.dist<=0.85f &&
+               leader.lower.compare(0,2,lower,0,2)==0 && leader.score>=0.72f && margin>=1.65f &&
+               everyday_.count(leader.lower) && lower_to_idx_.count(leader.lower) &&
+               // If another same-length word also explains both strikes
+               // within the same edit budget, let the user choose regardless
+               // of its frequency. High frequency alone is not proof.
+               std::none_of(scored.begin()+1,scored.end(),[&](const Scored& other){
+                   return other.lower.size()==lower.size() && other.dist<=0.85f;
+               })) {
+                const auto& candidate=lexicon_[lower_to_idx_.at(leader.lower)];
+                if(!candidate.is_proper && candidate.log_freq>=4.30f) {
+                    int misses=0;bool coherent=true;
+                    for(size_t k=0;k<lower.size();++k)if(lower[k]!=leader.lower[k]) {
+                        ++misses;
+                        if(key_sub_cost(lower[k],leader.lower[k])>0.42f ||
+                           distance2(k,lower[k])>0.45f ||
+                           distance2(k,leader.lower[k])-distance2(k,lower[k])>1.15f) {
+                            coherent=false;break;
+                        }
+                    }
+                    if(coherent && misses==2)auto_ok=true;
+                }
+            }
             if (scored[0].dist <= 0.88f && margin >= threshold && scored[0].score >= (lower.size()>=6 ? 0.96f : 1.45f) && (lower.size()>3 || scored[0].dist==0.52f || margin>1.8f)) {
                 auto_ok = true;
             }

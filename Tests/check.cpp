@@ -66,6 +66,43 @@ int main(){
  taps.pop_back();
  assert(e.suggest("corrwcts","",3,taps).front().score==e.suggest("corrwcts").front().score);
  cout<<"Tap direction, literal preservation and incomplete trace fallback passed"<<endl;
+ // A high-confidence two-neighbour slip can be a valid repair even when
+ // the wrong keys were struck centrally. Short, ambiguous, learned and
+ // explicitly rejected literals must retain the established guardrails.
+ auto centredTaps=[](const string& typed) {
+   const string rows[]={"qwertyuiop","asdfghjkl","zxcvbnm"};
+   const float x[]={.058f,.107f,.205f}, y[]={.409f,.571f,.733f};
+   vector<Point2D> points;
+   for(char letter:typed)for(int r=0;r<3;++r) {
+     auto column=rows[r].find(letter);
+     if(column!=string::npos){points.push_back({x[r]+float(column)*.0982f,y[r]});break;}
+   }
+   assert(points.size()==typed.size());
+   return points;
+ };
+ for(auto pair:vector<pair<string,string>>{{"tyoinh","typing"},{"batyert","battery"},{"welcpmw","welcome"}}){
+   for(size_t limit:{1u,3u}){
+     auto candidate=e.suggest(pair.first,"",limit,centredTaps(pair.first));
+     assert(!candidate.empty() && candidate.front().word==pair.second && candidate.front().auto_apply);
+   }
+ }
+ // Both internet and internee explain the same two adjacent substitutions;
+ // neither is automatically committed merely because internet is common.
+ auto ambiguous=e.suggest("inrerner","",3,centredTaps("inrerner"));
+ assert(!ambiguous.empty() && ambiguous.front().word=="internet" && !ambiguous.front().auto_apply);
+ assert(!e.suggest("uo","",3,centredTaps("uo")).front().auto_apply);
+ for(auto literal:{"typing","battery","welcome","internee"}) {
+   auto options=e.suggest(literal,"",3,centredTaps(literal));
+   assert(!options.empty() && options.front().word==literal && !options.front().auto_apply);
+ }
+ e.add_personal_word("tyoinh",true);
+ auto pinned=e.suggest("tyoinh","",3,centredTaps("tyoinh"));
+ assert(!pinned.empty() && pinned.front().word=="tyoinh" && !pinned.front().auto_apply);
+ e.remove_personal_word("tyoinh");
+ e.record_rejection("tyoinh","typing");
+ assert(!e.suggest("tyoinh","",1,centredTaps("tyoinh")).front().auto_apply);
+ cout<<"High-confidence double-adjacent repair, competing candidates and literal guards passed"<<endl;
+
  ifstream input("Tests/heldout.tsv"), protectedWords("Tests/protected.txt");
  string p,t,w;
  int n=0, one=0, three=0, applied=0, good=0, clean=0, bad=0;
