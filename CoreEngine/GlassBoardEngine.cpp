@@ -1806,6 +1806,69 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         }
         std::sort(hits.begin(),hits.end(),better);
     }
+    // A near-exact, uniquely distinguishable path may identify an attested
+    // literal that the frequency-ranked neural trie lacks. This rescue is
+    // deliberately restricted to high-precision continuous traces, never
+    // indistinguishable repeated/collinear spellings or learned choices.
+    if(times && raw_points.size()>=20 && duration_ms>=240 && duration_ms<=950 &&
+       path_len>.38f && !hits.empty()) {
+        const auto leader=to_lower_ascii(hits.front().word);
+        auto geometry=[&](const std::string& word){
+            std::array<Point2D,24> ideal;
+            if(!build_swipe_template(word,ideal))return std::pair<float,float>{1.f,1.f};
+            float sum=0,peak=0;
+            for(size_t j=0;j<24;++j){float d=metric(loc[j],ideal[j]);sum+=d;peak=std::max(peak,d);}
+            return std::pair<float,float>{sum/24,peak};
+        };
+        const float leaderDistance=geometry(leader).first;
+        if(leaderDistance>.045f && tier(leader)!=Tier::personal &&
+           !swipe_forms_.count(leader) && sequencePrior(leader)<.8f) {
+            std::array<bool,26> first{},last{};
+            for(int k=0;k<26;k++){
+                first[k]=metric(start_pt,centers_[k])<=.025f;
+                last[k]=metric(end_pt,centers_[k])<=.025f;
+            }
+            std::string best;float bestMean=1.f,bestPeak=1.f,secondMean=1.f;
+            std::unordered_set<std::string> considered;
+            bool bounded=true;
+            auto inspect=[&](const char* word){
+                if(!bounded || word[0]<'a'||word[0]>'z'||!first[word[0]-'a'])return;
+                const size_t n=std::strlen(word);
+                if(n<2||word[n-1]<'a'||word[n-1]>'z'||!last[word[n-1]-'a'])return;
+                if(considered.size()>=4096){bounded=false;return;}
+                std::string w(word);
+                if(!considered.insert(w).second)return;
+                const auto g=geometry(w);
+                if(g.first<bestMean) {
+                    secondMean=bestMean;bestMean=g.first;bestPeak=g.second;best=std::move(w);
+                } else secondMean=std::min(secondMean,g.first);
+            };
+            for(int i=0;i<26;i++)if(first[i])for(int j=0;j<26;j++)if(last[j]){
+                for(auto idx:swipe_buckets_[i*26+j])inspect(lexicon_[idx].lower.c_str());
+            }
+            for(const auto& w:swipe_extras_)inspect(w.c_str());
+            for(const auto& kv:custom_)inspect(kv.first.c_str());
+            // Static source provenance and licenses remain separate. Do not
+            // insert these words into the ranking index or personal profile.
+            for(const auto& w:attested_literals::entries)inspect(w);
+            for(const auto& w:attested_literals::entries7)inspect(w);
+            for(const auto& w:attested_literals::entries13)inspect(w);
+            for(const auto& w:attested_literals::entriesLong)inspect(w);
+            for(const auto& w:curated_literals::wiktionary)inspect(w);
+            for(const auto& w:curated_literals::llvm)inspect(w);
+            for(const auto& w:dialect_literals::entries)inspect(w);
+            if(bounded && best.size()>=6 && best.size()<=20 &&
+               !lower_to_idx_.count(best) && !personal_words_.count(best) &&
+               !rejected_pairs_.count(best) &&
+               (attested_literals::contains(best)||curated_literals::contains(best)||dialect_literals::contains(best)) &&
+               bestMean<=.018f && bestPeak<=.055f && secondMean-bestMean>=.03f &&
+               leaderDistance-bestMean>=.035f) {
+                const float score=hits.front().score+.01f;
+                hits.erase(std::remove_if(hits.begin(),hits.end(),[&](const auto& h){return to_lower_ascii(h.word)==best;}),hits.end());
+                hits.insert(hits.begin(),{best,score});
+            }
+        }
+    }
     // Keep real dictionary, learned and pinned alternatives only.
     for (size_t i = 0; i < hits.size() && results.size() < max_out; ++i) {
         std::string display=hits[i].word;
