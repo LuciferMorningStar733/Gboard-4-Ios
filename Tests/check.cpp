@@ -166,6 +166,17 @@ int main(){
  }
  cout<<"Attested protection across seven to thirteen letters passed"<<endl;
 
+ // General long-word attestation covers variant spellings without
+ // converting ordinary plural forms or adding new ranking candidates.
+ for(const auto& word:{"acknowledgement","internationalisation","haematopoietic","professionalisation","pharmacologists","corticosteroids"}){
+   for(size_t limit:{1u,3u}){
+     auto valid=e.suggest(word,"the",limit,centredTaps(word));
+     assert(!valid.empty() && valid.front().word==word && !valid.front().auto_apply);
+   }
+ }
+ cout<<"Attested protection through twenty letters passed"<<endl;
+
+
 
 
  // Literal-only external attestation must not rank foreign vocabulary

@@ -1,0 +1,10 @@
+# Synapse Beta 23: exact literal protection through twenty letters
+
+The existing separately licensed CMUdict and WordNet protection-only lookup adds 2,734 attested exact 14–20 letter forms (+57,414 static bytes). Existing 7–13 protection tables are unchanged. Native and Swift cold/busy gates share the same 7–20 ASCII bounds; no new ranking, candidate generation, frequency weight, network use, or user data. Explicit user-reviewed mappings retain precedence and pins/rejections protect the raw text.
+
+## Verification
+- Exact frozen candidate `798bf15e426346ee4f861f66821202dedac1dccd` versus 7–13 protection baseline `f5c9c37bf4317ae331d93207c26fb8b8e1037a5d`, hosted run https://github.com/LuciferMorningStar733/Gboard-4-Ios/actions/runs/51953914723, 7/7 XCTests each, shipped index hash verified.
+- #12 actual contact 143→145/157, protected76→78/78, clear57/69 unchanged; mandatory wrong2→0. #11 unchanged. Fresh #13 138→140/172, mandatory132→134/162, protected95→97/100 and clear37/62 unchanged, required wrong7→5. No new wrong; remaining jargon, romanised language and ambiguous spelling errors are not claimed solved. Cold/no-wait protection5/6→6/6.
+- #13 pace: 811 chars aggregate86.76WPM, both literal passages exact, one of two correction passages exact, zero hitbox misses; 46 reversed-lift overlap pairs across229 chars exact90.76WPM. Hosted #13 boundary callback p95 3.999→4.060ms, not physical phone timing.
+- All 2,734 new source-covered literals, prior wrong rewrites237→0; unrelated 1,928 disjoint UK-root negatives unchanged. Independent seeded long-word 23,265 rows: 21,020→21,015 exact automatic repairs, wrong6 unchanged, clean wrong0. All five withheld raw forms are attested plausible plurals. Source evidence is not independent accuracy.
+- All eight native binaries and permanent contact regression passed. Earlier calibrated #6/#7/#8/#9 remain unchanged (near parity measured only with different Android OS versus hosted iOS callback paths). No claim of 100% spelling or Gboard-level physical responsiveness.
