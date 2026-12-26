@@ -608,3 +608,25 @@ WordNet was used to help with the initial POS assignment:
   and/or database.  Title to copyright in this software, database and
   any associated documentation shall at all times remain with
   Princeton University and LICENSEE agrees to preserve same.
+
+# Strict technical absent-target spelling corroboration
+
+CoreEngine/TechnicalRecovery.hpp contains separate source-derived exact
+one-to-one word pairs, not a ranked vocabulary or trained model, generated
+by Tests/build_technical_recovery.py. Source is the already attributed
+Codespell dictionary.txt pinned at 0ccc3d5ffa8ff257b1d5244b6d8c7108d2aca93c
+(SHA-256 2b849e8d918d10d30dd53f6265cb09bb97181ba2a899bdacc3ef809e4650cabd),
+CC BY-SA 3.0. Retain only unambiguous alphabetic 8–20-letter source raw and
+7–20-letter target pairs when the target is an independently source-attested
+technical word in the previously attributed curated technical categories or
+LLVM identifiers, absent from ranked sources. Existing English, personal,
+attested, curated, dialect, and geographic form exclusions are checked;
+the exact one-edit or adjacent-transposition neighbour must be unique across
+the complete build-time lexical universe. No alternative dialect targets,
+no fabricated spellings, and no external service. At runtime, this fallback
+runs only if no ranked/manual alternative exists. No-contact returns the
+single suggestion manually; contact auto requires full-width independent
+no-contact agreement and the existing correction-enabled/pin/rejection
+gates. Codespell pair data keeps CC BY-SA 3.0; the negative/attestation
+source tables are separately attributed above and not imported into this
+pair data.
