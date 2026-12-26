@@ -1,0 +1,59 @@
+name: Synapse independent paced 90 WPM QA
+on:
+  push:
+    branches: ['qa/synapse-paced-holdout4']
+permissions:
+  contents: read
+jobs:
+  paced:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a24cc5036ff2149195967860c2b7f9a09e2d731
+          path: product
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Pin frozen quote candidate and actual released index
+        run: |
+          test "$(git rev-parse HEAD)" = "0a24cc5036ff2149195967860c2b7f9a09e2d731"
+          mkdir -p qa
+          curl -fsSL --retry 3 "https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/synapse-ota/Synapse-2.0.15-4a166ca1e972.ipa" -o qa/Beta16.ipa
+          echo "4a166ca1e97208bb1b5bb41d6e4c0b8afc15d4f906704a76f4534c16ee72c203  qa/Beta16.ipa" | shasum -a 256 -c -
+          unzip -p qa/Beta16.ipa Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex/deletes.gbidx > Shared/deletes.gbidx
+          echo "274f89d9019eb26408ba7230e240dde5e044fd825aee9685b2df1970c197e5b1  Shared/deletes.gbidx" | shasum -a 256 -c -
+          cp ../harness/QA/Speed/PacedProbe.swift GlassBoardTests/
+          shasum -a 256 ../harness/QA/Speed/speed-holdout4.json
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Timestamp-paced mixed input and two-thumb replay
+        run: |
+          set -o pipefail
+          python3 Tests/simulator.py > qa/udid
+          UDID=$(cat qa/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" -resultBundlePath qa/Paced.xcresult -parallel-testing-enabled NO -only-testing:GlassBoardTests/PacedProbe | tee qa/paced.log
+      - name: Record achieved raw speed and selected vs intended text
+        if: always()
+        run: |
+          grep SYNAPSE_PACED qa/paced.log > qa/corpus.log || true
+          xcrun xcresulttool get test-results summary --path qa/Paced.xcresult > qa/summary.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Synapse-paced-holdout4
+          path: |
+            product/qa/paced.log
+            product/qa/corpus.log
+            product/qa/summary.json
