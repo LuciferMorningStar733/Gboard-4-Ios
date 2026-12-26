@@ -125,6 +125,25 @@ int main(){
  assert(!e.suggest("tyoinh","",1,centredTaps("tyoinh")).front().auto_apply);
  cout<<"High-confidence double-adjacent repair, competing candidates and literal guards passed"<<endl;
 
+ // Long spelling errors are not always motor slips. A distant vowel
+ // correction can use independent spelling-only evidence, but only with
+ // a unique high-confidence result. Preserve ambiguous and learned input.
+ for(size_t limit:{1u,3u}){
+   auto repair=e.suggest("maintenence","the",limit,centredTaps("maintenence"));
+   assert(!repair.empty() && repair.front().word=="maintenance" && repair.front().auto_apply);
+   auto valid=e.suggest("maintenance","the",limit,centredTaps("maintenance"));
+   assert(!valid.empty() && valid.front().word=="maintenance" && !valid.front().auto_apply);
+ }
+ auto uncertain=e.suggest("seperate","need the",3,centredTaps("seperate"));
+ assert(!uncertain.empty() && !uncertain.front().auto_apply);
+ e.add_personal_word("maintenence",true);
+ assert(!e.suggest("maintenence","the",3,centredTaps("maintenence")).front().auto_apply);
+ e.remove_personal_word("maintenence");
+ e.record_rejection("maintenence","maintenance");
+ assert(!e.suggest("maintenence","the",3,centredTaps("maintenence")).front().auto_apply);
+ cout<<"Unique far-vowel spelling repair and protected input passed"<<endl;
+
+
  ifstream input("Tests/heldout.tsv"), protectedWords("Tests/protected.txt");
  string p,t,w;
  int n=0, one=0, three=0, applied=0, good=0, clean=0, bad=0;
