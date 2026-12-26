@@ -1,5 +1,5 @@
 # Separate official first-party locale profile. No account, no network, no APK source.
-exec(open("QA/Gboard/holdout.py").read().split("# Corrections in original order")[0])
+exec(open("QA/Gboard/holdout.py").read().split("g=start('',False);shot('keyboard-correction')")[0])
 target=os.environ.get("LOCALE_TARGET","en-IN")
 def tree(name):
  shell('uiautomator dump /sdcard/locale-dump.xml',False)
@@ -17,7 +17,7 @@ def click(n):
  tap([((b[0]+b[2])//2,(b[1]+b[3])//2)]);time.sleep(.9);return True
 def match_target(x):
  if target=="en-IN":return "english (india)" in x or "english – india" in x or "english - india" in x
- return "hinglish" in x or "hindi (latin)" in x or "hindi (india)" in x or x.strip()=="hindi" or "हिन्दी" in x
+ return "fiji" not in x and ("hinglish" in x or "hindi (latin)" in x or "hindi (india)" in x or "हिन्दी (भारत)" in x or "हिंदी (भारत)" in x)
 def status(reason,ok=False,locale=None):
  row={"target":target,"verified":ok,"reason":reason,"active_subtype":locale,"network":"WiFi/mobile data disabled; no login","gboard_package":pkg}
  save_result("locale-status.json",row);print("GBENCH LOCALE STATUS",json.dumps(row,ensure_ascii=False),flush=True)
@@ -44,7 +44,7 @@ def probe():
  if not click(n):return status("Requested official language not visible in offline language list")
  root=tree("layout")
  if target=="hi-Latn":
-  latin=node(root,lambda x:"hinglish" in x or "latin" in x or x=="abc" or "abc (qwerty)" in x)
+  latin=node(root,lambda x:("hinglish" in x or "latin" in x or x=="abc" or "abc (qwerty)" in x) and "→" not in x and "हिन्दी" not in x and "हिंदी" not in x)
   if latin is None:return status("Hindi present, but no verified Latin/Hinglish layout in offline UI")
   click(latin);root=tree("latin-layout")
  else:
@@ -67,7 +67,7 @@ def probe():
  print("ACTIVE SUBTYPE",loc,flush=True)
  lo=loc.lower()
  if target=="en-IN":ok="en_in" in lo or "en-in" in lo
- else:ok=("hi" in lo or "hinglish" in lo) and ("latn" in lo or "latin" in lo or "hinglish" in lo)
+ else:ok=bool(re.search(r"(^|\\s)hi(?:[_-]|\\b)",lo)) and ("latn" in lo or "latin" in lo or "hinglish" in lo) and ("_in" in lo or "-in" in lo)
  if not ok:return status("Cannot verify active requested locale/subtype (do not score)",False,loc)
  enter(alphabet,m);time.sleep(.5);actual=file("field")
  if actual!=alphabet:return status("Locale layout QWERTY exact tap calibration failed",False,loc)
