@@ -1,0 +1,58 @@
+name: Synapse released-document memory plateau
+on:
+  push:
+    branches: ['qa/synapse-memory-plateau']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: macos-15
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: product
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f89f5b896d7f6f5e3cb02841af3d1bf5f0fd8f0
+          path: product
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Pin exact candidate and actual shipped dictionary
+        run: |
+          test "$(git rev-parse HEAD)" = "3f89f5b896d7f6f5e3cb02841af3d1bf5f0fd8f0"
+          mkdir -p qa
+          curl -fsSL --retry 3 "https://github.com/LuciferMorningStar733/Gboard-4-Ios/releases/download/synapse-ota/Synapse-2.0.14-d60378ec9cf5.ipa" -o qa/Beta15.ipa
+          echo "d60378ec9cf5a4e511eb644c7085637d3af2416dff9edf62cefb370cfdbfd91d  qa/Beta15.ipa" | shasum -a 256 -c -
+          unzip -p qa/Beta15.ipa Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex/deletes.gbidx > Shared/deletes.gbidx
+          echo "274f89d9019eb26408ba7230e240dde5e044fd825aee9685b2df1970c197e5b1  Shared/deletes.gbidx" | shasum -a 256 -c -
+          cp ../harness/QA/Plateau/*.swift GlassBoardTests/
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Score unseen holdout with isolated profiles
+        run: |
+          set -o pipefail
+          python3 Tests/simulator.py > qa/udid
+          UDID=$(cat qa/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" -resultBundlePath qa/Holdout.xcresult -parallel-testing-enabled NO -only-testing:GlassBoardTests/FieldStressProbe/testReleasedDocumentMemoryPlateau | tee qa/holdout.log
+      - name: Record benchmark output
+        if: always()
+        run: |
+          grep -E "SYNAPSE_PLATEAU" qa/holdout.log > qa/corpus.log || true
+          xcrun xcresulttool get test-results summary --path qa/Holdout.xcresult > qa/summary.json || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Synapse-memory-plateau
+          path: |
+            product/qa/holdout.log
+            product/qa/corpus.log
+            product/qa/summary.json
