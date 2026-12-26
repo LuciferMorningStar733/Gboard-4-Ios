@@ -26,8 +26,15 @@ public class Main extends Activity {
    getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
    field=new EditText(this);
    field.setTextColor(Color.BLACK);field.setBackgroundColor(Color.WHITE);field.setTextSize(23);field.setSingleLine(false);
-   field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
-    (getIntent().getBooleanExtra("literal",false)?InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:InputType.TYPE_TEXT_FLAG_AUTO_CORRECT));
+   String trait=getIntent().getStringExtra("trait");if(trait==null)trait="ordinary";
+   int type=InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | (getIntent().getBooleanExtra("literal",false)?InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+   if(trait.equals("email"))type=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+   if(trait.equals("url"))type=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI;
+   if(trait.equals("decimal"))type=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL;
+   if(trait.equals("secure"))type=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD;
+   if(!trait.startsWith("ordinary"))field.setSingleLine(true);
+   field.setInputType(type);
+   write("field-trait",trait+" "+Integer.toHexString(field.getInputType()));
    field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
    setContentView(field);
    field.setText(prefix());field.setSelection(field.length());latestText=field.getText().toString();write("field",latestText);
