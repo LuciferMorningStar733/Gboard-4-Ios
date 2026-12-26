@@ -23,7 +23,7 @@ public class Main extends Activity {
    field.setTextColor(Color.BLACK);field.setBackgroundColor(Color.WHITE);field.setTextSize(23);field.setSingleLine(false);
    field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
     (getIntent().getBooleanExtra("literal",false)?InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS:InputType.TYPE_TEXT_FLAG_AUTO_CORRECT));
-   field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+   field.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | (getIntent().getBooleanExtra("learn",false)?0:EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING));
    setContentView(field);
    field.setText(prefix());field.setSelection(field.length());write("field",field.getText().toString());
    field.addTextChangedListener(new TextWatcher(){
