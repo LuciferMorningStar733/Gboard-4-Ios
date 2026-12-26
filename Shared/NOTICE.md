@@ -135,3 +135,35 @@ advertising or publicity pertaining to distribution of the software
 and/or database.  Title to copyright in this software, database and
 any associated documentation shall at all times remain with
 Princeton University and LICENSEE agrees to preserve same.
+
+
+# Codespell exact misspelling corroboration data
+
+The separate generated CoreEngine/ExplicitTypos.hpp word-pair data is derived
+from the Codespell contributors' dictionary.txt, itself a derivative of
+English Wikipedia contributors' Lists of common misspellings. Source:
+https://github.com/codespell-project/codespell/blob/0ccc3d5ffa8ff257b1d5244b6d8c7108d2aca93c/codespell_lib/data/dictionary.txt
+Source data SHA-256 2b849e8d918d10d30dd53f6265cb09bb97181ba2a899bdacc3ef809e4650cabd.
+Upstream data license statement:
+https://github.com/codespell-project/codespell/blob/0ccc3d5ffa8ff257b1d5244b6d8c7108d2aca93c/README.rst
+Wikipedia source: https://en.wikipedia.org/wiki/Wikipedia:Lists_of_common_misspellings/For_machines
+This modified data remains under Creative Commons Attribution-ShareAlike
+3.0 Unported: https://creativecommons.org/licenses/by-sa/3.0/ . Changes: retain
+only simple one-to-one alphabetic pairs, 8–12 letter raw and 7–13 letter
+target, exclude ranked/attested literals, require target in existing ranked
+word resources, discard conflicting entries, then sort. No GPL Codespell
+program code is incorporated, and no external service is used. The table
+never generates ranked candidates; it only corroborates a sole candidate
+already independently returned by the Synapse engine.
+
+Build-time negative exclusions only (no source lists redistributed):
+LibreOffice dictionaries/en commit 79195b017e6d70151337856c59e7d13d311d6630,
+en_GB.dic (LGPL, British dictionary by David Bartlett, Andrew Brown and
+Marco A.G.Pinto) and en_US.dic (SCOWL, copyright 2000–2018 Kevin Atkinson
+and contributors). Source notices:
+https://github.com/LibreOffice/dictionaries/tree/79195b017e6d70151337856c59e7d13d311d6630/en
+GeoNames public Indian geographic names, Creative Commons Attribution 4.0:
+https://www.geonames.org/ ; https://download.geonames.org/export/dump/IN.zip
+Only exact negative membership tests are used; ordinary words and public
+geographic names are not incorporated into this generated typo table.
+Attested alternative dialect suffixes are excluded from new corroboration.

@@ -7,6 +7,7 @@
 #endif
 #include "GlassBoardEngine.hpp"
 #include "AttestedLiterals.hpp"
+#include "ExplicitTypos.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "Context12.hpp"
@@ -1316,6 +1317,23 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                 if(!nonspatial.empty() && nonspatial.front().auto_apply && nonspatial.front().word==target)
                     results.front().auto_apply=true;
             }
+        }
+    }
+    // Independently curated one-to-one spelling data is corroboration,
+    // not a new candidate generator. Require the same sole ordinary word
+    // in both full-contact and spelling-only searches, leave known and
+    // user-protected tokens alone, and never override competing alternatives.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       !results.empty() && !results.front().auto_apply) {
+        const auto listed=explicit_typos::target(lower);
+        const auto& target=results.front().word;
+        const auto id=lower_to_idx_.find(target);
+        if(listed && target==listed && id!=lower_to_idx_.end() &&
+           !lexicon_[id->second].is_proper &&
+           std::none_of(scored.begin(),scored.end(),[&](const Scored& other){return other.lower!=target;})){
+            auto spelling=suggest_internal(token,prev_word,3,{});
+            if(spelling.size()==1 && spelling.front().word==target)
+                results.front().auto_apply=true;
         }
     }
     return results;
