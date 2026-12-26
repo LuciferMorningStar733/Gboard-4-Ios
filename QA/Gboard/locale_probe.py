@@ -49,7 +49,7 @@ def probe():
   click(latin);root=tree("latin-layout")
  else:
   q=node(root,lambda x:x=="qwerty")
-  if q is not None:click(q);root=tree("india-qwerty")
+  if q is not None and node(root,lambda x:x=="done") is None:click(q);root=tree("india-qwerty")
  done=node(root,lambda x:x=="done" or x=="add")
  if done is not None:click(done)
  time.sleep(1);root=tree("after-add")
