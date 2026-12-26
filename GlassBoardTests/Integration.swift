@@ -2171,3 +2171,36 @@ final class HandoffTests:XCTestCase {
         XCTAssertTrue(engine.decodeSwipeSync(points:Array(repeating:.zero,count:2049),durationMs:100).isEmpty)
     }
 }
+
+extension Integration {
+    func testMappedAndMissingIndexAutomaticCorrectionSafety() throws {
+        let missing=OfflineEngineWrapper(lexiconPath:"/nonexistent/synapse-qa-lexicon.tsv")
+        missing.setFlags(autocorrect:true,swipe:true,learning:true)
+        for word in ["form","then"] {
+            let candidates=missing.suggestSync(token:word,prevWord:"the")
+            XCTAssertFalse(candidates.isEmpty)
+            XCTAssertTrue(candidates.allSatisfy{!$0.autoApply},
+                          "Incomplete lexicon cannot authorise automatic edits")
+        }
+        let full=OfflineEngineWrapper()
+        for (context,word) in [("apk","abd"),("definitely","dint"),("the","form"),("and","then")] {
+            let first=try XCTUnwrap(full.suggestSync(token:word,prevWord:context).first)
+            XCTAssertEqual(first.word,word)
+            XCTAssertFalse(first.autoApply)
+        }
+        let ambiguous=full.suggestSync(token:"bahi")
+        XCTAssertEqual(ambiguous.first?.word,"bahi")
+        XCTAssertTrue(ambiguous.allSatisfy{!$0.autoApply})
+        XCTAssertTrue(ambiguous.contains{$0.word=="bhai"})
+        XCTAssertTrue(ambiguous.contains{$0.word=="abhi"})
+        for word in ["maket","pacel","sevice"] {
+            let first=try XCTUnwrap(full.suggestSync(token:word).first)
+            XCTAssertFalse(first.autoApply)
+        }
+        for (word,target) in [("tyoinh","typing"),("suoer","super")] {
+            let first=try XCTUnwrap(full.suggestSync(token:word).first)
+            XCTAssertEqual(first.word,target)
+            XCTAssertTrue(first.autoApply)
+        }
+    }
+}

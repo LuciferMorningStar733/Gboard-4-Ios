@@ -700,7 +700,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
     // Protect learned literals from replacement without losing longer completions.
     const bool keep = personal_words_.count(lower) || rejected_pairs_.count(lower);
     if (keep && max_out == 1) return {{token,10,false}};
-    // Only strong context can override an existing low-frequency literal.
+    // Context can suggest alternatives but must not silently overwrite a known word.
     if(!keep && token==lower && lower.size()>=3 && lower.size()<=12){
         auto id=lower_to_idx_.find(lower);
         const bool known=id!=lower_to_idx_.end();
@@ -709,7 +709,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
             if(max_out>1)results.push_back({token,1,false});
         };
         auto bi=bigrams_.find(prev_lower);
-        if(bi!=bigrams_.end() && (!known || lexicon_[id->second].log_freq<3.2f)){
+        if(bi!=bigrams_.end() && (!known || (max_out>1 && lexicon_[id->second].log_freq<3.2f))){
             float best=0;std::string winner;
             for(auto& pair:bi->second){
                 auto w=pair.first;w.erase(std::remove(w.begin(),w.end(),char(39)),w.end());
@@ -717,7 +717,13 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                 float d=weighted_edit_distance(lower,w);
                 if(d<=1.f && pair.second-d>best){winner=pair.first;best=pair.second-d;}
             }
-            if(!winner.empty()){offer(winner);return results;}
+            if(!winner.empty()){
+                if(known){
+                    results.push_back({token,12,false});
+                    results.push_back({winner,11,false});
+                } else offer(winner);
+                return results;
+            }
         }
         if(!known){
             for(auto& pair:contractions_){
@@ -728,10 +734,25 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                     offer(pair.second);return results;
                 }
             }
+            std::vector<std::string> swaps;
             for(size_t j=1;j<lower.size();++j){
                 auto w=lower;std::swap(w[j-1],w[j]);
                 if(w!=lower && lower_to_idx_.count(w) &&
-                   lexicon_[lower_to_idx_.at(w)].log_freq>=4.75f){offer(w);return results;}
+                   lexicon_[lower_to_idx_.at(w)].log_freq>=4.75f &&
+                   std::find(swaps.begin(),swaps.end(),w)==swaps.end())swaps.push_back(w);
+            }
+            if(swaps.size()==1){offer(swaps[0]);return results;}
+            if(swaps.size()>1){
+                // Several equally plausible permutations of exactly the same
+                // letters: do not choose whichever swap was enumerated first.
+                std::sort(swaps.begin(),swaps.end(),[&](const auto& a,const auto& b){
+                    float x=lexicon_[lower_to_idx_.at(a)].log_freq+contextual(a);
+                    float y=lexicon_[lower_to_idx_.at(b)].log_freq+contextual(b);
+                    return x==y ? a<b : x>y;
+                });
+                results.push_back({token,12,false});
+                for(const auto& w:swaps)if(results.size()<max_out)results.push_back({w,11,false});
+                return results;
             }
         }
     }
@@ -1172,6 +1193,39 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
                leader.lower.size()==lower.size() && leader.score>0.9f &&
                (everyday_.count(leader.lower) || (lower_to_idx_.count(leader.lower) &&
                 lexicon_[lower_to_idx_.at(leader.lower)].log_freq>=3.9f)))auto_ok=true;
+            // Be conservative when the winning edit removes an outer
+            // keystroke, changes the opening letter, or is a rare neighbour
+            // while another dictionary word explains *all* typed keystrokes
+            // as an omitted interior letter. Require positive touch evidence
+            // to override this competing explanation.
+            if(auto_ok && lower.size()>=4 && lower.size()<=9) {
+                const auto& w=leader.lower;
+                bool boundaryDrop=w.size()+1==lower.size() &&
+                    (lower.substr(1)==w || lower.substr(0,w.size())==w) &&
+                    !(lower[0]==lower[1] || lower.back()==lower[lower.size()-2]);
+                bool changedStart=w.size()==lower.size() && w.front()!=lower.front() && leader.dist!=0.52f;
+                auto id=lower_to_idx_.find(w);
+                bool rareNeighbour=w.size()==lower.size() && leader.dist!=0.52f && id!=lower_to_idx_.end() &&
+                    !everyday_.count(w) && lexicon_[id->second].log_freq<3.7f;
+                bool positive=false;
+                if(spatial && w.size()==lower.size()) {
+                    for(size_t k=0;k<lower.size();++k)if(w[k]!=lower[k] &&
+                       distance2(k,w[k])+0.15f<distance2(k,lower[k]))positive=true;
+                }
+                if((boundaryDrop || changedStart || rareNeighbour) && !positive){
+                    for(const auto& alternate:scored){
+                        if(alternate.lower.size()!=lower.size()+1 ||
+                           alternate.lower.front()!=lower.front() || alternate.lower.back()!=lower.back() ||
+                           alternate.score<leader.score-(boundaryDrop ? 1.20f : 1.65f))continue;
+                        auto found=lower_to_idx_.find(alternate.lower);
+                        if(found==lower_to_idx_.end() || lexicon_[found->second].log_freq<3.1f)continue;
+                        for(size_t k=1;k+1<alternate.lower.size();++k){
+                            if(alternate.lower.substr(0,k)+alternate.lower.substr(k+1)==lower){auto_ok=false;break;}
+                        }
+                        if(!auto_ok)break;
+                    }
+                }
+            }
             // A rare dictionary neighbour is not enough to force a repair
             // when a much more common alternative is close behind.
             if(auto_ok && scored.size()>1 && margin<1.18f && !everyday_.count(leader.lower)) {
@@ -1718,7 +1772,10 @@ size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,c
         std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
         out_candidates[i].word[sizeof(out_candidates[i].word) - 1] = '\0';
         out_candidates[i].score = res[i].score;
-        out_candidates[i].auto_apply = res[i].auto_apply;
+        // The runtime may fall back to just 29 builtin entries on a
+        // missing or corrupt mapping. This is not enough evidence to
+        // rewrite user text; retain suggestions for explicit choices.
+        out_candidates[i].auto_apply = engine->impl.mapped_index() && res[i].auto_apply;
     }
     return n;
 }
