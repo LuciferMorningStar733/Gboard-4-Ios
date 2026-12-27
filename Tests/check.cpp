@@ -397,6 +397,15 @@ int main(){
     }
  }
  cout<<"Exact official compiler command literal protections passed"<<endl;
+ structural.set_flags(true,true,true);
+ for(const auto* token:{"bunx","dkms","openapi"}) {
+   assert(gb_engine_is_attested_literal(token));
+   for(const size_t width:{size_t(1),size_t(3)}) {
+     const auto out=structural.suggest(token,"we checked",width);
+     assert(!out.empty()&&out.front().word==token&&!out.front().auto_apply);
+   }
+ }
+ cout<<"Official CLI and schema identifier protections passed"<<endl;
  // The uncached boundary uses the same width-three auto decision as
  // the visible strip, but does not copy manual-only alternatives.
  auto* boundaryHandle=gb_engine_create("Shared/lexicon_en_in.tsv");

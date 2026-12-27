@@ -44,7 +44,7 @@ final class ColdRankedFallbackTests: XCTestCase {
             try tap("space")
             XCTAssertEqual(doc.text,prefix+expected+" ",raw)
         }
-        let literalRows=[("cpu ","amd"),("apk ","abd"),("a ","thunk"),("cohort ","nad")]
+        let literalRows=[("cpu ","amd"),("apk ","abd"),("a ","thunk"),("cohort ","nad"),("please run ","bunx"),("we checked ","dkms"),("the new ","openapi")]
         // Rapid callbacks without awaiting the engine: the pre-existing
         // cold Swift shortcut must never trample a ranked literal.
         for (prefix,raw) in literalRows {try type(raw,prefix:prefix,expected:raw)}

@@ -639,3 +639,7 @@ no-contact agreement and the existing correction-enabled/pin/rejection
 gates. Codespell pair data keeps CC BY-SA 3.0; the negative/attestation
 source tables are separately attributed above and not imported into this
 pair data.
+
+### Exact technical identifier spelling facts (2026-12-27)
+
+Three independently verified, individual identifier spellings only: `bunx` (Bun CLI, https://bun.sh/docs/pm/bunx), `dkms` (DKMS command, https://github.com/dkms-project/dkms), `openapi` (required OpenAPI 3.1 field, https://spec.openapis.org/oas/v3.1.0.html). No upstream source code, descriptions, dictionary, or ranking weights were imported. Used only in the protection-only exact lookup. Existing Wiktionary and LLVM tables remain separate.
