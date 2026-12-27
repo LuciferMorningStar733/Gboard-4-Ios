@@ -2458,3 +2458,39 @@ extension GlideTests {
         }
     }
 }
+
+extension Integration {
+    @MainActor func testLiteralReleaseWindowMatchesGestureMinimums() throws {
+        let spec=LayoutSpec.loadBundled(), canvas=KeyboardCanvasView(spec:spec)
+        canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        var options=Options();options.flickSymbols=true
+        canvas.options=options
+        let key=try XCTUnwrap(spec.keys(for:.letters).first{$0.id=="char_q"})
+        let route=[CGPoint(x:0.06,y:0.41),CGPoint(x:0.20,y:0.42),CGPoint(x:0.40,y:0.43),CGPoint(x:0.65,y:0.46)]
+        for ms in [0.0,1,22,45,59.999] {
+            XCTAssertTrue(KeyboardCanvasView.literalBeforeGestureWindow(ms))
+            XCTAssertFalse(canvas.isSwipe(route,durationMs:ms,multi:false,key:key,burst:false))
+            XCTAssertNil(canvas.flick(key,dx:0,dy:32,ms:ms,burst:false))
+        }
+        for ms in [-1.0,60,65,155,220,Double.nan,Double.infinity] {
+            XCTAssertFalse(KeyboardCanvasView.literalBeforeGestureWindow(ms))
+        }
+    }
+}
+
+extension Integration {
+    @MainActor func testMixedSwipePreferenceDisablesExtraVocabulary() throws {
+        let engine=OfflineEngineWrapper()
+        var p=Profile()
+        p.learn=false;p.options.mixed=false
+        let points:[CGPoint]=[CGPoint(x:0.317542344,y:0.557267845),CGPoint(x:0.41869235,y:0.532858074),CGPoint(x:0.528437555,y:0.505808115),CGPoint(x:0.64712131,y:0.47404927),CGPoint(x:0.758597553,y:0.443560719),CGPoint(x:0.803861618,y:0.432709217),CGPoint(x:0.736995697,y:0.451870024),CGPoint(x:0.608267248,y:0.484768152),CGPoint(x:0.470638812,y:0.520303845),CGPoint(x:0.340169549,y:0.554571748),CGPoint(x:0.261679113,y:0.569472313),CGPoint(x:0.265768409,y:0.555077553),CGPoint(x:0.31251958,y:0.522270441),CGPoint(x:0.365157157,y:0.483196795),CGPoint(x:0.414979994,y:0.447909057),CGPoint(x:0.466884732,y:0.4273853),CGPoint(x:0.53276068,y:0.420772433),CGPoint(x:0.60988307,y:0.418503523),CGPoint(x:0.694331884,y:0.418123126),CGPoint(x:0.774999797,y:0.416778922),CGPoint(x:0.828723848,y:0.414545536),CGPoint(x:0.847040236,y:0.415846676),CGPoint(x:0.849399447,y:0.415921271),CGPoint(x:0.849788785,y:0.41324985),CGPoint(x:0.851131737,y:0.41412425),CGPoint(x:0.847117066,y:0.433180302),CGPoint(x:0.82872647,y:0.48016873),CGPoint(x:0.801179111,y:0.546193004),CGPoint(x:0.770867169,y:0.618947208),CGPoint(x:0.742323577,y:0.685583651),CGPoint(x:0.717571914,y:0.743686914)]
+        let times:[Double]=[0,13.6800003,27.3600006,44.6399994,59.0400009,72,85.6800003,99.3600006,116.639999,131.040001,144,157.68,171.360001,188.639999,203.040001,216,229.68,243.360001,260.639999,275.040001,288,301.68,315.360001,332.639999,347.040001,360,373.68,387.360001,404.639999,419.040001,432]
+        engine.configure(p)
+        let disabled=engine.decodeSwipeSync(points:points,durationMs:432,prevWord:"mujhe",times:times,aspect:0.62)
+        XCTAssertFalse(disabled.contains{$0.word=="dostoon"})
+        p.options.mixed=true
+        engine.configure(p)
+        let enabled=engine.decodeSwipeSync(points:points,durationMs:432,prevWord:"mujhe",times:times,aspect:0.62)
+        XCTAssertEqual(enabled.first?.word,"dostoon")
+    }
+}

@@ -116,6 +116,7 @@ public final class OfflineEngineWrapper {
             self.mutationGate.lock()
             defer { self.mutationGate.unlock() }
             gb_engine_clear_personal_words(h)
+            gb_engine_set_mixed_swipe(h,profile.options.mixed != false)
             gb_engine_set_flags(h,true,true,true)
             if profile.options.mixed != false {
                 for word in MixedWords.words {gb_engine_add_personal_word(h,word,false)}

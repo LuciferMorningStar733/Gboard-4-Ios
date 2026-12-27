@@ -9242,7 +9242,9 @@ inline constexpr Entry triples[]={
 {18443408896294759154ULL,220},
 {18443558620441105673ULL,119},
 };
-inline uint64_t hash(const std::string& s){uint64_t h=14695981039346656037ULL;for(unsigned char c:s)h=(h^c)*1099511628211ULL;return h;}
-template<size_t N> inline float query(const Entry(&a)[N],const std::string& s){auto h=hash(s);auto e=a+N;auto i=std::lower_bound(a,e,h,[](const Entry& x,uint64_t k){return x.key<k;});return i!=e&&i->key==h?float(i->weight)/255.f:0.f;}
-inline float score(const std::string& previous,const std::string& history,const std::string& w){float p=query(pairs,previous+" "+w);if(history!=previous)p=std::max(p,query(triples,history+" "+w));return p;}
+inline constexpr uint64_t basis=14695981039346656037ULL, prime=1099511628211ULL;
+inline uint64_t append(uint64_t h,const std::string& s){for(unsigned char c:s)h=(h^c)*prime;return h;}
+inline uint64_t prefix(const std::string& s){return (append(basis,s)^static_cast<unsigned char>(' '))*prime;}
+template<size_t N> inline float query(const Entry(&a)[N],uint64_t h){auto e=a+N;auto i=std::lower_bound(a,e,h,[](const Entry& x,uint64_t k){return x.key<k;});return i!=e&&i->key==h?float(i->weight)/255.f:0.f;}
+inline float score(uint64_t previous,uint64_t history,bool hasHistory,const std::string& w){float p=query(pairs,append(previous,w));if(hasHistory)p=std::max(p,query(triples,append(history,w)));return p;}
 }

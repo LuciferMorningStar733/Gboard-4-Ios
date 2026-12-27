@@ -42,6 +42,7 @@ public:
 
     void set_centers(const std::array<Point2D,26>& centers);
     void set_flags(bool autocorrect, bool swipe, bool learning);
+    void set_mixed_swipe(bool enabled) { mixed_swipe_enabled_=enabled; }
     void add_personal_word(const std::string& word, bool pinned = false);
     void remove_personal_word(const std::string& word);
     void clear_personal_words();
@@ -66,6 +67,7 @@ private:
     bool prepare_network() const;
     bool autocorrect_enabled_ = true;
     bool swipe_enabled_ = true;
+    bool mixed_swipe_enabled_ = true;
     bool learning_enabled_ = true;
 
     std::unordered_map<char, Point2D> key_centers_;

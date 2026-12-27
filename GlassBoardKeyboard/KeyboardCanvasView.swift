@@ -175,6 +175,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         return now >= prior && now-prior < TouchRollover<ObjectIdentifier>.rapidWindow
     }
 
+    // Both flick and glide reject contacts shorter than 60ms; long holds
+    // also cannot qualify. Avoid coalesced-path allocation for these taps.
+    static func literalBeforeGestureWindow(_ durationMs:Double)->Bool {
+        durationMs.isFinite && durationMs>=0 && durationMs<60
+    }
     // The live trail and the final commit share one intent gate. A fast
     // rollover always belongs to its original key. No timer delays tap-up.
     func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec,
@@ -534,9 +539,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 continue
             }
             let durationMs = (touch.timestamp - entry.startTime) * 1000.0
-            if multi {
-                // Rollover arbitration has already excluded swipe, flick
-                // and long hold. Deliver exactly the original key on release
+            if multi || Self.literalBeforeGestureWindow(durationMs) {
+                // Rollover arbitration or the existing minimum gesture
+                // durations exclude swipe, flick and hold. Deliver the original key on release
                 // in the same touch-down order, with no path copying.
                 sequence.finish(id) { [weak self] in
                     guard let self else {return}
