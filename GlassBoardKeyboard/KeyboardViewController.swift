@@ -1581,29 +1581,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // with pins, explicit rejections and approved fixes taking precedence.
     // A small canonical vocabulary keeps cold-start corrections available
     // before the main index opens. Ambiguous neighbour paths stay literal.
-    private static let coldWords = Set("the you with that right after manually because should could would think working something already about before sentence message receive friend this and thanks tomorrow keyboard definitely".split(separator:" ").map(String.init))
-    private static let coldGeometry: [Character:CGPoint] = {
-        var points=[Character:CGPoint]()
-        for (y,row) in ["qwertyuiop","asdfghjkl","zxcvbnm"].enumerated() {
-            for (x,c) in row.enumerated(){ points[c]=CGPoint(x:CGFloat(x)+CGFloat([0.0,0.5,1.5][y]),y:CGFloat(y)) }
-        }
-        return points
-    }()
     private static func coldCorrection(_ token:String)->String? {
-        guard token.count>=3,token.count<=12,!coldWords.contains(token),
-              !ColdRankedLiterals.words.contains(token) else {return nil}
-        let input=Array(token)
-        var matches=[String](),swaps=[String]()
-        for word in coldWords where word.count==input.count {
-            let target=Array(word)
-            let diff=input.indices.filter{input[$0] != target[$0]}
-            if diff.count==2, diff[1]==diff[0]+1, input[diff[0]]==target[diff[1]],input[diff[1]]==target[diff[0]] {swaps.append(word);continue}
-            guard diff.count==1,let i=diff.first,i>0,let a=coldGeometry[input[i]],let b=coldGeometry[target[i]] else {continue}
-            // Require an interior error for short words to protect real words.
-            if i+1<input.count && hypot(a.x-b.x,a.y-b.y)<1.16 && (input.count>=5 || input.count==3 && !"aeiou".contains(input[i]) && !"aeiou".contains(target[i])) { matches.append(word) }
-        }
-        if !swaps.isEmpty {return swaps.count==1 ? swaps.first:nil}
-        return matches.count==1 ? matches.first:nil
+        // Exact precomputed results of the existing swap/neighbour rules.
+        // The generator preserves uniqueness, precedence and ranked guards.
+        return ColdRankedLiterals.corrections[token]
     }
     private func permitsCorrection(_ typed:String,_ lookup:String)->Bool {
         let p=profile.value

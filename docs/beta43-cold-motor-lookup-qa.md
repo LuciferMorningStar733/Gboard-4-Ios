@@ -1,0 +1,5 @@
+# Beta 43 candidate: cold motor correction lookup
+
+The existing cold path iterates the same 27 words and allocates arrays/search lists repeatedly while typing, including several calls from suggestion refresh and correction eligibility. Generate exactly the same immutable 509-entry result dictionary from the original word list, keyboard geometry, swap precedence, uniqueness checks and four ranked-literal exclusions. No new word/error pair or policy change; unrelated fallbacks, mixed preservation, explicit user corrections, and the native engine remain unchanged.
+
+Independent Python reference equivalence: 20,286 inputs, including every one-character substitution and adjacent swap of the source words, insertion/deletion controls, random ASCII words and non-ASCII/symbol/length controls. Zero differences. New hosted Swift XCTest compares against the original Swift algorithm on the complete substitution/swap input neighbourhood and logs timing of both paths. Native gate runs the independent Python comparison on every release. Do not claim a measured physical typing speed improvement; the hosted timing is diagnostic, and full CI remains mandatory.
