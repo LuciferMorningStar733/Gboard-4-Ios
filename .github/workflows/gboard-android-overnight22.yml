@@ -1,7 +1,7 @@
-name: Gboard breadth calibration and matched #22 comparator
+name: Gboard connected synthetic calibration and matched #22 comparator
 on:
   push:
-    branches: ['qa/gboard-android-control-breadth36']
+    branches: ['qa/gboard-online-calibration39']
 permissions:
   contents: read
 jobs:
@@ -80,7 +80,7 @@ jobs:
             adb shell wm density 420
             # Single new condition: let the official fresh Gboard install
             # initialise with network available, no account and empty editor.
-            # The unchanged comparator disables radios before any test input.
+            # The synthetic benchmark keeps the connection enabled, with no login or real customer text.
             adb shell svc wifi enable
             adb shell svc data enable
             IME=$(adb shell ime list -s | tr -d '\r' | grep '^com.google.android.inputmethod.latin/' | head -1) && test -n "$IME" && adb shell ime enable "$IME" && adb shell ime set "$IME"
@@ -92,14 +92,13 @@ jobs:
             test ! -s qa-gboard/initialisation-empty-field.txt
             adb shell dumpsys package com.google.android.inputmethod.latin | grep -E 'versionName=|versionCode=' > qa-gboard/initialisation-version.txt
             adb shell dumpsys input_method > qa-gboard/initialisation-ime.txt
-            adb shell svc wifi disable
-            adb shell svc data disable
-            case '${{ matrix.mode }}' in literal|correction) TIMED_MODE=${{ matrix.mode }} GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/${{ matrix.mode }} python3 -u QA/Gboard/extreme14_speed.py ;; words) GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/overnight22_instrumented_words.py ;; transitions) GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/transitions python3 -u QA/Gboard/extreme14_warmed_transitions.py ;; esac
+            # Keep network enabled for this synthetic-only comparison; no credentials.
+            case '${{ matrix.mode }}' in literal|correction) TIMED_MODE=${{ matrix.mode }} GBENCH_KEEP_RADIOS=1 GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/${{ matrix.mode }} python3 -u QA/Gboard/extreme14_speed.py ;; words) GBENCH_KEEP_RADIOS=1 GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/overnight22_instrumented_words.py ;; transitions) GBENCH_KEEP_RADIOS=1 GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/transitions python3 -u QA/Gboard/extreme14_warmed_transitions.py ;; esac
       - name: Export evidence even if blocked
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gboard-API37-control-breadth36-${{ matrix.mode }}
+          name: Gboard-API37-online-calibration39-${{ matrix.mode }}
           path: |
             qa-gboard/**/*.json
             qa-gboard/**/*.txt

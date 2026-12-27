@@ -102,7 +102,7 @@ for trial in range(2):
     time.sleep(3)
 recent=rows[-15:]
 ok=all(r["raw_exact"] for r in recent) and sum(r["match"] for r in recent)>=12
-state={"switch_before":before,"switch_after":after,"positive_control_pass":ok,"controls":rows,"note":"Fresh offline normal EditorInfo, no typed warmup, no login and no suggestion selection; personalization globally OFF not verified.","cadence_ms":INTERVAL_MS,"fixed_minimum_commit_dwell_ms":PRECOMMIT_MS}
+state={"switch_before":before,"switch_after":after,"positive_control_pass":ok,"controls":rows,"note":"Fresh connected synthetic normal EditorInfo, no typed warmup, no login and no suggestion selection; personalization globally OFF not verified.","cadence_ms":INTERVAL_MS,"fixed_minimum_commit_dwell_ms":PRECOMMIT_MS}
 save_result("correction-mode-control.json",state)
 assert ok,"Gboard independent 15-control gate failed (minimum 12/15 and exact raw); no corpus scored"
 corr=[]
@@ -116,7 +116,7 @@ for i,(prefix,raw,target,required) in enumerate(corpus["corrections"],1):
 valid=[r for r in corr if r["raw_exact"]]
 protected=[r for r in valid if r["raw"]==r["target"]]
 typos=[r for r in valid if r["raw"]!=r["target"]]
-summary={"total":len(corr),"valid":len(valid),"exact":sum(r["match"] for r in valid),"protected_total":len(protected),"protected_exact":sum(r["match"] for r in protected),"clear_total":len(typos),"clear_exact":sum(r["match"] for r in typos),"clear_withheld":sum(r["actual"]==r["prefix"]+r["raw"]+" " for r in typos),"clear_nonexact_changed":sum(not r["match"] and r["actual"]!=r["prefix"]+r["raw"]+" " for r in typos),"categories":{k:{"valid":sum(r["category"]==k for r in valid),"exact":sum(r["category"]==k and r["match"] for r in valid)} for k in set(corpus["categories"])},"note":"Actual Android center taps with controlled cadence and per-word preboundary dwell; not a passage speed or physical-device latency benchmark."}
+summary={"total":len(corr),"valid":len(valid),"exact":sum(r["match"] for r in valid),"protected_total":len(protected),"protected_exact":sum(r["match"] for r in protected),"clear_total":len(typos),"clear_exact":sum(r["match"] for r in typos),"clear_withheld":sum(r["actual"]==r["prefix"]+r["raw"]+" " for r in typos),"clear_nonexact_changed":sum(not r["match"] and r["actual"]!=r["prefix"]+r["raw"]+" " for r in typos),"categories":{k:{"valid":sum(r["category"]==k for r in valid),"exact":sum(r["category"]==k and r["match"] for r in valid)} for k in set(corpus["categories"])},"note":"Actual Android center taps with controlled cadence and per-word preboundary dwell; not a passage speed or physical-device latency benchmark; network-enabled fresh official Gboard, synthetic inputs exclusively and no account login."}
 # Independent #20/#21/#23 overlap disclosed by parent before Android run.
 # Keep immutable 100 original rows; exclude these seven from unseen match.
 overlap={"birefringnce","interleavign","kidharich","baitho","pareshani","masroofiyat","shikayat"}

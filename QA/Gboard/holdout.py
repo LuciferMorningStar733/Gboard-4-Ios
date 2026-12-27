@@ -62,7 +62,11 @@ assert selected.startswith(pkg+'/'),selected
 (D/'ime.txt').write_text(meta+'\nSELECTED: '+selected+'\n'+shell('getprop ro.build.fingerprint')+'\n'+shell('dumpsys input_method | grep -E "mCurrentSubtype|mCurrentMethodId|mSelectedMethodId"',False)+'\n'+shell('settings get system system_locales',False))
 shell('settings put secure show_ime_with_hard_keyboard 1')
 # The APK has no INTERNET permission. Disable radio networking after setup to keep corpus local.
-shell('svc wifi disable',False);shell('svc data disable',False)
+if os.environ.get('GBENCH_KEEP_RADIOS')!='1':
+ shell('svc wifi disable',False);shell('svc data disable',False)
+else:
+ print('CONNECTED comparison: fresh synthetic inputs exclusively, no login or user text',flush=True)
+ (D/'connected-test-state.txt').write_text(shell('dumpsys connectivity',False))
 # Pilot calibration, verify all letter touches before measuring.
 g=start('',True);shot('keyboard-literal')
 nodes=tokens();save_result('keyboard-accessibility.json',nodes)

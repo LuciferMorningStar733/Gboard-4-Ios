@@ -37,14 +37,14 @@ try:
    privacy["actual_switches"].append({"label":label,"before":before,"after":after})
  privacy["verified_off"]=bool(privacy["actual_switches"]) and all(x["after"]=="false" for x in privacy["actual_switches"])
 except Exception as e:privacy["inspection_error"]=repr(e)
-save_result("normal-editor-control.json",{"editor_options":editor,"privacy":privacy,"fresh_no_prior_app_data":True,"offline_no_login":True})
+save_result("normal-editor-control.json",{"editor_options":editor,"privacy":privacy,"fresh_no_prior_app_data":True,"offline_no_login":os.environ.get("GBENCH_KEEP_RADIOS")!="1","connected_synthetic_no_login":os.environ.get("GBENCH_KEEP_RADIOS")=="1"})
 print("NORMAL PERSONALISATION",json.dumps(privacy),flush=True)
 if privacy["actual_switches"]:assert privacy["verified_off"],"Visible personalization could not be confirmed OFF"
 # Actual positive auto-correction controls remain mandatory. No warmed selection lottery.
 ctrl=open("QA/Gboard/ensure_correction_on.py").read()
 exec("import base64,statistics"+ctrl.split("import base64,statistics",1)[1])
 editor=file("editor-options").strip();assert (int(editor,16)&0x01000000)==0
-setting_control+="; normal EditorInfo no-incognito flag="+editor+", personalization-off verified="+str(privacy["verified_off"])+", fresh offline synthetic-only no credentials"
+setting_control+="; normal EditorInfo no-incognito flag="+editor+", personalization-off verified="+str(privacy["verified_off"])+", fresh connected synthetic-only no credentials"
 # Source includes real centered raw verification for every word and symbol.
 body=open("QA/Gboard/hard11_words.py").read().split("\n",1)[1].replace("GBENCH HARD11","GBENCH EXTREME14")
 exec(body)
