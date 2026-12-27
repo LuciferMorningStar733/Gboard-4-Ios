@@ -83,10 +83,7 @@ jobs:
             # The unchanged comparator disables radios before any test input.
             adb shell svc wifi enable
             adb shell svc data enable
-            IME=$(adb shell ime list -s | tr -d '\r' | grep '^com.google.android.inputmethod.latin/' | head -1)
-            test -n "$IME"
-            adb shell ime enable "$IME"
-            adb shell ime set "$IME"
+            IME=$(adb shell ime list -s | tr -d '\r' | grep '^com.google.android.inputmethod.latin/' | head -1) && test -n "$IME" && adb shell ime enable "$IME" && adb shell ime set "$IME"
             adb shell settings put secure show_ime_with_hard_keyboard 1
             adb shell am start -W -n qa.gboard/.Main --ez normalEditor true --ez literal false
             adb shell dumpsys connectivity > qa-gboard/initialisation-connectivity.txt
