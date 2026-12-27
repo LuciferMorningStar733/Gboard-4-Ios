@@ -635,6 +635,67 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         results.insert(results.begin(),{token,10,false});
         if(results.size()>max_out)results.resize(max_out);
     }
+    // A unique one-edit neighbour in the existing licensed protection
+    // tables may be useful as a *manual* suggestion when the ranked engine
+    // has no candidate at all. This is deliberately not an auto-repair,
+    // not a new ranked lexicon, and not a full dictionary scan. Never
+    // promote a known literal, extend a word's boundaries, or compete
+    // with an existing ranked/explicit technical result.
+    const auto lower=to_lower_ascii(token);
+    if(!preserve && mapped_index() && token==lower && max_out>=2 && results.empty() &&
+       !personal_words_.count(lower) && !rejected_pairs_.count(lower) &&
+       !lower_to_idx_.count(lower) && lower.size()>=7 && lower.size()<=18 &&
+       lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos &&
+       !attested_literals::contains(lower) && !curated_literals::contains(lower) &&
+       !dialect_literals::contains(lower)) {
+        std::string winner;
+        bool ambiguous=false;
+        auto offer=[&](const std::string& w) {
+            if(ambiguous || w==lower || w==winner)return;
+            const bool exact=attested_literals::contains(w) ||
+                curated_literals::contains(w) || dialect_literals::contains(w);
+            if(!exact)return;
+            if(!winner.empty()){ambiguous=true;return;}
+            winner=w;
+        };
+        // A correction must preserve opening/ending keystrokes. Detect
+        // repeated offers and abort at the second distinct exact spelling.
+        for(size_t k=1;k+1<lower.size() && !ambiguous;++k){
+            auto w=lower; w.erase(k,1); offer(w);
+            if(k+2<lower.size()){w=lower;std::swap(w[k],w[k+1]);offer(w);}
+            for(char c='a';c<='z'&&!ambiguous;++c){w=lower;w[k]=c;offer(w);}
+        }
+        for(size_t k=1;k<lower.size() && !ambiguous;++k)
+            for(char c='a';c<='z'&&!ambiguous;++c){auto w=lower;w.insert(k,1,c);offer(w);}
+        if(!ambiguous && !winner.empty() && !lower_to_idx_.count(winner))
+            results.push_back({winner,0.f,false});
+    }
+    // Leave elongated spellings literal. Offer a manual one-character repair
+    // only for an internal triple consonant whose shortened form is already
+    // in the ranked dictionary. Never touch a learned or rejected token.
+    if (!preserve && mapped_index() && max_out>=2 && token==lower &&
+        lower.size()>=8 && lower.size()<=18 && results.size()==1 &&
+        results.front().word==token && !results.front().auto_apply &&
+        !personal_words_.count(lower) && !rejected_pairs_.count(lower) &&
+        !lower_to_idx_.count(lower) &&
+        lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos) {
+        std::string repair;
+        unsigned triples=0;
+        for(size_t i=0;i<lower.size();) {
+            size_t j=i+1;
+            while(j<lower.size() && lower[j]==lower[i]) ++j;
+            if(j-i>=3) {
+                ++triples;
+                if(j-i==3 && i>0 && j<lower.size() &&
+                   std::string("aeiou").find(lower[i])==std::string::npos) {
+                    auto shorter=lower; shorter.erase(i,1);
+                    if(lower_to_idx_.count(shorter)) repair=shorter;
+                }
+            }
+            i=j;
+        }
+        if(triples==1 && !repair.empty()) results.push_back({repair,0.f,false});
+    }
     return results;
 }
 
@@ -1385,15 +1446,21 @@ static thread_local unsigned routeFlags=0;
 std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word, size_t max_out, const double* times, float canvasAspect) const {
     std::vector<Candidate> results;
     routeFlags=0;
+    // Coordinates are normalized to the keyboard's width and height.
+    // Permit generous off-key drags, but reject corrupted finite extremes
+    // before length accumulation, resampling or NaN candidate ranking.
     if(!std::isfinite(duration_ms) || raw_points.size()>2048 ||
-       std::any_of(raw_points.begin(),raw_points.end(),[](auto p){return !std::isfinite(p.x)||!std::isfinite(p.y);}))return results;
+       std::any_of(raw_points.begin(),raw_points.end(),[](auto p){
+           return !std::isfinite(p.x)||!std::isfinite(p.y)||
+                  std::abs(p.x)>16.f||std::abs(p.y)>16.f;
+       }))return results;
     if (!swipe_enabled_ || raw_points.size() < 3 || duration_ms < 60.0 || max_out == 0) return results;
 
     float path_len = 0.0f;
     for (size_t i = 1; i < raw_points.size(); ++i) {
         path_len += std::hypot(raw_points[i].x - raw_points[i - 1].x, raw_points[i].y - raw_points[i - 1].y);
     }
-    if (path_len < 0.085f) return results;
+    if (!std::isfinite(path_len) || path_len < 0.085f) return results;
 
     auto loc = resample_path(raw_points);
     auto shape = normalize_shape(loc);
@@ -1872,13 +1939,27 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             for(const auto& kv:custom_)inspect(kv.first.c_str());
             // Static source provenance and licenses remain separate. Do not
             // insert these words into the ranking index or personal profile.
-            for(const auto& w:attested_literals::entries)inspect(w);
-            for(const auto& w:attested_literals::entries7)inspect(w);
-            for(const auto& w:attested_literals::entries13)inspect(w);
-            for(const auto& w:attested_literals::entriesLong)inspect(w);
-            for(const auto& w:curated_literals::wiktionary)inspect(w);
-            for(const auto& w:curated_literals::llvm)inspect(w);
-            for(const auto& w:dialect_literals::entries)inspect(w);
+            // These generated exact-literal tables are lexicographically
+            // sorted (the same invariant used by their binary membership
+            // lookup). Visit only matching initial-letter ranges, retaining
+            // the original per-table order, endpoint checks, tie order and
+            // 4096 unique-candidate bound. No persistent index allocation.
+            auto inspectSorted=[&](const auto& words){
+                const auto end=std::end(words);
+                for(int k=0;k<26 && bounded;++k)if(first[k]){
+                    const char letter=static_cast<char>('a'+k);
+                    auto it=std::lower_bound(std::begin(words),end,letter,
+                        [](const auto& word,char initial){return word[0]<initial;});
+                    for(;it!=end && (*it)[0]==letter && bounded;++it)inspect(*it);
+                }
+            };
+            inspectSorted(attested_literals::entries);
+            inspectSorted(attested_literals::entries7);
+            inspectSorted(attested_literals::entries13);
+            inspectSorted(attested_literals::entriesLong);
+            inspectSorted(curated_literals::wiktionary);
+            inspectSorted(curated_literals::llvm);
+            inspectSorted(dialect_literals::entries);
             if(bounded && best.size()>=6 && best.size()<=20 &&
                !lower_to_idx_.count(best) && !personal_words_.count(best) &&
                !rejected_pairs_.count(best) &&

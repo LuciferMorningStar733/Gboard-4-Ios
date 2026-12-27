@@ -311,4 +311,43 @@ int main(){
  }
  e.set_flags(false,false,false); assert(!e.suggest("recieve").at(0).auto_apply);
  cout<<"Rejection, personal removal, flags and accidental swipe passed"<<endl;
+ // A source-attested manual alternative cannot change the boundary decision.
+ Engine manualEngine;
+ assert(manualEngine.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false) && manualEngine.mapped_index());
+ for(const auto& pair:vector<pair<string,string>>{
+     {"electtroplating","electroplating"},{"caloriimetric","calorimetric"},
+     {"hydropohbicity","hydrophobicity"}}){
+   auto items=manualEngine.suggest(pair.first,"the",3);
+   assert(items.size()==1 && items[0].word==pair.second && !items[0].auto_apply);
+   auto boundary=manualEngine.suggest(pair.first,"the",1);
+   assert(none_of(boundary.begin(),boundary.end(),[](const auto& x){return x.auto_apply;}));
+   manualEngine.record_rejection(pair.first,pair.second);
+   auto rejected=manualEngine.suggest(pair.first,"the",3);
+   assert(none_of(rejected.begin(),rejected.end(),[&](const auto& x){return x.word==pair.second;}));
+ }
+ manualEngine.add_personal_word("bckpressure",true);
+ auto kept=manualEngine.suggest("bckpressure","the",3);
+ assert(!kept.empty() && kept.front().word=="bckpressure" && !kept.front().auto_apply);
+ cout<<"Manual attested alternative, boundary, rejection and pin guards passed"<<endl;
+ // Repeated consonants can be a fast-tap accident or a deliberate stretch.
+ // Preserve the raw literal at the boundary and offer only a manual repair.
+ for(const auto& pair:vector<pair<string,string>>{{"connnectivity","connectivity"},{"slurrring","slurring"},{"medullla","medulla"}}){
+   auto items=manualEngine.suggest(pair.first,"the",3);
+   assert(items.size()>=2 && items[0].word==pair.first && !items[0].auto_apply);
+   assert(any_of(items.begin(),items.end(),[&](const auto& x){return x.word==pair.second && !x.auto_apply;}));
+   auto boundary=manualEngine.suggest(pair.first,"the",1);
+   assert(boundary.size()==1 && boundary[0].word==pair.first && !boundary[0].auto_apply);
+   manualEngine.record_rejection(pair.first,pair.second);
+   auto rejected=manualEngine.suggest(pair.first,"the",3);
+   assert(none_of(rejected.begin(),rejected.end(),[&](const auto& x){return x.word==pair.second;}));
+ }
+ for(auto raw:{"broooooooo","whyyyyyy","awwwwwesome","gooooood","CRINNGGGE","connnnectivity"}){
+   auto items=manualEngine.suggest(raw,"bhai",3);
+   assert(items.size()==1 && items[0].word==raw && !items[0].auto_apply);
+ }
+ manualEngine.add_personal_word("bootstrappped",true);
+ auto literalTriple=manualEngine.suggest("bootstrappped","the",3);
+ assert(literalTriple.size()==1 && literalTriple[0].word=="bootstrappped" && !literalTriple[0].auto_apply);
+ cout<<"Repeated internal consonant manual repair and literal protection passed"<<endl;
+
 }
