@@ -2014,9 +2014,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         std::sort(hits.begin(),hits.end(),better);
     }
     // A near-exact, uniquely distinguishable path may identify an attested
-    // literal that the frequency-ranked neural trie lacks. This rescue is
-    // deliberately restricted to high-precision continuous traces, never
-    // indistinguishable repeated/collinear spellings or learned choices.
+    // literal absent from the ranked trie or an ordinary ranked word that
+    // lost to the learned/frequency scorer. Keep the same high-precision
+    // continuous-trace gates, never override learned choices or ambiguous
+    // repeated/collinear spellings.
     if(times && raw_points.size()>=20 && duration_ms>=240 && duration_ms<=950 &&
        path_len>.38f && !hits.empty()) {
         const auto leader=to_lower_ascii(hits.front().word);
@@ -2079,15 +2080,18 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             inspectSorted(curated_literals::llvm);
             inspectSorted(curated_literals::identifiers);
             inspectSorted(dialect_literals::entries);
+            const auto rankedBest=lower_to_idx_.find(best);
+            const bool sourceLiteral=rankedBest==lower_to_idx_.end() &&
+               (attested_literals::contains(best)||curated_literals::contains(best)||dialect_literals::contains(best));
+            const bool ordinaryRanked=rankedBest!=lower_to_idx_.end() && !lexicon_[rankedBest->second].is_proper && tier(best)!=Tier::personal;
             if(bounded && best.size()>=6 && best.size()<=20 &&
-               !lower_to_idx_.count(best) && !personal_words_.count(best) &&
-               !rejected_pairs_.count(best) &&
-               (attested_literals::contains(best)||curated_literals::contains(best)||dialect_literals::contains(best)) &&
+               !personal_words_.count(best) && !rejected_pairs_.count(best) &&
+               (sourceLiteral || ordinaryRanked) &&
                bestMean<=.018f && bestPeak<=.055f && secondMean-bestMean>=.03f &&
                leaderDistance-bestMean>=.035f) {
                 const float score=hits.front().score+.01f;
                 hits.erase(std::remove_if(hits.begin(),hits.end(),[&](const auto& h){return to_lower_ascii(h.word)==best;}),hits.end());
-                hits.insert(hits.begin(),{best,score});
+                hits.insert(hits.begin(),{ordinaryRanked?lexicon_[rankedBest->second].word:best,score});
             }
         }
     }
