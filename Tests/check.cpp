@@ -545,6 +545,33 @@ int main(){
    assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Exact ordinary absent spellings and user controls passed"<<endl;
+ // Development-only held-out motor fixtures, no source typo mappings.
+ // The independent sealed evaluation was NOT used to select these rows.
+ for(const auto& row:vector<StructuralRow>{
+     {"the","ciema","cinema",{{0.428280f,0.713991f},{0.764952f,0.453990f},{0.281271f,0.439135f},{0.786544f,0.741488f},{0.092635f,0.593887f}}},
+     {"look at","kidnp","kidnap",{{0.796769f,0.605779f},{0.768405f,0.449508f},{0.329937f,0.552204f},{0.715900f,0.770754f},{0.968244f,0.416906f}}},
+     {"this","actul","actual",{{0.103514f,0.577303f},{0.396139f,0.775279f},{0.454654f,0.372094f},{0.632157f,0.406219f},{0.861813f,0.556190f}}},
+     {"my","reembers","remembers",{{0.325829f,0.415316f},{0.237721f,0.407145f},{0.226723f,0.385787f},{0.773318f,0.724085f},{0.601957f,0.713843f},{0.281104f,0.425352f},{0.352234f,0.433297f},{0.177020f,0.529911f}}},
+     {"the","pltes","plates",{{0.969129f,0.384822f},{0.891608f,0.566126f},{0.451258f,0.443376f},{0.247646f,0.408463f},{0.211880f,0.609698f}}},
+     {"talk about","wakkes","wakes",{{0.176867f,0.428686f},{0.099884f,0.535723f},{0.815576f,0.527789f},{0.809959f,0.553235f},{0.257642f,0.423755f},{0.235630f,0.565353f}}},
+
+ }) {
+   Engine motor;assert(motor.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   motor.set_flags(true,true,true);
+   auto a=motor.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.target&&a.front().auto_apply);
+   const auto fast=motor.boundary_candidate(row.raw,row.context,row.points);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().score==a.front().score);
+   motor.set_flags(false,true,true);
+   assert(motor.boundary_candidate(row.raw,row.context,row.points).empty());
+   motor.set_flags(true,true,true);motor.add_personal_word(row.raw,true);
+   a=motor.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   motor.clear_personal_words();motor.record_rejection(row.raw,row.target);
+   assert(motor.boundary_candidate(row.raw,row.context,row.points).empty());
+ }
+ cout<<"Independent motor-edit rescue and user controls passed"<<endl;
+
  // Official documented tool names are exact literals, not suggestions
  // and not unconditionally mapped to a neighbouring English token.
  for(const auto& word:vector<string>{"clangd","dsymutil","filecheck","tblgen","bugpoint"}){

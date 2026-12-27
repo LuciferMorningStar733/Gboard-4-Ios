@@ -28,7 +28,9 @@ private final class Document: NSObject, UITextDocumentProxy {
     func insertText(_ value:String) {
         if reportsLater { buffered = text }
         text += value
+        onInsert?(value)
     }
+    var onInsert:((String)->Void)?
     var onDelete:(()->Void)?
     func deleteBackward() {
         if !text.isEmpty { text.removeLast() }
@@ -2492,5 +2494,63 @@ extension Integration {
         engine.configure(p)
         let enabled=engine.decodeSwipeSync(points:points,durationMs:432,prevWord:"mujhe",times:times,aspect:0.62)
         XCTAssertEqual(enabled.first?.word,"dostoon")
+    }
+}
+
+extension Integration {
+    @MainActor func testInterruptedExplicitCorrectionDoesNotTrainProfile() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.learn=true
+        local.value.correct=true
+        local.value.options.capitalize=false
+        local.value.options.mixed=false
+        let board=KeyboardViewController(),first=Document(),next=Document()
+        board.useTestDefaults(defaults)
+        board.testProxy=first
+        board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func typeAndChoose(_ doc:Document)throws {
+            board.testProxy=doc
+            doc.documentIdentifier=UUID()
+            doc.text="please "
+            board.textDidChange(nil)
+            for letter in "teh" {
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="char_"+String(letter)}))
+            }
+            let choice=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="the"})
+            choice.sendActions(for:.touchUpInside)
+        }
+        next.text="unrelated"
+        first.onDelete={ [weak board] in
+            board?.testProxy=next
+            board?.selectionDidChange(nil)
+            board?.textDidChange(nil)
+        }
+        try typeAndChoose(first)
+        XCTAssertEqual(next.text,"unrelated")
+        XCTAssertNil(LocalProfile(defaults).value.pendingChoices?["teh"])
+        XCTAssertNil(LocalProfile(defaults).value.approvedFixes?["teh"])
+        first.onDelete=nil
+        // Same document identity is not enough: the host changed its text
+        // synchronously at the final boundary while retaining its UUID.
+        first.onInsert={ [weak first] value in
+            if value==" " {first?.text="interrupted "}
+        }
+        try typeAndChoose(first)
+        XCTAssertEqual(first.text,"interrupted ")
+        XCTAssertNil(LocalProfile(defaults).value.pendingChoices?["teh"])
+        XCTAssertNil(LocalProfile(defaults).value.approvedFixes?["teh"])
+        first.onInsert=nil
+        try typeAndChoose(first)
+        XCTAssertEqual(first.text,"please the ")
+        XCTAssertEqual(LocalProfile(defaults).value.pendingChoices?["teh"],"the")
+        XCTAssertNil(LocalProfile(defaults).value.approvedFixes?["teh"])
+        try typeAndChoose(first)
+        XCTAssertEqual(first.text,"please the ")
+        XCTAssertEqual(LocalProfile(defaults).value.approvedFixes?["teh"],"the")
     }
 }

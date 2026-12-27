@@ -147,6 +147,7 @@ private:
     void index_word_deletes(uint32_t idx, const std::string& lower);
     float key_sub_cost(char a, char b) const;
     float weighted_edit_distance(const std::string& a, const std::string& b) const;
+    float bounded_candidate_distance(const std::string& a,const std::string& b) const;
     bool build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc) const;
     static std::array<Point2D, 24> resample_path(const std::vector<Point2D>& pts);
     static std::array<Point2D, 24> normalize_shape(const std::array<Point2D, 24>& pts);

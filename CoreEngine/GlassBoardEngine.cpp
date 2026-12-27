@@ -618,6 +618,44 @@ float Engine::weighted_edit_distance(const std::string& a, const std::string& b)
     return rows[n%3][m];
 }
 
+// Candidate scoring only compares against a <=1.75 edit budget.
+// Every insertion/deletion costs at least 0.48; a path 4 diagonal cells
+// away already costs >=1.92 and cannot enter the accepted budget. Keep
+// precisely the same recurrence and floating-point operations in-band.
+float Engine::bounded_candidate_distance(const std::string& a,const std::string& b) const {
+    const size_t n=a.size(),m=b.size();
+    if(n==0||m==0||n<5||m<5)return weighted_edit_distance(a,b);
+    if(m>64 || n>m+3 || m>n+3)return 100.f;
+    constexpr float inf=100.f;
+    float rows[3][65];
+    std::fill_n(rows[0],m+1,inf);
+    std::fill_n(rows[1],m+1,inf);
+    std::fill_n(rows[2],m+1,inf);
+    for(size_t j=0;j<=std::min<size_t>(3,m);++j)rows[0][j]=float(j)*0.85f;
+    float previousMin=0.f;
+    for(size_t i=1;i<=n;++i){
+        auto cur=rows[i%3],prev=rows[(i+2)%3],older=rows[(i+1)%3];
+        std::fill_n(cur,m+1,inf);
+        if(i<=3)cur[0]=float(i)*0.85f;
+        const size_t first=i>3?i-3:1,last=std::min(m,i+3);
+        const float del=(i>1 && a[i-1]==a[i-2])?0.48f:0.85f;
+        float rowMin=cur[0];
+        for(size_t j=first;j<=last;++j){
+            const float sub=key_sub_cost(a[i-1],b[j-1]);
+            const float ins=(j>1 && b[j-1]==b[j-2])?0.50f:0.85f;
+            float best=std::min({prev[j]+del,cur[j-1]+ins,prev[j-1]+sub});
+            if(i>1 && j>1 && a[i-1]==b[j-2] && a[i-2]==b[j-1])
+                best=std::min(best,older[j-2]+0.52f);
+            cur[j]=best;rowMin=std::min(rowMin,best);
+        }
+        // A transposition can jump two rows, so require both preceding
+        // reachable row minima above budget before pruning.
+        if(rowMin>1.75f && previousMin>1.75f)return inf;
+        previousMin=rowMin;
+    }
+    return rows[n%3][m];
+}
+
 // Read-only, bounded statistical language model. No phrase text or network.
 template<size_t N>
 static float prior(const uint64_t (&data)[N],const std::string& phrase) {
@@ -1070,7 +1108,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
         const auto& e = lexicon_[id];
         int len_diff = std::abs(static_cast<int>(e.lower.size()) - static_cast<int>(lower.size()));
         if (len_diff > 2) continue;
-        float d = weighted_edit_distance(lower, e.lower);
+        float d = bounded_candidate_distance(lower, e.lower);
         if(lower.size()>=9 && !len_diff && e.log_freq>=3.9f && !e.is_proper){
             auto a=lower.find_first_not_of("abcdefghijklmnopqrstuvwxyz");
             if(a==std::string::npos){
@@ -1541,6 +1579,110 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                     for(char c='a';c<='z'&&!ambiguous;++c){auto w=lower;w.insert(k,1,c);inspect(w);}
                 if(!ambiguous)results.front().auto_apply=true;
             }
+        }
+    }
+    // Day-zero motor rescue: independent of external typo lists. Only
+    // a single interior motor edit with coherent evidence, an already
+    // top-ranked ordinary word and no exact competing interpretation qualify. Valid,
+    // attested, rejected and personal raw tokens never enter the rescue.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=4 && lower.size()<=12 && !results.empty() && !results.front().auto_apply &&
+       !attested_literals::contains(lower) && !curated_literals::contains(lower) && !dialect_literals::contains(lower)){
+        const auto& target=results.front().word;
+        const auto id=lower_to_idx_.find(target);
+        if(!target.empty() && target.front()==lower.front() && target.back()==lower.back() &&
+           id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper &&
+           lexicon_[id->second].log_freq>=3.55f && results.front().score>=0.20f) {
+            bool interior=false;
+            if(target.size()==lower.size()+1) {
+                for(size_t k=1;k+1<target.size();++k)
+                    if(target.compare(0,k,lower,0,k)==0 &&
+                       target.compare(k+1,std::string::npos,lower,k,std::string::npos)==0){interior=true;break;}
+            } else if(lower.size()==target.size()+1 && lower.size()>=5) {
+                for(size_t k=1;k+1<lower.size();++k)
+                    if((lower[k]==lower[k-1] || lower[k]==lower[k+1]) &&
+                       lower.compare(0,k,target,0,k)==0 &&
+                       lower.compare(k+1,std::string::npos,target,k,std::string::npos)==0){interior=true;break;}
+            } else if(lower.size()==target.size()) {
+                size_t first=0,second=0,diffs=0;
+                for(size_t k=0;k<lower.size();++k)if(lower[k]!=target[k]){
+                    if(diffs==0)first=k;else if(diffs==1)second=k;
+                    ++diffs;
+                }
+                if(diffs==1 && first>0 && first+1<lower.size() &&
+                   key_sub_cost(lower[first],target[first])<=0.62f &&
+                   distance2(first,target[first])-distance2(first,lower[first])<=0.32f)
+                    interior=true;
+                if(diffs==2 && first>0 && second+1<lower.size() && second==first+1 &&
+                   lower[first]==target[second] && lower[second]==target[first])interior=true;
+            }
+            if(interior) {
+                bool conflict=false;
+                const float lead=scored.size()>1 ? scored[0].score-scored[1].score : 2.f;
+                const bool veryStrong=!scored.empty() && scored[0].lower==target &&
+                    target.size()==lower.size()+1 && lexicon_[id->second].log_freq>=4.10f &&
+                    results.front().score>=0.8f && lead>=0.65f;
+                auto inspect=[&](const std::string& w){
+                    if(w==target || w==lower)return;
+                    if(personal_words_.count(w) || curated_literals::contains(w) ||
+                       dialect_literals::contains(w)){conflict=true;return;}
+                    auto other=lower_to_idx_.find(w);
+                    if(other!=lower_to_idx_.end()){
+                        const auto& entry=lexicon_[other->second];
+                        if(!veryStrong || entry.is_proper || everyday_.count(w) ||
+                            lexicon_[id->second].log_freq-entry.log_freq<0.95f)conflict=true;
+                    } else if(attested_literals::contains(w)) conflict=true;
+                };
+                for(size_t k=0;k<lower.size()&&!conflict;++k){
+                    auto w=lower;w.erase(k,1);inspect(w);
+                    if(k+1<lower.size()){w=lower;std::swap(w[k],w[k+1]);inspect(w);}
+                    for(char c='a';c<='z'&&!conflict;++c){w=lower;w[k]=c;inspect(w);}
+                }
+                for(size_t k=0;k<=lower.size()&&!conflict;++k)
+                    for(char c='a';c<='z'&&!conflict;++c){auto w=lower;w.insert(k,1,c);inspect(w);}
+                auto splitExact=[&](const std::string& text) {
+                    if(text.find(' ')==std::string::npos)return false;
+                    auto joined=text;joined.erase(std::remove(joined.begin(),joined.end(),' '),joined.end());
+                    return joined==lower;
+                };
+                if(!conflict && std::none_of(scored.begin(),scored.end(),[&](const Scored& c){return splitExact(c.lower);}))
+                    results.front().auto_apply=true;
+            }
+        }
+    }
+    // A missing interior contact has no direct location to score. If the
+    // unchanged spelling-only lane independently approves the same ordinary
+    // top candidate, contact jitter must not make an otherwise decisive
+    // omission ambiguous. Do not override an equally plausible omission,
+    // personal/attested raw input or an exact split.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=5 && lower.size()<=12 && !results.empty() && !results.front().auto_apply &&
+       !attested_literals::contains(lower) && !curated_literals::contains(lower) && !dialect_literals::contains(lower)){
+        const auto& target=results.front().word;
+        const auto id=lower_to_idx_.find(target);
+        auto interiorOmission=[&](const std::string& w){
+            if(w.size()!=lower.size()+1 || w.front()!=lower.front() || w.back()!=lower.back())return false;
+            for(size_t k=1;k+1<w.size();++k)
+                if(w.compare(0,k,lower,0,k)==0 && w.compare(k+1,std::string::npos,lower,k,std::string::npos)==0)return true;
+            return false;
+        };
+        auto splitExact=[&](const std::string& w){
+            if(w.find(' ')==std::string::npos)return false;
+            auto joined=w;joined.erase(std::remove(joined.begin(),joined.end(),' '),joined.end());return joined==lower;
+        };
+        if(id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper &&
+           lexicon_[id->second].log_freq>=3.70f && interiorOmission(target) &&
+           std::none_of(scored.begin(),scored.end(),[&](const Scored& c){
+               if(c.lower==target)return false;
+               if(splitExact(c.lower))return true;
+               if(!interiorOmission(c.lower))return false;
+               auto other=lower_to_idx_.find(c.lower);
+               return personal_words_.count(c.lower) || (other!=lower_to_idx_.end() &&
+                        lexicon_[other->second].log_freq>=lexicon_[id->second].log_freq-0.55f);
+           })){
+            const auto spelling=suggest_internal(token,prev_word,3,{});
+            if(!spelling.empty() && spelling.front().word==target && spelling.front().auto_apply)
+                results.front().auto_apply=true;
         }
     }
     // Long exact source pairs with a uniquely corroborated ranked target.

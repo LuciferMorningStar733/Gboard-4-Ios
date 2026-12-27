@@ -1942,28 +1942,39 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             return
         }
         let prev = previousWordBeforeCurrentToken()
-        if !isSwipeResult, chosen == currentToken, let alternate = suggestions.first(where:{ $0.word != chosen }) {
-            if automatic?.autoApply==true {reject(autoInitial ? chosen.lowercased() : chosen,alternate.word)}
+        let original = currentToken
+        let wasSwipe = isSwipeResult
+        let expectedPrefix = String(expected.before.dropLast(original.count))
+        var rejectedChoice:(String,String)?
+        if !wasSwipe, chosen == original, let alternate = suggestions.first(where:{ $0.word != chosen }),
+           automatic?.autoApply==true {
+            rejectedChoice=(autoInitial ? chosen.lowercased() : chosen,alternate.word)
         }
-        // Promote a repeated, explicit correction of an unknown token only.
-        if canLearn, !isSwipeResult, let first=automatic, first.word==chosen,
-           first.score>0, currentToken.count>=3, !chosen.hasPrefix(currentToken),
-           !engine.isProtectedToken(currentToken), profile.value.rejected[currentToken]==nil,
-           !profile.value.pins.contains(currentToken), Profile.validFix(currentToken,chosen) {
-            profile.value.confirmChoice(currentToken,chosen)
+        // Snapshot eligible learning, but teach nothing until the host
+        // acknowledges both the replacement and space in the same context.
+        // A proxy can change identity, selection or text synchronously.
+        var confirmedLiteral:String?
+        if canLearn, !wasSwipe, let first=automatic, first.word==chosen,
+           first.score>0, original.count>=3, !chosen.hasPrefix(original),
+           !engine.isProtectedToken(original), profile.value.rejected[original]==nil,
+           !profile.value.pins.contains(original), Profile.validFix(original,chosen) {
+            confirmedLiteral=original
         }
-        if chosen != currentToken {
+        if chosen != original {
             guard cursor()==expected else {resetEditing();return}
-            let original=currentToken
-            let wasSwipe=isSwipeResult
             guard replaceSuffix(original,with:chosen,at:expected) else {resetEditing();return}
-            if wasSwipe,canLearn,documentID==expected.id,cursor()?.before.hasSuffix(chosen)==true {
-                profile.value.choseSwipe(original,chosen)
-            }
         }
         guard documentID==expected.id else {resetEditing();return}
         inputProxy.insertText(" ")
-        learn(chosen,prev:prev,explicit:true)
+        guard documentID==expected.id else {resetEditing();return}
+        let committedTail=String((expectedPrefix+chosen+" ").suffix(96))
+        if canLearn, let actual=cursor(), actual.id==expected.id,
+           actual.before.hasSuffix(committedTail), actual.after==expected.after {
+            if let pair=rejectedChoice {reject(pair.0,pair.1)}
+            if let literal=confirmedLiteral {profile.value.confirmChoice(literal,chosen)}
+            if wasSwipe, chosen != original {profile.value.choseSwipe(original,chosen)}
+            learn(chosen,prev:prev,explicit:true)
+        }
         resetEditing(keepStrip:true)
         predictNext(chosen)
     }
