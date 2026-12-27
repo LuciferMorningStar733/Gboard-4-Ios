@@ -57,8 +57,17 @@ public final class OfflineEngineWrapper {
         // Some competing completions are only evaluated at width three;
         // a width-one fallback can silently commit a word the warmed
         // suggestion strip would correctly leave for explicit review.
-        let first=rankReadOnly(token:token,prevWord:previous,maxOut:3,points:points).first
-        return first?.autoApply == true ? first : nil
+        guard let h=handle else {return nil}
+        var item=GBCandidate()
+        let samples=points.map { GBPoint(x:Float($0.x),y:Float($0.y)) }
+        let count=samples.withUnsafeBufferPointer { ptr in
+            gb_engine_boundary_candidate(h,token,previous,ptr.baseAddress,ptr.count,&item)
+        }
+        guard count==1,item.auto_apply else {return nil}
+        let word=withUnsafePointer(to:&item.word) { ptr in
+            ptr.withMemoryRebound(to:CChar.self,capacity:64){String(cString:$0)}
+        }
+        return SuggestionItem(word:word,score:item.score,autoApply:true)
     }
 
     public init(lexiconPath: String? = nil) {

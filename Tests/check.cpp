@@ -397,6 +397,28 @@ int main(){
     }
  }
  cout<<"Exact official compiler command literal protections passed"<<endl;
+ // The uncached boundary uses the same width-three auto decision as
+ // the visible strip, but does not copy manual-only alternatives.
+ auto* boundaryHandle=gb_engine_create("Shared/lexicon_en_in.tsv");
+ assert(boundaryHandle);
+ for(auto raw:{"recieve","teh","abd","thunk","connnectivity","exigenceis","pubilcizer","qzrandomform","clangd","80%","AMD"}){
+   GBCandidate full[3]{},fast{};
+   auto n=gb_engine_suggest(boundaryHandle,raw,"the",full,3);
+   auto decided=gb_engine_boundary_candidate(boundaryHandle,raw,"the",nullptr,0,&fast);
+   assert(bool(n&&full[0].auto_apply)==bool(decided));
+   if(decided){
+     assert(decided==1 && fast.auto_apply && string(fast.word)==full[0].word && fast.score==full[0].score);
+   }
+ }
+ gb_engine_set_flags(boundaryHandle,false,true,true);
+ GBCandidate off{};
+ assert(!gb_engine_boundary_candidate(boundaryHandle,"recieve","did",nullptr,0,&off));
+ gb_engine_set_flags(boundaryHandle,true,true,true);
+ gb_engine_record_rejection(boundaryHandle,"recieve","receive");
+ assert(!gb_engine_boundary_candidate(boundaryHandle,"recieve","did",nullptr,0,&off));
+ gb_engine_destroy(boundaryHandle);
+ cout<<"Canonical boundary C ABI parity, disabled correction and rejection checks passed"<<endl;
+
 
 
 

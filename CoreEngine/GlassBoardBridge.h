@@ -40,6 +40,8 @@ void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word);
 
 size_t gb_engine_suggest_taps(GBEngineHandle*, const char*, const char*, const GBPoint*, size_t, GBCandidate*, size_t);
+// Canonical width-three auto decision; no manual-only expansion. Writes at most one result.
+size_t gb_engine_boundary_candidate(GBEngineHandle*, const char*, const char*, const GBPoint*, size_t, GBCandidate*);
 
 // Returns number of candidates written (up to max_out).
 size_t gb_engine_suggest(

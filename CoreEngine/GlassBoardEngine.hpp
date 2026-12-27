@@ -49,6 +49,7 @@ public:
     void record_acceptance(const std::string& word);
 
     std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3, const std::vector<Point2D>& taps = {}) const;
+    std::vector<Candidate> boundary_candidate(const std::string&, const std::string&, const std::vector<Point2D>&) const;
     std::vector<Candidate> decode_swipe(const std::vector<Point2D>& raw_points, double duration_ms, const std::string& prev_word = "", size_t max_out = 3,
         const double* times=nullptr, float canvasAspect=0) const;
     void trim_memory();
@@ -58,6 +59,7 @@ public:
 
 private:
     std::vector<Candidate> suggest_internal(const std::string&, const std::string&, size_t, const std::vector<Point2D>&) const;
+    std::vector<Candidate> suggest_impl(const std::string&, const std::string&, size_t, const std::vector<Point2D>&, bool includeManual) const;
     std::string modelPath_;
     mutable std::shared_ptr<swipekb::SwipeNet> network_;
     mutable bool modelMissing_=false;

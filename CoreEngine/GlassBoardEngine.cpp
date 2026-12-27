@@ -619,12 +619,26 @@ static float prior(const uint64_t (&data)[N],const std::string& phrase) {
 }
 
 std::vector<Candidate> Engine::suggest(const std::string& token, const std::string& prev_word, size_t max_out, const std::vector<Point2D>& taps) const {
+    return suggest_impl(token,prev_word,max_out,taps,true);
+}
+
+std::vector<Candidate> Engine::boundary_candidate(const std::string& token,const std::string& prev_word,const std::vector<Point2D>& taps) const {
+    // Exactly the canonical width-three automatic decision, without the
+    // manual-only fallback table expansion or copying unused strip items.
+    if(!mapped_index() || token.empty())return {};
+    auto results=suggest_impl(token,prev_word,3,taps,false);
+    if(results.empty() || !results.front().auto_apply)return {};
+    results.resize(1);
+    return results;
+}
+
+std::vector<Candidate> Engine::suggest_impl(const std::string& token,const std::string& prev_word,size_t max_out,const std::vector<Point2D>& taps,bool includeManual) const {
     // Attested literal-only forms must not become automatic rewrites merely
     // because the frequency/ranking lexicon lacks them. Do not add them as
     // candidates, change index weights, or prevent an explicit user choice.
     const bool preserve=max_out>0 && token.size()>=3 && token.size()<=20 &&
         (attested_literals::contains(to_lower_ascii(token)) || curated_literals::contains(to_lower_ascii(token)) || dialect_literals::contains(to_lower_ascii(token)));
-    if(preserve && max_out==1) return {{token,10,false}};
+    if(preserve && (max_out==1 || !includeManual)) return {{token,10,false}};
     auto results=suggest_internal(token,prev_word,max_out,taps);
     if(preserve){
         const auto lower=to_lower_ascii(token);
@@ -635,6 +649,7 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         results.insert(results.begin(),{token,10,false});
         if(results.size()>max_out)results.resize(max_out);
     }
+    if(!includeManual)return results;
     // A unique one-edit neighbour in the existing licensed protection
     // tables may be useful as a *manual* suggestion when the ranked engine
     // has no candidate at all. This is deliberately not an auto-repair,
@@ -2146,6 +2161,19 @@ size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,c
         out_candidates[i].auto_apply = engine->impl.mapped_index() && res[i].auto_apply;
     }
     return n;
+}
+size_t gb_engine_boundary_candidate(GBEngineHandle* engine,const char* token,const char* prev_word,
+                                    const GBPoint* points,size_t count,GBCandidate* out) {
+    if(!engine || !token || !out)return 0;
+    std::vector<glassboard::Point2D> taps;
+    if(points && count<=28)for(size_t i=0;i<count;++i)taps.push_back({points[i].x,points[i].y});
+    auto r=engine->impl.boundary_candidate(token,prev_word?prev_word:"",taps);
+    if(r.empty())return 0;
+    std::strncpy(out->word,r.front().word.c_str(),sizeof(out->word)-1);
+    out->word[sizeof(out->word)-1]='\0';
+    out->score=r.front().score;
+    out->auto_apply=true;
+    return 1;
 }
 size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
     return gb_engine_decode_timed(engine,points,point_count,duration_ms,nullptr,0,prev_word,out_candidates,max_out);
