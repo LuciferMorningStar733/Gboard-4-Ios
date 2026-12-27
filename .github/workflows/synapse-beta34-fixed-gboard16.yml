@@ -23,7 +23,7 @@ jobs:
           echo '65dee13ed768e4a5db55714d3f78c50515e84fd6b76f1db0c3902e6d5368a079  qa/Beta33.ipa' | shasum -a 256 -c -
           unzip -p qa/Beta33.ipa Payload/GlassBoard.app/PlugIns/GlassBoardKeyboard.appex/deletes.gbidx > Shared/deletes.gbidx
           echo '274f89d9019eb26408ba7230e240dde5e044fd825aee9685b2df1970c197e5b1  Shared/deletes.gbidx' | shasum -a 256 -c -
-          echo 'cb6dbdb4a6a3713c618291762bc552d3e1a649ddf9c37ff185cdaa7df8168649  QA/Hard16/Hard16Holdout.swift' | shasum -a 256 -c -
+          (cd QA/Hard16 && shasum -a 256 -c SHA256SUMS)
           cp QA/Hard16/*.swift GlassBoardTests/
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
