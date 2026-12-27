@@ -67,6 +67,40 @@ bool Engine::is_protected_token(const std::string& token) {
     return false;
 }
 
+// Recognize only explicit shell evidence, not broad words like "run",
+// "use", "command", or "which". No executable dictionary or rank changes.
+// Context is bounded host text ending immediately before the current token.
+bool Engine::shell_literal_context(std::string_view before) {
+    const auto line=before.find_last_of("\r\n");
+    if(line!=std::string_view::npos)before.remove_prefix(line+1);
+    const auto ws=before.find_first_not_of(" \t");
+    if(ws==std::string_view::npos)return false;
+    before.remove_prefix(ws);
+    before.remove_suffix(before.size()-before.find_last_not_of(" \t")-1);
+    auto shellInvoker=[](std::string_view w){return w=="sudo"||w=="doas"||w=="nohup";};
+    // A conventional shell prompt, including user@host:path$, makes the
+    // whole current line a literal command. A dollar amount in prose does not.
+    auto first=before.substr(0,before.find_first_of(" \t"));
+    if(first=="$" || (first.size()>3 && first.back()=='$' &&
+       first.find('@')!=std::string_view::npos && first.find(':')!=std::string_view::npos))return true;
+    // Only the last invoker/options, at most three non-empty tokens.
+    std::array<std::string_view,3> tail{};
+    size_t n=before.size();
+    for(size_t i=0;i<tail.size() && n>0;++i){
+        const auto start=before.find_last_of(" \t",n-1);
+        const auto a=start==std::string_view::npos?0:start+1;
+        tail[i]=before.substr(a,n-a);
+        const auto end=a>0?before.find_last_not_of(" \t",a-1):std::string_view::npos;
+        n=end==std::string_view::npos?0:end+1;
+    }
+    if(shellInvoker(tail[0]))return true;
+    if(tail[0]=="--" && shellInvoker(tail[1]))return true;
+    // Explicit sudo/doas user selection; do not guess other flags/arguments.
+    if(tail[1]=="-u" && (tail[2]=="sudo"||tail[2]=="doas") &&
+       !tail[0].empty() && tail[0].front()!='-')return true;
+    return false;
+}
+
 Engine::Engine() {
     init_key_centers();
     cache_geometry();
@@ -374,7 +408,7 @@ void Engine::finalize_index() {
         for(uint32_t i=0;i<lexicon_.size();++i)index_word_deletes(i,lexicon_[i].lower);
     }
     std::sort(delete_index_.begin(),delete_index_.end());
-    frequent_.clear();
+    for(auto& bucket:frequentByFirst_)bucket.clear();
     for(auto& bucket:completions_) bucket.clear();
     second_deletes_.clear();
     // Only common words receive a two-delete index. Keep the full seed for
@@ -384,7 +418,7 @@ void Engine::finalize_index() {
         const auto& w=e.lower;
         if(e.is_proper || (e.log_freq<3.9f && !everyday_.count(w)) ||
            w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos) continue;
-        frequent_.push_back(i);
+        frequentByFirst_[w.front()-'a'].push_back(i);
         if(w.size()>=5) completions_[w.front()-'a'].push_back(i);
         if(indexMapping_ || w.size()<6 || w.size()>28)continue;
         for(size_t j=0;j<w.size() && j<7;++j){
@@ -683,8 +717,9 @@ std::vector<Candidate> Engine::suggest_impl(const std::string& token,const std::
     // Attested literal-only forms must not become automatic rewrites merely
     // because the frequency/ranking lexicon lacks them. Do not add them as
     // candidates, change index weights, or prevent an explicit user choice.
-    const bool preserve=max_out>0 && token.size()>=3 && token.size()<=20 &&
-        (attested_literals::contains(to_lower_ascii(token)) || curated_literals::contains(to_lower_ascii(token)) || dialect_literals::contains(to_lower_ascii(token)));
+    const bool shell=max_out>0 && !token.empty() && shell_literal_context(prev_word);
+    const bool preserve=shell || (max_out>0 && token.size()>=3 && token.size()<=20 &&
+        (attested_literals::contains(to_lower_ascii(token)) || curated_literals::contains(to_lower_ascii(token)) || dialect_literals::contains(to_lower_ascii(token))));
     if(preserve && (max_out==1 || !includeManual)) return {{token,10,false}};
     auto results=suggest_internal(token,prev_word,max_out,taps);
     if(preserve){
@@ -1260,10 +1295,13 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             (lower.size()<=2 && !pinned_words_.count(pair.first) && !accepted_counts_.count(pair.first) ? 0.25f : 4.7f)-d+(pinned_words_.count(pair.first)?1.f:0.f)});
     }
     // Let common completions compete even when outside the alphabetic scan cap.
-    if(lower.size()<=5){
-        for(auto id:frequent_){
+    if(lower.size()<=5 && !lower.empty() && lower.front()>='a' && lower.front()<='z'){
+        // All other first-letter buckets could never match the prefix.
+        // Preserve exact lexicon-ID order among the matching bucket.
+        for(auto id:frequentByFirst_[lower.front()-'a']){
+            auto spelling=lexicon_.lowerView(id);
+            if(spelling.size()<=lower.size() || spelling.compare(0,lower.size(),lower)!=0 || cand_ids.count(id)) continue;
             const auto &e=lexicon_[id];
-            if(e.lower.size()<=lower.size() || e.lower.compare(0,lower.size(),lower)!=0 || cand_ids.count(id)) continue;
             float bonus=0;
             auto bi=bigrams_.find(prev_lower);
             if(bi!=bigrams_.end() && bi->second.count(e.lower))bonus=bi->second.at(e.lower);
@@ -1330,15 +1368,18 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     if (!valid && lower.size()>=4 && lower.size()<=12 && max_out>1 &&
         std::none_of(scored.begin(),scored.end(),[](const Scored& c){return c.dist<0.90f;})) {
         for(auto id:completions_[lower.front()-'a']){
-            const auto& e=lexicon_[id];
-            if(e.lower.size()<=lower.size() || e.lower.size()>lower.size()+5 ||
-               e.lower.front()!=lower.front() || (lower.size()<7 && cand_ids.count(id))) continue;
+            auto spelling=lexicon_.lowerView(id);
+            if(spelling.size()<=lower.size() || spelling.size()>lower.size()+5 ||
+               spelling.front()!=lower.front() || (lower.size()<7 && cand_ids.count(id))) continue;
             size_t diff=0;
             for(size_t i=1;i<lower.size() && diff<2;++i){
-                if(lower[i]==e.lower[i])continue;
-                diff+=(lower.size()>=7 || key_sub_cost(lower[i],e.lower[i])<=0.62f) ? 1 : 2;
+                if(lower[i]==spelling[i])continue;
+                diff+=(lower.size()>=7 || key_sub_cost(lower[i],spelling[i])<=0.62f) ? 1 : 2;
             }
-            if(diff==1) scored.push_back({e.word,e.lower,2.0f,e.log_freq+contextual(e.lower)-(lower.size()>=7 ? 2.35f : 3.7f)-0.14f*(e.lower.size()-lower.size())});
+            if(diff==1) {
+                const auto& e=lexicon_[id];
+                scored.push_back({e.word,e.lower,2.0f,e.log_freq+contextual(e.lower)-(lower.size()>=7 ? 2.35f : 3.7f)-0.14f*(e.lower.size()-lower.size())});
+            }
         }
     }
     // Preserve names, but require more than a letter or two for completion.
@@ -2539,6 +2580,9 @@ bool gb_engine_is_attested_literal(const char* token) {
     if (!token) return false;
     const auto lower=glassboard::Engine::to_lower_ascii(token);
     return attested_literals::contains(lower) || curated_literals::contains(lower) || dialect_literals::contains(lower);
+}
+bool gb_engine_shell_literal_context(const char* before) {
+    return before && glassboard::Engine::shell_literal_context(before);
 }
 bool gb_engine_is_protected_token(const char* token) {
     return token ? glassboard::Engine::is_protected_token(token) : true;

@@ -281,9 +281,12 @@ final class Fresh41Holdout: XCTestCase {
         ("bhai ","dil","dil",true),
     ]
     @MainActor func testEmojiCatalogCoverage() {
-        let available=Set(EmojiCatalog.categories.flatMap{$0.emojis})
+        let quick=EmojiCatalog.quickCategories.flatMap{$0.emojis}
+        let full=UnicodeEmojiLibrary().entries.map{$0.e}
+        let available=Set(quick+full)
         let wanted=["✅", "🔥", "😂", "🙂", "🙌"]
         for emoji in wanted { print("SYNAPSE_FRESH41 emoji_catalog entry=\(emoji) available=\(available.contains(emoji))") }
+        XCTAssertTrue(wanted.allSatisfy{available.contains($0)})
         // Catalogue only; no simulated insertion claims.
     }
     @MainActor func testUnseenLiteralAndCorrections() throws {

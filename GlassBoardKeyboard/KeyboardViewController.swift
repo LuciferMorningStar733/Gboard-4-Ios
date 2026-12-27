@@ -1611,6 +1611,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // The generator preserves uniqueness, precedence and ranked guards.
         return ColdRankedLiterals.corrections[token]
     }
+    // Use the bounded, same-document cursor stamp, not sanitized previous
+    // words: shell prompts/options contain meaningful punctuation. A literal
+    // command must survive even the cold fallback and a late ranking result.
+    private func shellLiteralContext(_ token:String)->Bool {
+        guard !token.isEmpty, let expected=stamp,expected.permits(token) else {return false}
+        let before=String(expected.before.dropLast(token.count))
+        return before.withCString {gb_engine_shell_literal_context($0)}
+    }
     private func permitsCorrection(_ typed:String,_ lookup:String)->Bool {
         let p=profile.value
         guard p.rejected[lookup]==nil,p.rejected[typed]==nil,
@@ -1619,6 +1627,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // literals must be protected even during the cold/native-busy path;
         // the static lookup does not need to load the ranking engine.
         if p.approvedFixes?[lookup] != nil {return true}
+        if shellLiteralContext(typed) {return false}
         if lookup.utf8.count>=3,lookup.utf8.count<=20,
            lookup.withCString({gb_engine_is_attested_literal($0)}) {return false}
         return Self.coldCorrection(lookup) != nil ||
@@ -1794,6 +1803,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
         let expected = stamp
+        let shellLiteral=shellLiteralContext(token)
         let safe = !manualOnly && proseField && expected != nil && expected == cursor() && expected?.permits(token) == true
         let keepStrip=safe && separator==" " && profile.value.options.suggestions && profile.value.shortcuts?[token]==nil
         if safe && !isSwipeResult && !token.isEmpty { count { $0.words+=1 } }
@@ -1825,7 +1835,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             // Repeatedly missing a proposed edit must not turn the slip into
             // a permanent custom spelling. Explicit literal picks still teach.
             let uncertain = evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
-            if (evaluated != nil && !uncertain) || !profile.value.correct { learn(token,prev:prev) }
+            if !shellLiteral && ((evaluated != nil && !uncertain) || !profile.value.correct) { learn(token,prev:prev) }
         }
         if separator==" " {predictNext(token)}
     }
@@ -1843,6 +1853,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             manualOnly=true
         }
         stamp = expected
+        let shellLiteral=shellLiteralContext(token)
         // Keep the strip in place during asynchronous ranking. Invalidate every
         // old target synchronously, so a fast tap never inserts a stale word.
         suggestions=[SuggestionItem(word:token,score:0,autoApply:false)]
@@ -1856,7 +1867,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let prev = history.last.map(String.init) ?? ""
         let span=prev+" "+token
         let leftContext=expected.before.dropLast(span.count)
-        let mayJoin = !manualOnly && !autoInitial && token.count>=2 && prev.count>=2 &&
+        let mayJoin = !shellLiteral && !manualOnly && !autoInitial && token.count>=2 && prev.count>=2 &&
             span.count<=19 && expected.before.hasSuffix(span) &&
             (leftContext.isEmpty || leftContext.last?.isWhitespace==true) &&
             span.allSatisfy { $0==" " || ($0.isASCII && $0.isLowercase) } &&
@@ -1900,6 +1911,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 }
             }
             if self.profile.value.rejected[lookup] != nil || (!self.autoInitial && token.contains(where:{$0.isUppercase})) {ranked.removeAll{$0.autoApply}}
+            if shellLiteral && self.profile.value.approvedFixes?[lookup]==nil {
+                ranked=ranked.filter{$0.word != token}.map {
+                    SuggestionItem(word:$0.word,score:$0.score,autoApply:false)
+                }
+                ranked.insert(SuggestionItem(word:token,score:10,autoApply:false),at:0)
+            }
             let actual=self.cursor()
             guard actual == expected || self.awaitingEcho(actual,expected:expected) else {
                 if !self.reanchor(actual,from:expected) { self.resetEditing() }

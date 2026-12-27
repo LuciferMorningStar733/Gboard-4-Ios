@@ -4,6 +4,7 @@
 #include <memory>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -56,6 +57,7 @@ public:
     void trim_memory();
 
     static bool is_protected_token(const std::string& token);
+    static bool shell_literal_context(std::string_view before);
     static std::string to_lower_ascii(const std::string& s);
 
 private:
@@ -77,6 +79,14 @@ private:
         const char *strings=nullptr;
         size_t count=0;
         size_t size()const{return records?count:std::vector<LexiconEntry>::size();}
+        // Mapped strings are immutable for the lifetime of the index.
+        // Read them without allocating a pair of temporary strings when
+        // rejecting prefix candidates. Only materialize surviving entries.
+        std::string_view lowerView(size_t i)const{
+            if(!records)return at(i).lower;
+            const auto& r=records[i];
+            return {strings+r.offset+r.length,r.length};
+        }
         LexiconEntry operator[](size_t i)const{
             if(!records)return at(i);
             auto r=records[i];
@@ -126,7 +136,8 @@ private:
     std::unordered_map<std::string,std::string> custom_;
     std::vector<uint32_t> alphabetical_;
     std::vector<uint64_t> second_deletes_;
-    std::vector<uint32_t> frequent_;
+    // Exact same frequent IDs, partitioned by first letter.
+    std::array<std::vector<uint32_t>,26> frequentByFirst_;
     std::array<std::vector<uint32_t>,26> completions_;
     void finalize_index();
     std::unordered_map<std::string, std::string> contractions_;

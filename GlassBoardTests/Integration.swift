@@ -416,7 +416,8 @@ final class Integration: XCTestCase {
         let future = LocalClipboardStore(defaults:defaults,now:{ Date().addingTimeInterval(86405) })
         XCTAssertEqual(future.loadSnippets().compactMap { $0.text },["hello"])
         XCTAssertNil(store.loadImage(for:clip))
-        XCTAssertTrue(EmojiCatalog.categories.flatMap { $0.emojis }.contains("🇮🇳"))
+        XCTAssertTrue(EmojiCatalog.quickCategories.flatMap { $0.emojis }.contains("🇮🇳"))
+        XCTAssertTrue(UnicodeEmojiLibrary(version:151).entries.contains{$0.e=="🇮🇳"})
     }
 
     @MainActor func testControllerWithSyntheticProxy() async throws {
@@ -2326,12 +2327,12 @@ extension Integration {
         XCTAssertEqual(doc.text,"/+.\\±…")
         // Appended only, preserving existing smileys order and every prior
         // category. Actual UI emoji selection is a separate device check.
-        let smileys=try XCTUnwrap(EmojiCatalog.categories.first{$0.name=="Smileys"})
+        let smileys=try XCTUnwrap(EmojiCatalog.quickCategories.first{$0.name=="Smileys"})
         XCTAssertEqual(smileys.emojis.first,"😂")
         XCTAssertEqual(smileys.emojis.suffix(2).first,"🤩")
         XCTAssertEqual(smileys.emojis.last,"🙂")
-        XCTAssertTrue(EmojiCatalog.categories.flatMap{$0.emojis}.contains("✅"))
-        XCTAssertTrue(EmojiCatalog.categories.flatMap{$0.emojis}.contains("⚡"))
+        XCTAssertTrue(EmojiCatalog.quickCategories.flatMap{$0.emojis}.contains("✅"))
+        XCTAssertTrue(EmojiCatalog.quickCategories.flatMap{$0.emojis}.contains("⚡"))
     }
 }
 
@@ -2617,5 +2618,57 @@ extension Integration {
         board.testProxy=other
         board.testInsertDrawerText("😂",document:id)
         XCTAssertEqual(other.text,"untouched")
+    }
+}
+
+extension Integration {
+    @MainActor func testExplicitShellContextProtectsColdWarmAndManualChoices() async throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.correct=true;local.value.learn=true;local.value.options.capitalize=false
+        local.value.options.mixed=false
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}));board.textDidChange(nil)
+        }
+        func type(_ word:String)throws {for c in word {try tap("char_"+String(c))}}
+        func start(_ prefix:String) {
+            doc.documentIdentifier=UUID();doc.text=prefix;board.textDidChange(nil)
+        }
+        // "dont" is a cold hardcoded contraction, not a special CLI word.
+        start("sudo ");try type("dont");try tap("space")
+        XCTAssertEqual(doc.text,"sudo dont ")
+        board.waitForTestEngine()
+        for prefix in ["doas ","nohup ","user@host:~$ ","$ ","sudo -u root ","sudo -- "] {
+            start(prefix);try type("dont")
+            for _ in 0..<30 {
+                if board.testSuggestions.contains(where:{$0.word=="don't"}) {break}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTAssertTrue(board.testSuggestions.allSatisfy{!$0.autoApply})
+            try tap("space");XCTAssertEqual(doc.text,prefix+"dont ")
+        }
+        XCTAssertNil(LocalProfile(defaults).value.words["dont"])
+        start("sudo ");try type("dont")
+        for _ in 0..<100 {
+            if board.testSuggestions.contains(where:{$0.word=="don't"}) {break}
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        let manual=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="don't"})
+        manual.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"sudo don't ")
+        for prefix in ["please run ","the command ","an exec ","which ","we use ","$ 9\n"] {
+            start(prefix);try type("dont");try tap("space")
+            XCTAssertEqual(doc.text,prefix+"don't ")
+        }
+        // Explicit user review still takes precedence over the automatic guard.
+        let reviewed=LocalProfile(defaults)
+        reviewed.value.rememberFix("dont","don't")
+        board.useTestDefaults(defaults)
+        start("sudo ");try type("dont");try tap("space")
+        XCTAssertEqual(doc.text,"sudo don't ")
     }
 }

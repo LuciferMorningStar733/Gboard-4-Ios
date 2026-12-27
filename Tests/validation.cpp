@@ -11,6 +11,20 @@ using namespace std;
 int main(){
  Engine engine;
  assert(engine.load_lexicon_tsv("Shared/lexicon_en_in.tsv"));
+ // Explicit syntax, no executable-name list. Native boundary and ranked
+ // suggestions must agree, including mapped and cold/no-contact lanes.
+ for(const auto* ctx:{"sudo","doas","nohup","sudo --","sudo -u root","user@host:~$","$","user@host:~$ find /tmp |","a line\n$"}){
+   assert(Engine::shell_literal_context(ctx));
+   const auto raw=string("dont");
+   auto ranked=engine.suggest(raw,ctx,3);
+   assert(!ranked.empty() && ranked.front().word==raw);
+   assert(none_of(ranked.begin(),ranked.end(),[](const auto& c){return c.auto_apply;}));
+   assert(engine.boundary_candidate(raw,ctx,{}).empty());
+ }
+ for(const auto* ctx:{"","please run","the command","an exec","we use","which","price $ 9","sudoer","sudo\n","user@host:~","sudo -u"}){
+   assert(!Engine::shell_literal_context(ctx));
+ }
+
  unordered_set<string> lexicon;
  vector<string> words;
  ifstream seed("Shared/lexicon_en_in.tsv");
