@@ -490,6 +490,30 @@ int main(){
    assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Exact medium ranked source substitutions and user controls passed"<<endl;
+ // Aggregate conversational context on unseen Taskmaster-2 user turns.
+ // Existing ranking gates and personal controls remain authoritative.
+ for(const auto& row:vector<StructuralRow>{
+     {"choose the","firet","first",{{0.41223979f,0.585409641f},{0.74633646f,0.394846201f},{0.369905084f,0.433617026f},{0.261422187f,0.410535574f},{0.455479294f,0.417785436f}}},
+     {"a high","qulaiy","quality",{{0.059225142f,0.430233002f},{0.663269341f,0.420838922f},{0.883400261f,0.561887383f},{0.117404036f,0.59685117f},{0.738621831f,0.424435437f},{0.540958107f,0.419839948f}}},
+     {"my mobile","phne","phone",{{0.960277736f,0.417972475f},{0.615645707f,0.590622127f},{0.710510731f,0.748946428f},{0.256707251f,0.4367176f}}},
+     {"could you","chck","check",{{0.406749129f,0.722132802f},{0.601998508f,0.587206185f},{0.417301863f,0.753624558f},{0.815274715f,0.572786629f}}}
+ }){
+   Engine e11;assert(e11.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   e11.set_centers(shortCenters);e11.set_flags(true,true,false);
+   auto a=e11.suggest(row.raw,row.context,3,row.points);
+   auto fast=e11.boundary_candidate(row.raw,row.context,row.points);
+   assert(!a.empty()&&a.front().word==row.target&&a.front().auto_apply);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().auto_apply);
+   e11.set_flags(false,true,false);a=e11.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+   e11.set_flags(true,true,true);e11.add_personal_word(row.raw,true);
+   a=e11.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   e11.clear_personal_words();e11.record_rejection(row.raw,row.target);
+   a=e11.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Independent contextual spelling and user controls passed"<<endl;
  // Source-attested ordinary absent targets, no ranked competitor;
  // no-contact path stays manual and the user retains final control.
  for(const auto& row:vector<StructuralRow>{

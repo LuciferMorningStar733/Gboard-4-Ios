@@ -2427,3 +2427,34 @@ extension Integration {
         }
     }
 }
+
+extension GlideTests {
+    @MainActor func testExistingMixedSwipeWordsAndFollowingTap() async throws {
+        let suite=UUID().uuidString, defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.swipe=true;local.value.correct=true;local.value.learn=false
+        local.value.options.capitalize=false;local.value.options.period=false
+        let board=KeyboardViewController(),doc=Document()
+        board.testProxy=doc;board.useTestDefaults(defaults);board.loadViewIfNeeded();board.waitForTestEngine()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        let rows:[(String,String,Double,[CGPoint],[Double])]=[
+            ("bagunnara","haan",576, [CGPoint(x:0.604383469,y:0.722136617),CGPoint(x:0.512723207,y:0.684873044),CGPoint(x:0.415160358,y:0.649481356),CGPoint(x:0.310102403,y:0.614864469),CGPoint(x:0.210705861,y:0.580182374),CGPoint(x:0.161282212,y:0.55549705),CGPoint(x:0.194899321,y:0.54886657),CGPoint(x:0.274099886,y:0.551712155),CGPoint(x:0.361102343,y:0.558620453),CGPoint(x:0.44255513,y:0.563714802),CGPoint(x:0.5042274,y:0.556630492),CGPoint(x:0.541401863,y:0.53324455),CGPoint(x:0.567079186,y:0.498283207),CGPoint(x:0.595814228,y:0.457575083),CGPoint(x:0.623626471,y:0.418020934),CGPoint(x:0.642839432,y:0.407137573),CGPoint(x:0.654336691,y:0.444283843),CGPoint(x:0.662803233,y:0.510016441),CGPoint(x:0.670167983,y:0.580294132),CGPoint(x:0.677963853,y:0.644217908),CGPoint(x:0.685103297,y:0.688227057),CGPoint(x:0.689994991,y:0.702316523),CGPoint(x:0.694548905,y:0.702195823),CGPoint(x:0.698884726,y:0.704198003),CGPoint(x:0.702024758,y:0.706703424),CGPoint(x:0.677306533,y:0.699776411),CGPoint(x:0.595750093,y:0.677512407),CGPoint(x:0.475768626,y:0.644927979),CGPoint(x:0.345471233,y:0.606404662),CGPoint(x:0.22416234,y:0.571551204),CGPoint(x:0.154699221,y:0.541754067),CGPoint(x:0.163162217,y:0.510356963),CGPoint(x:0.211153626,y:0.476449132),CGPoint(x:0.262845039,y:0.438874334),CGPoint(x:0.311742604,y:0.402607501),CGPoint(x:0.333735913,y:0.38692528),CGPoint(x:0.309525669,y:0.404611498),CGPoint(x:0.261043668,y:0.442878127),CGPoint(x:0.209049597,y:0.483581454),CGPoint(x:0.158282071,y:0.519019246),CGPoint(x:0.11308229,y:0.554049551)], [0,13.6800003,27.3600006,44.6399994,59.0400009,72,85.6800003,99.3600006,116.639999,131.040001,144,157.68,171.360001,188.639999,203.040001,216,229.68,243.360001,260.639999,275.040001,288,301.68,315.360001,332.639999,347.040001,360,373.68,387.360001,404.639999,419.040001,432,445.68,459.360001,476.639999,491.040001,504,517.68,531.360001,548.639999,563.040001,576]),
+            ("cheppu","yaar",360, [CGPoint(x:0.409887463,y:0.74620223),CGPoint(x:0.443455935,y:0.714733541),CGPoint(x:0.479701638,y:0.678380489),CGPoint(x:0.520211816,y:0.643423378),CGPoint(x:0.557867289,y:0.609212875),CGPoint(x:0.566399097,y:0.573625743),CGPoint(x:0.525609016,y:0.538655877),CGPoint(x:0.456475496,y:0.50411576),CGPoint(x:0.382844508,y:0.469346344),CGPoint(x:0.313429415,y:0.434827238),CGPoint(x:0.298263252,y:0.407760441),CGPoint(x:0.381990075,y:0.398166537),CGPoint(x:0.52575779,y:0.39798668),CGPoint(x:0.680704236,y:0.39466089),CGPoint(x:0.824289739,y:0.391211361),CGPoint(x:0.920872569,y:0.391474366),CGPoint(x:0.952412367,y:0.393558562),CGPoint(x:0.954786837,y:0.393187523),CGPoint(x:0.956578732,y:0.389785767),CGPoint(x:0.95689261,y:0.389047325),CGPoint(x:0.941406786,y:0.392559826),CGPoint(x:0.896387815,y:0.396390676),CGPoint(x:0.833680153,y:0.397506535),CGPoint(x:0.76744318,y:0.398411691),CGPoint(x:0.706097126,y:0.402217776),CGPoint(x:0.649372578,y:0.405377001)], [0,13.6800003,27.3600006,44.6399994,59.0400009,72,85.6800003,99.3600006,116.639999,131.040001,144,157.68,171.360001,188.639999,203.040001,216,229.68,243.360001,260.639999,275.040001,288,301.68,315.360001,332.639999,347.040001,360])
+        ]
+        for (word,context,duration,points,times) in rows {
+            doc.documentIdentifier=UUID();doc.text=context+" ";board.textDidChange(nil)
+            board.canvasDidCommitSwipe(points:points,durationMs:duration,times:times,aspect:0.62)
+            for _ in 0..<240 {
+                if doc.text != context+" " {break}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            XCTAssertEqual(doc.text,context+" "+word)
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="space"}))
+            board.textDidChange(nil)
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="char_n"}))
+            board.textDidChange(nil)
+            XCTAssertEqual(doc.text,context+" "+word+" n")
+        }
+    }
+}

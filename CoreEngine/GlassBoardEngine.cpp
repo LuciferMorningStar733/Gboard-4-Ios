@@ -14,6 +14,8 @@
 #include "RankedDialogueRecovery.hpp"
 #include "LongRankedRecovery.hpp"
 #include "MediumSubRecovery.hpp"
+#include "Context70.hpp"
+#include "MixedSwipe.hpp"
 #include "TechnicalRecovery.hpp"
 #include "AbsentLexicalRecovery.hpp"
 #include "SwipeModel.hpp"
@@ -833,6 +835,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     std::string lower = to_lower_ascii(token);
     const auto history=to_lower_ascii(prev_word);
     const auto prev_lower=history.substr(history.find_last_of(' ')+1);
+    const bool useNewContext=!prev_lower.empty() && lower.size()>=4 && !lower_to_idx_.count(lower) && !personal_words_.count(lower);
     auto contextual=[&](const std::string& word){
         float bonus=Conversation::shared().bonus(history,prev_lower,word)+0.38f*prior(prior0,word);
         if(!prev_lower.empty()) bonus+=prior(prior1,prev_lower+" "+word);
@@ -842,6 +845,9 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             auto end=std::end(kn::data);
             auto it=std::lower_bound(std::begin(kn::data),end,key,[](auto& x,uint32_t k){return x.key<k;});
             if(it!=end && it->key==key)bonus+=1.65f*it->weight/255.f;
+        }
+        if(useNewContext && word.size()>=4 && word.size()+1>=lower.size() && word.size()<=lower.size()+1 && !word.empty() && word.front()==lower.front() && word.back()==lower.back()){
+            bonus+=0.4f*contextual70::score(prev_lower,history,word);
         }
         return bonus;
     };
@@ -1789,6 +1795,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         scoreWord(w,w,3.2f,false,metric(start_pt,key_centers_.at(w.front())),metric(end_pt,key_centers_.at(w.back())));
     };
     for(const auto& w:swipe_extras_) extra(w);
+    for(const auto* term:mixed_swipe::entries)if(!lower_to_idx_.count(term)&&!everyday_.count(term)&&!custom_.count(term))extra(term);
     for(const auto& kv:custom_) if(!lower_to_idx_.count(kv.first) && !everyday_.count(kv.first)) extra(kv.first);
 
     // Recheck the shortlist with monotone alignment. The finger can round a
@@ -2152,9 +2159,10 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             inspectSorted(curated_literals::llvm);
             inspectSorted(curated_literals::identifiers);
             inspectSorted(dialect_literals::entries);
+            inspectSorted(mixed_swipe::entries);
             const auto rankedBest=lower_to_idx_.find(best);
             const bool sourceLiteral=rankedBest==lower_to_idx_.end() &&
-               (attested_literals::contains(best)||curated_literals::contains(best)||dialect_literals::contains(best));
+               (attested_literals::contains(best)||curated_literals::contains(best)||dialect_literals::contains(best)||mixed_swipe::contains(best));
             const bool ordinaryRanked=rankedBest!=lower_to_idx_.end() && !lexicon_[rankedBest->second].is_proper && tier(best)!=Tier::personal;
             if(bounded && best.size()>=6 && best.size()<=20 &&
                !personal_words_.count(best) && !rejected_pairs_.count(best) &&
