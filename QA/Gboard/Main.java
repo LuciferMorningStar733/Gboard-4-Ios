@@ -42,6 +42,8 @@ public class Main extends Activity {
    field.getViewTreeObserver().addOnGlobalLayoutListener(()->{
      WindowInsets w=field.getRootWindowInsets();if(w==null)return;
      android.util.DisplayMetrics m=new android.util.DisplayMetrics();getWindowManager().getDefaultDisplay().getRealMetrics(m);
+     InputMethodSubtype subtype=((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).getCurrentInputMethodSubtype();
+     write("locale",subtype==null?"null":subtype.getLocale()+" "+subtype.getLanguageTag()+" "+subtype.getExtraValue());
      write("geometry",m.widthPixels+" "+m.heightPixels+" "+w.getInsets(WindowInsets.Type.ime()).bottom+" "+w.getInsets(WindowInsets.Type.navigationBars()).bottom);
    });
    field.requestFocus();field.postDelayed(()->((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT),300);
