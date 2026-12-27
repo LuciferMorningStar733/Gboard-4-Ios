@@ -1,7 +1,7 @@
-name: Gboard independent overnight 22 instrumented normal editor
+name: Gboard clean initialization and matched #22 comparator
 on:
   push:
-    branches: ['qa/gboard-android-overnight22']
+    branches: ['qa/gboard-android-initialisation32']
 permissions:
   contents: read
 jobs:
@@ -78,12 +78,31 @@ jobs:
             adb push qa-gboard/build/gboard-motion-driver.jar /data/local/tmp/gboard-motion-driver.jar
             adb shell wm size 1080x1920
             adb shell wm density 420
+            # Single new condition: let the official fresh Gboard install
+            # initialise with network available, no account and empty editor.
+            # The unchanged comparator disables radios before any test input.
+            adb shell svc wifi enable
+            adb shell svc data enable
+            IME=$(adb shell ime list -s | tr -d '\r' | grep '^com.google.android.inputmethod.latin/' | head -1)
+            test -n "$IME"
+            adb shell ime enable "$IME"
+            adb shell ime set "$IME"
+            adb shell settings put secure show_ime_with_hard_keyboard 1
+            adb shell am start -W -n qa.gboard/.Main --ez normalEditor true --ez literal false
+            adb shell dumpsys connectivity > qa-gboard/initialisation-connectivity.txt
+            sleep 180
+            adb shell run-as qa.gboard cat files/field > qa-gboard/initialisation-empty-field.txt
+            test ! -s qa-gboard/initialisation-empty-field.txt
+            adb shell dumpsys package com.google.android.inputmethod.latin | grep -E 'versionName=|versionCode=' > qa-gboard/initialisation-version.txt
+            adb shell dumpsys input_method > qa-gboard/initialisation-ime.txt
+            adb shell svc wifi disable
+            adb shell svc data disable
             case '${{ matrix.mode }}' in literal|correction) TIMED_MODE=${{ matrix.mode }} GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/${{ matrix.mode }} python3 -u QA/Gboard/extreme14_speed.py ;; words) GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/overnight22_instrumented_words.py ;; transitions) GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/transitions python3 -u QA/Gboard/extreme14_warmed_transitions.py ;; esac
       - name: Export evidence even if blocked
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gboard-API37-overnight22-${{ matrix.mode }}
+          name: Gboard-API37-initialisation32-${{ matrix.mode }}
           path: |
             qa-gboard/**/*.json
             qa-gboard/**/*.txt
