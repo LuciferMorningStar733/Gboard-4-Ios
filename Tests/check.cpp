@@ -466,6 +466,30 @@ int main(){
    assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Exact long ranked source corroboration and user controls passed"<<endl;
+ // Medium exact source substitutions, with unchanged complete lexical
+ // veto and independent spelling/contact agreement. Frozen #69 contacts.
+ for(const auto& row:vector<StructuralRow>{
+     {"we checked","rocorded","recorded",{{0.349593192f,0.423186541f},{0.856696486f,0.392699838f},{0.399871528f,0.727736473f},{0.833612025f,0.432056308f},{0.36348784f,0.410160422f},{0.313955784f,0.58510685f},{0.251096696f,0.397476614f},{0.31516552f,0.563900352f}}},
+     {"their shop","servece","service",{{0.195461541f,0.552204192f},{0.23455067f,0.385793835f},{0.367228627f,0.413702309f},{0.496209204f,0.721051455f},{0.256613195f,0.422407657f},{0.4105964f,0.731042206f},{0.235452875f,0.404035807f}}},
+     {"bhai sun","sopport","support",{{0.198769331f,0.582155526f},{0.834589958f,0.346667081f},{0.972246468f,0.371886492f},{0.928702891f,0.365403682f},{0.843723238f,0.365205258f},{0.312015563f,0.435867965f},{0.42028299f,0.434318036f}}},
+     {"mujhe","condidate","candidate",{{0.41887629f,0.742974818f},{0.865417004f,0.405320138f},{0.728355289f,0.753687799f},{0.333610237f,0.534040093f},{0.737987936f,0.430513889f},{0.304367304f,0.568268776f},{0.136540905f,0.561224461f},{0.458385795f,0.399279386f},{0.264040142f,0.356593728f}}}
+ }){
+   Engine e10;assert(e10.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   e10.set_centers(shortCenters);e10.set_flags(true,true,false);
+   auto a=e10.suggest(row.raw,row.context,3,row.points);
+   auto fast=e10.boundary_candidate(row.raw,row.context,row.points);
+   assert(!a.empty()&&a.front().word==row.target&&a.front().auto_apply);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().auto_apply);
+   e10.set_flags(false,true,false);a=e10.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+   e10.set_flags(true,true,true);e10.add_personal_word(row.raw,true);
+   a=e10.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   e10.clear_personal_words();e10.record_rejection(row.raw,row.target);
+   a=e10.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Exact medium ranked source substitutions and user controls passed"<<endl;
  // Source-attested ordinary absent targets, no ranked competitor;
  // no-contact path stays manual and the user retains final control.
  for(const auto& row:vector<StructuralRow>{

@@ -13,6 +13,7 @@
 #include "ShortExplicitTypos.hpp"
 #include "RankedDialogueRecovery.hpp"
 #include "LongRankedRecovery.hpp"
+#include "MediumSubRecovery.hpp"
 #include "TechnicalRecovery.hpp"
 #include "AbsentLexicalRecovery.hpp"
 #include "SwipeModel.hpp"
@@ -1470,7 +1471,8 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
        lower.size()>=7 && lower.size()<=12 && !results.empty() && !results.front().auto_apply) {
         const auto primary=lower.size()==7?short_explicit_typos::target(lower):explicit_typos::target(lower);
-        const auto listed=primary?primary:ranked_dialogue_recovery::target(lower);
+        const auto sub=medium_sub_recovery::target(lower);
+        const auto listed=primary?primary:(sub?sub:ranked_dialogue_recovery::target(lower));
         const auto& target=results.front().word;
         const auto id=lower_to_idx_.find(target);
         auto exactOne=[&](const std::string& w,bool interiorMotorOnly) {
@@ -1502,7 +1504,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
         };
         if(listed && target==listed && id!=lower_to_idx_.end() &&
            !lexicon_[id->second].is_proper && lexicon_[id->second].log_freq>=3.5f &&
-           exactOne(target,true) &&
+           (exactOne(target,true)||(sub && target==sub && exactOne(target,false))) &&
            std::none_of(scored.begin(),scored.end(),[&](const Scored& other){
                return other.lower!=target && (exactOne(other.lower,false)||competingSplit(other.lower)); })) {
             auto spelling=suggest_internal(token,prev_word,3,{});
