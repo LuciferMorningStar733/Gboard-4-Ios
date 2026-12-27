@@ -387,6 +387,37 @@ int main(){
      assert(none_of(choices.begin(),choices.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Unique source-backed interior structural repair and flag/rejection protections passed"<<endl;
+ // Exact seven-letter source-backed mechanical repairs: the same
+ // strict two-lane and complete lexical ambiguity gate used for longer words.
+ std::array<Point2D,26> shortCenters{};
+ int shortRow=0;
+ for(string line:{"qwertyuiop","asdfghjkl","zxcvbnm"}){
+   float x=shortRow==0?.058f:shortRow==1?.107f:.205f;
+   for(char c:line){shortCenters[c-'a']={x,.409f+shortRow*.162f};x+=.0982f;}
+   ++shortRow;
+ }
+ for(const auto& row:vector<StructuralRow>{
+     {"it looks","selcted","selected",{{0.198569611f,0.544844151f},{0.265083104f,0.417292088f},{0.897409022f,0.587555051f},{0.421542585f,0.743206203f},{0.461383611f,0.428421766f},{0.264611632f,0.406303555f},{0.308139175f,0.550404251f}}},
+     {"we discussed","morgage","mortgage",{{0.793870211f,0.730135143f},{0.849109232f,0.429152340f},{0.337997317f,0.420532107f},{0.481701940f,0.585447788f},{0.114527963f,0.564518869f},{0.502535164f,0.571718693f},{0.251797646f,0.398692369f}}},
+     {"it looks","ditance","distance",{{0.312110752f,0.624714315f},{0.699506402f,0.453369141f},{0.427807271f,0.420611560f},{0.082331613f,0.626553297f},{0.687272429f,0.767819822f},{0.424838632f,0.735983670f},{0.227653831f,0.399858922f}}}
+ }){
+   Engine e7;assert(e7.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   e7.set_centers(shortCenters);e7.set_flags(true,true,false);
+   auto a=e7.suggest(row.raw,row.context,3,row.points);
+   auto fast=e7.boundary_candidate(row.raw,row.context,row.points);
+   assert(!a.empty()&&a.front().word==row.target&&a.front().auto_apply);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().auto_apply);
+   e7.set_flags(false,true,false);
+   a=e7.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+   e7.set_flags(true,true,true);e7.add_personal_word(row.raw,true);
+   a=e7.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   e7.clear_personal_words();e7.record_rejection(row.raw,row.target);
+   a=e7.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Seven-letter source-backed structural repair, flags, pin and rejection passed"<<endl;
  // Official documented tool names are exact literals, not suggestions
  // and not unconditionally mapped to a neighbouring English token.
  for(const auto& word:vector<string>{"clangd","dsymutil","filecheck","tblgen","bugpoint"}){
@@ -406,6 +437,22 @@ int main(){
    }
  }
  cout<<"Official CLI and schema identifier protections passed"<<endl;
+ // Authoritatively attested valid spellings stay literal, including
+ // clinical variants, graphics terminology and conversational terms.
+ for(const auto* token:{"opencl","wgsl","shader","hematomas","oesophageal","oedematous","rasterisation","mogger","npcs","deccani","tameer"}) {
+   assert(gb_engine_is_attested_literal(token));
+   const auto a=structural.suggest(token,"the",3);
+   assert(!a.empty()&&a.front().word==token&&!a.front().auto_apply);
+ }
+ // A risky guessed replacement is manual-only; deliberate exact input
+ // is not removed. C ABI cached/uncached automatic policy must agree.
+ for(const auto* raw:{"mogger","ngiger","niigger","nigegr"}) {
+   const auto a=structural.suggest(raw,"lol",3);
+   if(!a.empty()&&(a.front().word=="nigger"||a.front().word=="nigga"||a.front().word=="niggaz"||a.front().word=="niggerhead"))assert(!a.front().auto_apply);
+   const auto fast=structural.boundary_candidate(raw,"lol",{});
+   if(!fast.empty())assert(fast.front().word!="nigger"&&fast.front().word!="nigga"&&fast.front().word!="niggaz"&&fast.front().word!="niggerhead");
+ }
+ cout<<"Verified literal and risky automatic replacement guards passed"<<endl;
  // The uncached boundary uses the same width-three auto decision as
  // the visible strip, but does not copy manual-only alternatives.
  auto* boundaryHandle=gb_engine_create("Shared/lexicon_en_in.tsv");

@@ -10,6 +10,7 @@
 #include "CuratedLiterals.hpp"
 #include "DialectLiterals.hpp"
 #include "ExplicitTypos.hpp"
+#include "ShortExplicitTypos.hpp"
 #include "TechnicalRecovery.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
@@ -648,6 +649,14 @@ std::vector<Candidate> Engine::suggest_impl(const std::string& token,const std::
         for(auto& item:results)item.auto_apply=false;
         results.insert(results.begin(),{token,10,false});
         if(results.size()>max_out)results.resize(max_out);
+    }
+    // A guessed change must never silently turn into a severe racial slur.
+    // Exact user input, explicit manual selection and reviewed user fixes
+    // remain available; the automatic decision and its fast path agree.
+    for(auto& item:results)if(item.auto_apply){
+        const auto proposed=to_lower_ascii(item.word);
+        if((proposed=="nigger" || proposed=="nigga" || proposed=="niggaz" || proposed=="niggerhead") &&
+           proposed!=to_lower_ascii(token))item.auto_apply=false;
     }
     if(!includeManual)return results;
     // A unique one-edit neighbour in the existing licensed protection
@@ -1456,8 +1465,8 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // ordinary ranked target and agreement in the spelling-only lane.
     // Any competing exact one-edit explanation remains manual.
     if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
-       lower.size()>=8 && lower.size()<=12 && !results.empty() && !results.front().auto_apply) {
-        const auto listed=explicit_typos::target(lower);
+       lower.size()>=7 && lower.size()<=12 && !results.empty() && !results.front().auto_apply) {
+        const auto listed=lower.size()==7?short_explicit_typos::target(lower):explicit_typos::target(lower);
         const auto& target=results.front().word;
         const auto id=lower_to_idx_.find(target);
         auto exactOne=[&](const std::string& w,bool interiorMotorOnly) {

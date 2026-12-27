@@ -8266,8 +8266,19 @@ inline constexpr char llvm[][21]={
 };
 inline constexpr char identifiers[][21]={
     "bunx",
+    "deccani",
     "dkms",
+    "hematomas",
+    "mogger",
+    "npcs",
+    "oedematous",
+    "oesophageal",
     "openapi",
+    "opencl",
+    "rasterisation",
+    "shader",
+    "tameer",
+    "wgsl",
 };
 template<typename Table> inline bool contains_set(const Table& t,const std::string& word) {
     const auto end=std::end(t);

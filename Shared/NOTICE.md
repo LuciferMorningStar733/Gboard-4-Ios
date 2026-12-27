@@ -643,3 +643,11 @@ pair data.
 ### Exact technical identifier spelling facts (2026-12-27)
 
 Three independently verified, individual identifier spellings only: `bunx` (Bun CLI, https://bun.sh/docs/pm/bunx), `dkms` (DKMS command, https://github.com/dkms-project/dkms), `openapi` (required OpenAPI 3.1 field, https://spec.openapis.org/oas/v3.1.0.html). No upstream source code, descriptions, dictionary, or ranking weights were imported. Used only in the protection-only exact lookup. Existing Wiktionary and LLVM tables remain separate.
+
+### Separate exact seven-letter corroboration data (2026-12-27)
+
+`CoreEngine/ShortExplicitTypos.hpp` is a separate derivative of the same pinned Codespell `dictionary.txt` (CC BY-SA 3.0; Codespell and English Wikipedia contributors; source and license links above). `Tests/build_short_explicit_typos.py` deterministically produces 2,262 exact single interior mechanical error pairs with raw length seven, target six-eight. It excludes ranked, attested, dialect, curated, LibreOffice and GeoNames known literals, ambiguous dialect alternatives, conflicts and proper targets; generated data is solely strict corroboration of an existing ranked/spelling candidate, not ranking vocabulary or program code. Source digest 2b849e8d918d10d30dd53f6265cb09bb97181ba2a899bdacc3ef809e4650cabd. Separate build-time GeoNames India negative-only snapshot downloaded 27 Dec 2026 digest 06a3eba9d86628fe0d42ab1cf1c915fe826d4a6caf6392303d8152b0ba657ba7; pinned LibreOffice negative wordlists unchanged. No negative lookup lists redistributed. Generated header SHA256 caa965bce0942318f2b827cc0b04708f2dbe3751d7d1a739ed0840c2003b6555. Prior 8–12-letter table remains unchanged.
+
+### Additional exact verified term spellings (2026-12-27)
+
+Individual spelling facts only from the official Khronos OpenCL and W3C WGSL specifications, NHS clinical nomenclature, NCBI MeSH, Newcastle graphics teaching material, Cyberbullying Research Center glossary, Epic Games NPC documentation, Telangana SCERT and Jamia Millia Islamia magazine title. Each precise source URL is attached to the term in `Tests/curated_identifiers.tsv`; no definitions, text passages or source program code were copied. These are exact literal-only protections, never added to frequency rankings.
