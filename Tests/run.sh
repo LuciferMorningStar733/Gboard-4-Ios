@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+python3 Tests/build_cold_ranked.py --check
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cxx=${CXX:-c++}
