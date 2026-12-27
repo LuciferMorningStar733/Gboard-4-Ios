@@ -23,6 +23,7 @@ atanl	llvm-Builtins.def	atanl
 bcmp	llvm-Builtins.def	bcmp
 bcopy	llvm-Builtins.def	bcopy
 bool	llvm-TokenKinds.def	bool
+bugpoint	llvm-command-guide-18.1.8	bugpoint
 bzero	llvm-Builtins.def	bzero
 cabs	llvm-Builtins.def	cabs
 cabsf	llvm-Builtins.def	cabsf
@@ -67,6 +68,7 @@ cexpl	llvm-Builtins.def	cexpl
 cimag	llvm-Builtins.def	cimag
 cimagf	llvm-Builtins.def	cimagf
 cimagl	llvm-Builtins.def	cimagl
+clangd	clang-extra-tools-guide-18.1.8	clangd
 clogf	llvm-Builtins.def	clogf
 clogl	llvm-Builtins.def	clogl
 conj	llvm-Builtins.def	conj
@@ -108,6 +110,7 @@ ctanhf	llvm-Builtins.def	ctanhf
 ctanhl	llvm-Builtins.def	ctanhl
 ctanl	llvm-Builtins.def	ctanl
 decltype	llvm-TokenKinds.def	decltype
+dsymutil	llvm-command-guide-18.1.8	dsymutil
 enum	llvm-TokenKinds.def	enum
 erf	llvm-Builtins.def	erf
 erfc	llvm-Builtins.def	erfc
@@ -123,6 +126,7 @@ fabsl	llvm-Builtins.def	fabsl
 fdim	llvm-Builtins.def	fdim
 fdimf	llvm-Builtins.def	fdimf
 fdiml	llvm-Builtins.def	fdiml
+filecheck	llvm-command-guide-18.1.8	FileCheck
 finitef	llvm-Builtins.def	finitef
 floorf	llvm-Builtins.def	floorf
 floorl	llvm-Builtins.def	floorl
@@ -295,6 +299,7 @@ tanf	llvm-Builtins.def	tanf
 tanhf	llvm-Builtins.def	tanhf
 tanhl	llvm-Builtins.def	tanhl
 tanl	llvm-Builtins.def	tanl
+tblgen	llvm-command-guide-18.1.8	tblgen
 tbuffer	llvm-TokenKinds.def	tbuffer
 tgamma	llvm-Builtins.def	tgamma
 tgammaf	llvm-Builtins.def	tgammaf

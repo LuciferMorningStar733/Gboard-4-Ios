@@ -387,6 +387,17 @@ int main(){
      assert(none_of(choices.begin(),choices.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Unique source-backed interior structural repair and flag/rejection protections passed"<<endl;
+ // Official documented tool names are exact literals, not suggestions
+ // and not unconditionally mapped to a neighbouring English token.
+ for(const auto& word:vector<string>{"clangd","dsymutil","filecheck","tblgen","bugpoint"}){
+    assert(gb_engine_is_attested_literal(word.c_str()));
+    for(const auto& ctx:vector<string>{"we ran","please","cpu"}){
+       auto result=structural.suggest(word,ctx,3);
+       assert(!result.empty() && result.front().word==word && !result.front().auto_apply);
+    }
+ }
+ cout<<"Exact official compiler command literal protections passed"<<endl;
+
 
 
 

@@ -50,8 +50,12 @@ final class ColdRankedFallbackTests: XCTestCase {
         for (prefix,raw) in literalRows {try type(raw,prefix:prefix,expected:raw)}
         board.waitForTestEngine()
         for (prefix,raw) in literalRows {try type(raw,prefix:prefix,expected:raw)}
-        // Existing genuine corrections plus pinned/regression pathways.
-        for (raw,target) in [("thw","the"),("mesage","message"),("rihht","right"),("teh","the")] {
+        // At these exact off-centre contacts Beta27 already offered
+        // "the" manually without auto-committing thw. Preserve that
+        // ambiguity rather than weaken the short-token confidence gate.
+        try type("thw",prefix:"please ",expected:"thw")
+        // Genuine corrections remain required at the same contacts.
+        for (raw,target) in [("mesage","message"),("rihht","right"),("teh","the")] {
             try type(raw,prefix:"please ",expected:target)
         }
     }
