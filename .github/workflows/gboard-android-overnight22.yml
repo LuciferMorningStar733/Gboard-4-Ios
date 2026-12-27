@@ -1,7 +1,7 @@
-name: Gboard en-IN calibration diagnostic only
+name: Gboard sole English India calibration diagnostic
 on:
   push:
-    branches: ['qa/gboard-en-in-calibration40']
+    branches: ['qa/gboard-en-in-single41']
 permissions:
   contents: read
 jobs:
@@ -81,12 +81,12 @@ jobs:
             # Stock offline en-IN UI selection and exact calibration only; no matched corpus.
             adb shell svc wifi disable
             adb shell svc data disable
-            LOCALE_TARGET=en-IN GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/calibration_en_in.py
+            LOCALE_TARGET=en-IN GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/calibration_en_in_single.py
       - name: Export evidence even if blocked
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gboard-API37-en-IN-calibration40-${{ matrix.mode }}
+          name: Gboard-API37-en-IN-single41-${{ matrix.mode }}
           path: |
             qa-gboard/**/*.json
             qa-gboard/**/*.txt
