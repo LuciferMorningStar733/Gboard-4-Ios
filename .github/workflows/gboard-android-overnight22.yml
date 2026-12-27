@@ -1,7 +1,7 @@
-name: Gboard clean initialization and matched #22 comparator
+name: Gboard breadth calibration and matched #22 comparator
 on:
   push:
-    branches: ['qa/gboard-android-initialisation32']
+    branches: ['qa/gboard-android-control-breadth36']
 permissions:
   contents: read
 jobs:
@@ -99,7 +99,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gboard-API37-initialisation32-${{ matrix.mode }}
+          name: Gboard-API37-control-breadth36-${{ matrix.mode }}
           path: |
             qa-gboard/**/*.json
             qa-gboard/**/*.txt

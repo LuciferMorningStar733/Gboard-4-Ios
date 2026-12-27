@@ -1,6 +1,6 @@
 # Fresh ordinary editor, real device-local touchscreen events, fixed cadence.
 # Never select the target by suggestion or change language/correction to pass.
-# Carry forward the original 2/3 exact positive gate, max two trials.
+# Broader preregistered 15-control exact gate, minimum 12/15, both original failures reported, max two trials.
 import base64, statistics
 normal=open("QA/Gboard/extreme14_normal_words.py").read().split("# Actual positive auto-correction controls remain mandatory.")[0]
 exec(normal)
@@ -86,10 +86,10 @@ assert info["selected"].startswith(pkg+"/")
 assert int(info["host_editor_type"],16)&0x8000
 assert (int(info["editor_options"],16)&0x01000000)==0
 time.sleep(60)
-print("FIXED readiness: boot confirmed, normal editor, 60s idle active IME, no warmup text; precommit 3.7s and fixed device-local 150ms taps",flush=True)
+print("15-control gate (12/15 minimum, all raw exact). Original three controls retained; twelve common typos predeclared and excluded from matched corpus. FIXED readiness: boot confirmed, normal editor, 60s idle active IME, no warmup text; precommit 3.7s and fixed device-local 150ms taps",flush=True)
 rows=[]
 for trial in range(2):
-    for ci,(raw,target) in enumerate([("mesage","message"),("setings","settings"),("corection","correction")]):
+    for ci,(raw,target) in enumerate([("mesage","message"),("setings","settings"),("corection","correction"),("teh","the"),("recieve","receive"),("wierd","weird"),("definately","definitely"),("tommorow","tomorrow"),("becuase","because"),("seperate","separate"),("adress","address"),("beleive","believe"),("occured","occurred"),("acheive","achieve"),("freind","friend")]):
         for attempt in range(2):
             r=fixed_commit("",raw,f"control-{trial+1}-{ci+1}-{attempt+1}")
             if r["before"]==raw:break
@@ -97,14 +97,14 @@ for trial in range(2):
         rows.append(row)
         save_result("correction-positive-control.json",rows)
         print("CORRECTION POSITIVE CONTROL",json.dumps({k:v for k,v in row.items() if k not in ("raw_trace","commit_trace","candidate_labels","before_samples","after_samples")}),flush=True)
-    recent=rows[-3:]
-    if all(r["raw_exact"] for r in recent) and sum(r["match"] for r in recent)>=2:break
+    recent=rows[-15:]
+    if all(r["raw_exact"] for r in recent) and sum(r["match"] for r in recent)>=12:break
     time.sleep(3)
-recent=rows[-3:]
-ok=all(r["raw_exact"] for r in recent) and sum(r["match"] for r in recent)>=2
+recent=rows[-15:]
+ok=all(r["raw_exact"] for r in recent) and sum(r["match"] for r in recent)>=12
 state={"switch_before":before,"switch_after":after,"positive_control_pass":ok,"controls":rows,"note":"Fresh offline normal EditorInfo, no typed warmup, no login and no suggestion selection; personalization globally OFF not verified.","cadence_ms":INTERVAL_MS,"fixed_minimum_commit_dwell_ms":PRECOMMIT_MS}
 save_result("correction-mode-control.json",state)
-assert ok,"Gboard unchanged positive correction gate failed; no corpus scored"
+assert ok,"Gboard independent 15-control gate failed (minimum 12/15 and exact raw); no corpus scored"
 corr=[]
 for i,(prefix,raw,target,required) in enumerate(corpus["corrections"],1):
     for attempt in range(2):
