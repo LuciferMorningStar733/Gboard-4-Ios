@@ -595,6 +595,24 @@ int main(){
    assert(rejected.empty() || rejected.front().word!=row.target);
  }
  cout<<"Numeric-only two-slip confidence and user controls passed"<<endl;
+ // Productive inflection ambiguity must leave a legitimate plural or
+ // verb form literal rather than silently rewriting to the known stem.
+ // These are development fixtures, not source-derived spelling additions.
+ struct InflectionCheck {const char* context;const char* raw;const char* stem;vector<Point2D> points;};
+ for(const auto& row:vector<InflectionCheck>{
+    {"this","skinflints","skinflint",{{0.189262f,0.618762f},{0.798829f,0.530229f},{0.773600f,0.390281f},{0.676884f,0.704992f},{0.418857f,0.573957f},{0.867562f,0.592920f},{0.717140f,0.375396f},{0.682942f,0.693482f},{0.461552f,0.392510f},{0.205891f,0.527364f}}},
+    {"someone will","appliqued","applique",{{0.088143f,0.618118f},{0.969870f,0.384357f},{0.942692f,0.366731f},{0.876844f,0.543927f},{0.738249f,0.378968f},{0.059977f,0.422321f},{0.619910f,0.364570f},{0.280426f,0.376442f},{0.320554f,0.574155f}}},
+    {"you can","repudiations","repudiation",{{0.376182f,0.431241f},{0.285447f,0.415584f},{0.918712f,0.424152f},{0.678460f,0.402712f},{0.334299f,0.615868f},{0.732733f,0.412969f},{0.125657f,0.553733f},{0.430078f,0.404149f},{0.720507f,0.449194f},{0.844297f,0.452056f},{0.702928f,0.779269f},{0.198563f,0.547324f}}},
+    {"someone will","buckaroos","buckaroo",{{0.604587f,0.687032f},{0.657191f,0.449950f},{0.388118f,0.709452f},{0.764376f,0.607883f},{0.093630f,0.526230f},{0.363368f,0.424527f},{0.850003f,0.441259f},{0.860912f,0.395126f},{0.186909f,0.587687f}}}
+ }) {
+   Engine morph;assert(morph.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   morph.set_flags(true,true,true);
+   auto out=morph.suggest(row.raw,row.context,3,row.points);
+   assert(!out.empty()&&out.front().word==row.raw&&!out.front().auto_apply);
+   assert(std::any_of(out.begin(),out.end(),[&](const auto& c){return c.word==row.stem&&!c.auto_apply;}));
+   assert(morph.boundary_candidate(row.raw,row.context,row.points).empty());
+ }
+ cout<<"Productive inflection literal safety and manual stem option passed"<<endl;
  // Official documented tool names are exact literals, not suggestions
  // and not unconditionally mapped to a neighbouring English token.
  for(const auto& word:vector<string>{"clangd","dsymutil","filecheck","tblgen","bugpoint"}){

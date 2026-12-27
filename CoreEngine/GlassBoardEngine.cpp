@@ -704,6 +704,43 @@ std::vector<Candidate> Engine::suggest_impl(const std::string& token,const std::
         if((proposed=="nigger" || proposed=="nigga" || proposed=="niggaz" || proposed=="niggerhead") &&
            proposed!=to_lower_ascii(token))item.auto_apply=false;
     }
+    // Productive inflection safety: a compact ranked lexicon can lack
+    // regular forms of an ordinary known stem. Keep the raw literal and
+    // leave the stem as an explicit manual choice. No new lexicon terms.
+    if(!preserve && !results.empty() && results.front().auto_apply &&
+       token.size()>=5 && token.size()<=20 && !is_protected_token(token)) {
+        const auto& stem=results.front().word;
+        // Every protected form extends its stem. Reject other edits before
+        // probing the lexicon or constructing/comparing suffix candidates.
+        if(stem.size()>=4 && token.size()>stem.size() && token.size()<=stem.size()+4 &&
+           stem==to_lower_ascii(stem) && !lower_to_idx_.count(token) &&
+           !personal_words_.count(token) && !rejected_pairs_.count(token)){
+            const auto it=lower_to_idx_.find(stem);
+            if(it!=lower_to_idx_.end() && !lexicon_[it->second].is_proper){
+                auto end=[&](const char* suffix){size_t n=std::strlen(suffix);return stem.size()>=n && stem.compare(stem.size()-n,n,suffix)==0;};
+                auto extends=[&](size_t prefix,const char* suffix){const size_t n=std::strlen(suffix);return token.size()==prefix+n && token.compare(0,prefix,stem,0,prefix)==0 && token.compare(prefix,n,suffix)==0;};
+                const auto vowel=[](char c){return c=='a'||c=='e'||c=='i'||c=='o'||c=='u';};
+                const size_t n=stem.size();
+                const bool sibilant=end("s")||end("x")||end("z")||end("ch")||end("sh");
+                const bool consonantY=end("y") && n>=5 && !vowel(stem[n-2]);
+                const bool regularS=!sibilant && extends(n,"s");
+                const bool regularES=(sibilant||end("o")) && extends(n,"es");
+                const bool regularIES=consonantY && extends(n-1,"ies");
+                const bool regularED=extends(n,"ed") || (end("e")&&extends(n,"d")) || (consonantY&&extends(n-1,"ied"));
+                const bool regularING=extends(n,"ing") || (end("e")&&extends(n-1,"ing"));
+                const char last=stem.back(),middle=stem[n-2],preceding=stem[n-3];
+                const bool doubleFinal=!vowel(last)&&last!='w'&&last!='x'&&last!='y'&&vowel(middle)&&!vowel(preceding);
+                const bool regularDouble=doubleFinal && token.size()>n && token[n]==last && token.compare(0,n,stem)==0 &&
+                    ((token.size()==n+3&&token.compare(n+1,2,"ed")==0)||(token.size()==n+4&&token.compare(n+1,3,"ing")==0));
+                if(regularS||regularES||regularIES||regularED||regularING||regularDouble){
+                    for(auto& item:results)item.auto_apply=false;
+                    results.erase(std::remove_if(results.begin(),results.end(),[&](const auto& item){return item.word==token;}),results.end());
+                    results.insert(results.begin(),{token,10.f,false});
+                    if(results.size()>max_out)results.resize(max_out);
+                }
+            }
+        }
+    }
     if(!includeManual)return results;
     // A unique one-edit neighbour in the existing licensed protection
     // tables may be useful as a *manual* suggestion when the ranked engine
