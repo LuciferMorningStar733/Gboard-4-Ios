@@ -2666,9 +2666,13 @@ extension Integration {
         }
         // Explicit user review still takes precedence over the automatic guard.
         let reviewed=LocalProfile(defaults)
-        reviewed.value.rememberFix("dont","don't")
+        // Reviewed profile mappings accept alphabetic words only; a
+        // contraction is supported as a manual alternative above, not as
+        // a stored approved mapping.
+        reviewed.value.rememberFix("receivable","receivables")
+        XCTAssertEqual(reviewed.value.approvedFixes?["receivable"],"receivables")
         board.useTestDefaults(defaults)
-        start("sudo ");try type("dont");try tap("space")
-        XCTAssertEqual(doc.text,"sudo don't ")
+        start("sudo ");try type("receivable");try tap("space")
+        XCTAssertEqual(doc.text,"sudo receivables ")
     }
 }
