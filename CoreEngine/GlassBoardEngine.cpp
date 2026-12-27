@@ -2077,6 +2077,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             inspectSorted(attested_literals::entriesLong);
             inspectSorted(curated_literals::wiktionary);
             inspectSorted(curated_literals::llvm);
+            inspectSorted(curated_literals::identifiers);
             inspectSorted(dialect_literals::entries);
             if(bounded && best.size()>=6 && best.size()<=20 &&
                !lower_to_idx_.count(best) && !personal_words_.count(best) &&

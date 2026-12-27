@@ -1755,6 +1755,10 @@ final class SynapseLearningTests:XCTestCase {
         XCTAssertTrue(MixedWords.preserves("karunga",after:"main"))
         XCTAssertTrue(MixedWords.preserves("yaaar",after:"haan"))
         XCTAssertTrue(MixedWords.preserves("dekhunga",after:"kal"))
+        XCTAssertTrue(MixedWords.preserves("milta",after:"kal"))
+        XCTAssertTrue(MixedWords.preserves("dekhlo",after:"bhai"))
+        XCTAssertFalse(MixedWords.preserves("milta",after:"the"))
+        XCTAssertFalse(MixedWords.preserves("dekhlo",after:"please"))
         XCTAssertFalse(MixedWords.preserves("perfwct",after:"the"))
         XCTAssertFalse(MixedWords.preserves("perfwct",after:"bhai"))
     }

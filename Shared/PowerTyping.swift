@@ -59,6 +59,10 @@ enum MixedWords {
         let word=token.lowercased()
         if keep.contains(word) || roman.contains(word) {return true}
         guard (3...20).contains(word.count),roman.contains(previous.lowercased()) else {return false}
+        // Narrow contextual spellings, not unrestricted English literals.
+        // The transliterated Hindi word milta and joined conversational
+        // dekh + lo must not silently change after a known Roman-Hindi word.
+        if ["milta","dekhlo"].contains(word) {return true}
         if variants.contains(skeleton(word)) {return true}
         let endings=["unga","engi","enge","wala","wali","waale","raha","rahi","kya","rahe"]
         return endings.contains{word.count>$0.count+1 && word.hasSuffix($0)}

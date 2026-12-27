@@ -173,6 +173,42 @@ int main(){
   assert(timedPath(route,540)!="optimized");
   precise.clear_personal_words();
  }
+ // The exact-identifier table shares the same high-precision rescue
+ // lane as the existing attributed literal tables. Near-exact API name
+ // paths should not silently become a different ranked product name.
+ Engine identifiers;
+ assert(identifiers.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+ std::array<Point2D,26> identifierCenters{};
+ int row=0;
+ for(std::string keys:{"qwertyuiop","asdfghjkl","zxcvbnm"}){
+  float x=row==0?.058f:row==1?.107f:.205f;
+  for(char c:keys){identifierCenters[c-'a']={x,.409f+row*.162f};x+=.0982f;}
+  ++row;
+ }
+ identifiers.set_centers(identifierCenters);
+ auto identifierSwipe=[&](const std::string& word){
+  std::vector<Point2D> pts;
+  std::vector<double> times;
+  double t=0;
+  for(char c:word){
+   auto q=identifierCenters[c-'a'];
+   if(!pts.empty()){
+    const auto a=pts.back();
+    for(float f:{.1f,.25f,.45f,.65f,.83f}){
+     pts.push_back({a.x+(q.x-a.x)*f,a.y+(q.y-a.y)*f});times.push_back(t+90*f);
+    }
+    t+=90;
+   }
+   pts.push_back(q);times.push_back(t);
+  }
+  return identifiers.decode_swipe(pts,t,"please check",3,times.data(),.62f).at(0).word;
+ };
+ assert(identifierSwipe("openapi")=="openapi");
+ assert(identifierSwipe("openai")=="openai");
+ identifiers.record_rejection("openapi","reject_fixture");
+ assert(identifierSwipe("openapi")!="openapi");
+ identifiers.clear_personal_words();
+ std::cout<<"Source-backed exact identifier timed swipe and rejection passed\n";
  // Finite corrupt coordinates can still overflow length accumulation.
  // Reject the gesture before it produces non-finite candidate scores.
  const float tooLarge=std::numeric_limits<float>::max();

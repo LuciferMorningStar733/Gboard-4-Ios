@@ -26,6 +26,7 @@ final class ColdRankedFallbackTests: XCTestCase {
         profile.value.correct=true
         profile.value.learn=false
         profile.value.options.capitalize=false
+        profile.value.options.mixed=true
         let keys=LayoutSpec.loadBundled().keys(for:.letters)
         let doc=ColdRankedDocument(), board=KeyboardViewController()
         board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
@@ -44,7 +45,7 @@ final class ColdRankedFallbackTests: XCTestCase {
             try tap("space")
             XCTAssertEqual(doc.text,prefix+expected+" ",raw)
         }
-        let literalRows=[("cpu ","amd"),("apk ","abd"),("a ","thunk"),("cohort ","nad"),("please run ","bunx"),("we checked ","dkms"),("the new ","openapi")]
+        let literalRows=[("cpu ","amd"),("apk ","abd"),("a ","thunk"),("cohort ","nad"),("please run ","bunx"),("we checked ","dkms"),("the new ","openapi"),("kal ","milta"),("bhai ","dekhlo")]
         // Rapid callbacks without awaiting the engine: the pre-existing
         // cold Swift shortcut must never trample a ranked literal.
         for (prefix,raw) in literalRows {try type(raw,prefix:prefix,expected:raw)}
