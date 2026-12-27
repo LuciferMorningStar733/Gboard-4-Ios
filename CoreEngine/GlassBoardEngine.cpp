@@ -670,6 +670,41 @@ std::vector<Candidate> Engine::suggest(const std::string& token, const std::stri
         if(!ambiguous && !winner.empty() && !lower_to_idx_.count(winner))
             results.push_back({winner,0.f,false});
     }
+    // A single adjacent interior transposition is unusually strong
+    // mechanical evidence for a manual alternative. If the existing strip
+    // has spare capacity, include one exact attested spelling without
+    // suppressing any native ranked suggestion or forcing it at a boundary.
+    if (!preserve && mapped_index() && max_out>=2 && results.size()<max_out &&
+        token==lower && lower.size()>=8 && lower.size()<=18 &&
+        !is_protected_token(lower) && !lower_to_idx_.count(lower) &&
+        !personal_words_.count(lower) && !rejected_pairs_.count(lower) &&
+        std::none_of(results.begin(),results.end(),[](const auto& c){return c.auto_apply;})) {
+        std::string unique;
+        bool ambiguous=false;
+        for(size_t i=1;i+2<lower.size();++i) {
+            if(lower[i]==lower[i+1])continue;
+            auto swapped=lower;
+            std::swap(swapped[i],swapped[i+1]);
+            const bool exact=lower_to_idx_.count(swapped) ||
+                attested_literals::contains(swapped) || curated_literals::contains(swapped) ||
+                dialect_literals::contains(swapped) || personal_words_.count(swapped);
+            if(!exact || swapped==unique)continue;
+            if(!unique.empty()){ambiguous=true;break;}
+            unique=swapped;
+        }
+        if(!ambiguous && !unique.empty() && !lower_to_idx_.count(unique) &&
+           !personal_words_.count(unique) && !rejected_pairs_.count(unique) &&
+           std::none_of(results.begin(),results.end(),[&](const auto& c){
+               return to_lower_ascii(c.word)==unique; })) {
+            // Swift adds the original literal at position one before
+            // showing three buttons. Reserve the second native position
+            // so the exact mechanical alternative is actually visible;
+            // preserve the original leader and all existing native options.
+            const auto pos=std::min<size_t>(1,results.size());
+            const auto score=results.empty()?0.f:results.front().score-0.01f;
+            results.insert(results.begin()+pos,{unique,score,false});
+        }
+    }
     // Leave elongated spellings literal. Offer a manual one-character repair
     // only for an internal triple consonant whose shortened form is already
     // in the ranked dictionary. Never touch a learned or rejected token.

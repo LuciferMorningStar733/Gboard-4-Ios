@@ -349,5 +349,23 @@ int main(){
  auto literalTriple=manualEngine.suggest("bootstrappped","the",3);
  assert(literalTriple.size()==1 && literalTriple[0].word=="bootstrappped" && !literalTriple[0].auto_apply);
  cout<<"Repeated internal consonant manual repair and literal protection passed"<<endl;
+ // Interior swap in an existing exact literal may fill a spare manual slot,
+ // but must preserve existing ranked alternatives and the commit decision.
+ for(const auto& pair:vector<pair<string,string>>{{"exigenceis","exigencies"},{"pubilcizer","publicizer"},{"narctoise","narcotise"}}){
+   const auto choices=manualEngine.suggest(pair.first,"the",3);
+   assert(choices.size()>=2 && choices.size()<=3 &&
+      none_of(choices.begin(),choices.end(),[](const auto& c){return c.auto_apply;}));
+   assert(any_of(choices.begin(),choices.end(),[&](const auto& c){return c.word==pair.second;}));
+   const auto boundary=manualEngine.suggest(pair.first,"the",1);
+   assert(none_of(boundary.begin(),boundary.end(),[](const auto& c){return c.auto_apply;}));
+   manualEngine.record_rejection(pair.first,pair.second);
+   const auto rejected=manualEngine.suggest(pair.first,"the",3);
+   assert(none_of(rejected.begin(),rejected.end(),[&](const auto& c){return c.word==pair.second;}));
+ }
+ manualEngine.add_personal_word("liberlaized",true);
+ const auto pinnedSwap=manualEngine.suggest("liberlaized","the",3);
+ assert(!pinnedSwap.empty() && pinnedSwap.front().word=="liberlaized" && !pinnedSwap.front().auto_apply);
+ cout<<"Attested interior swap spare manual slot and boundary/rejection/pin guards passed"<<endl;
+
 
 }
