@@ -47,9 +47,24 @@ final class UnicodeEmojiLibrary: Sendable {
     private let searchRows:[SearchRow]
     /// Owned by the visible emoji drawer, not retained by the extension.
     /// Loading and index construction are performed off the main thread.
-    init(version:Int = UnicodeEmojiLibrary.supportedVersion) {
+    convenience init(version:Int = UnicodeEmojiLibrary.supportedVersion) {
+        // Synchronous construction is used by deterministic catalogue tests.
+        // The interactive drawer uses the cancellable factory below.
+        self.init(catalog:Self.loadCatalog(),version:version,shouldCancel:{false})!
+    }
+    static func loadForDrawer(version:Int = UnicodeEmojiLibrary.supportedVersion,
+                              shouldCancel:@Sendable ()->Bool)->UnicodeEmojiLibrary? {
+        guard !shouldCancel() else{return nil}
         let catalog=Self.loadCatalog()
+        return UnicodeEmojiLibrary(catalog:catalog,version:version,shouldCancel:shouldCancel)
+    }
+    private init?(catalog:Catalog,version:Int,shouldCancel:@Sendable ()->Bool) {
+        // JSONDecoder cannot be interrupted midway through its synchronous
+        // decode. A canceled drawer skips the subsequent index work and does
+        // not publish/retain a partial catalogue.
+        guard !shouldCancel() else{return nil}
         let available=catalog.entries.filter{$0.v<=version}
+        guard !shouldCancel() else{return nil}
         let dictionary=Dictionary(uniqueKeysWithValues:available.map{($0.e,$0)})
         let base=available.filter{row in
             guard let parent=row.b else {return true}
@@ -63,11 +78,16 @@ final class UnicodeEmojiLibrary: Sendable {
             guard !emojis.isEmpty else{return nil}
             return (name,icons[name] ?? "circle.grid.2x2",emojis)
         }
+        guard !shouldCancel() else{return nil}
         let baseSet=Set(base.map(\.e))
-        searchRows=available.map{entry in
+        var index=[SearchRow]();index.reserveCapacity(available.count)
+        for (offset,entry) in available.enumerated(){
+            if offset % 64 == 0 && shouldCancel(){return nil}
             let aliases=(Self.aliases[entry.e] ?? []).map{$0.lowercased()}
-            return SearchRow(emoji:entry.e,haystack:(entry.n+" "+entry.k+" "+aliases.joined(separator:" ")).lowercased(),base:baseSet.contains(entry.e),name:entry.n.lowercased(),aliases:aliases)
+            index.append(SearchRow(emoji:entry.e,haystack:(entry.n+" "+entry.k+" "+aliases.joined(separator:" ")).lowercased(),base:baseSet.contains(entry.e),name:entry.n.lowercased(),aliases:aliases))
         }
+        guard !shouldCancel() else{return nil}
+        searchRows=index
     }
     func available(upTo version:Int)->[Entry] {full.entries.filter{$0.v<=version}}
     func variants(for emoji:String)->[String] {

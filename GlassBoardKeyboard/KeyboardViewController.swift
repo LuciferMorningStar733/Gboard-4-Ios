@@ -214,12 +214,27 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         change(&metrics.value)
         metrics.schedule()
     }
+    private func sampleExtensionMemory() {
+        guard profile.value.options.diagnostics else{return}
+        let value=GBReadProcessMemory()
+        guard value.valid else{return}
+        let stage:ExtensionMemoryStage = activeDrawer == .none ? .typing : activeDrawer == .emojiAndGif ? .emojiGIF : .otherDrawer
+        #if targetEnvironment(simulator)
+        let simulated=true
+        #else
+        let simulated=false
+        #endif
+        metrics.recordExtensionMemory(stage,rss:UInt64(value.resident),footprint:UInt64(value.footprint),
+                                      osVersion:UIDevice.current.systemVersion,simulator:simulated)
+    }
     private func startMonitor() {
         monitor?.invalidate()
         guard profile.value.options.diagnostics else { return }
+        sampleExtensionMemory()
         var last=CACurrentMediaTime()
         monitor=Timer.scheduledTimer(withTimeInterval:0.25,repeats:true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
+            self.sampleExtensionMemory()
             let now=CACurrentMediaTime(), delay=now-last-0.25
             last=now
             if delay>0.15 {
@@ -791,6 +806,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         ])
         host.didMove(toParent: self)
         drawerHost = host
+        sampleExtensionMemory()
     }
 
     func applyReviewedFix(_ preview:GeminiFixPreview,opening:CursorStamp,remember:Bool) -> Bool {
@@ -813,6 +829,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             host.view.removeFromSuperview()
             host.removeFromParent()
             rebuildToolbar()
+            sampleExtensionMemory()
         }
     }
 

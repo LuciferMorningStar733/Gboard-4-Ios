@@ -218,9 +218,11 @@ struct KeyboardDrawerView: View {
         .task(id: mode == .emojiAndGif && !showGifTab) {
             guard mode == .emojiAndGif && !showGifTab else {emojiLibrary=nil;return}
             if emojiLibrary == nil {
-                let load=Task.detached(priority:.userInitiated){UnicodeEmojiLibrary()}
-                let snapshot=await load.value
-                guard !Task.isCancelled else{return}
+                let load=Task.detached(priority:.userInitiated){
+                    UnicodeEmojiLibrary.loadForDrawer(shouldCancel:{Task.isCancelled})
+                }
+                let snapshot=await withTaskCancellationHandler(operation:{await load.value},onCancel:{load.cancel()})
+                guard !Task.isCancelled,let snapshot else{return}
                 emojiLibrary=snapshot
             }
         }

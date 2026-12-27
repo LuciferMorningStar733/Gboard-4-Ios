@@ -248,11 +248,71 @@ struct InputLatencyCounts:Codable,Equatable {
         for (name,bucket) in other.stages { stages[name,default:LatencyBucket()].merge(bucket) }
     }
 }
+// Local extension-only process samples. No input text, identities, host app
+// names, exact timestamps or network requests. RSS and task physical footprint
+// are different metrics; maxima below are sampled, not guaranteed true peaks.
+enum ExtensionMemoryStage:String,CaseIterable {
+    case typing, emojiGIF, otherDrawer
+    var label:String {
+        switch self {
+        case .typing:return "Typing / drawer closed"
+        case .emojiGIF:return "Emoji / GIF drawer"
+        case .otherDrawer:return "Other drawer"
+        }
+    }
+}
+struct ExtensionMemoryBucket:Codable,Equatable {
+    var samples=0
+    var lastRSS:UInt64=0, lastFootprint:UInt64=0
+    var peakRSS:UInt64=0, peakFootprint:UInt64=0
+    private static let maxBytes:UInt64=8*1024*1024*1024
+    var valid:Bool {
+        (0...1_000_000).contains(samples) && lastRSS<=peakRSS && lastFootprint<=peakFootprint &&
+        peakRSS<=Self.maxBytes && peakFootprint<=Self.maxBytes &&
+        (samples>0 ? lastRSS>0 && lastFootprint>0 : peakRSS==0 && peakFootprint==0)
+    }
+    mutating func add(rss:UInt64,footprint:UInt64) {
+        guard rss>0,footprint>0,rss<=Self.maxBytes,footprint<=Self.maxBytes else{return}
+        if !valid || samples>=1_000_000 { self=ExtensionMemoryBucket() }
+        samples+=1
+        lastRSS=rss;lastFootprint=footprint
+        peakRSS=max(peakRSS,rss);peakFootprint=max(peakFootprint,footprint)
+    }
+    mutating func merge(_ other:Self) {
+        guard other.valid,other.samples>0 else{return}
+        if !valid || samples+other.samples>1_000_000 {self=other;return}
+        samples+=other.samples
+        lastRSS=other.lastRSS;lastFootprint=other.lastFootprint
+        peakRSS=max(peakRSS,other.peakRSS);peakFootprint=max(peakFootprint,other.peakFootprint)
+    }
+}
+struct ExtensionMemoryCounts:Codable,Equatable {
+    var osVersion:String
+    var simulator:Bool
+    var stages:[String:ExtensionMemoryBucket]=[:]
+    var valid:Bool {
+        !osVersion.isEmpty && osVersion.utf8.count<=32 &&
+        osVersion.utf8.allSatisfy { (48...57).contains($0) || $0==46 } &&
+        stages.count<=ExtensionMemoryStage.allCases.count &&
+        stages.allSatisfy { ExtensionMemoryStage(rawValue:$0.key) != nil && $0.value.valid }
+    }
+    mutating func add(_ stage:ExtensionMemoryStage,rss:UInt64,footprint:UInt64) {
+        guard valid else{return}
+        stages[stage.rawValue,default:ExtensionMemoryBucket()].add(rss:rss,footprint:footprint)
+    }
+    mutating func merge(_ other:Self) {
+        guard other.valid else{return}
+        if !valid || osVersion != other.osVersion || simulator != other.simulator {self=other;return}
+        for (name,bucket) in other.stages { stages[name,default:ExtensionMemoryBucket()].merge(bucket) }
+    }
+}
+
 struct LocalCounts:Codable {
     var routes:RouteCounts?
     // Optional for backward-compatible decoding of existing local diagnostics.
     var guardedRollovers:Int?
     var inputLatency:InputLatencyCounts?
+    var extensionMemory:ExtensionMemoryCounts?
     var taps=0, swipes=0, words=0, corrections=0, undos=0, stalls=0, launches=0
     var worst=0.0
     var keys:[String:TapCloud]=[:]
@@ -298,6 +358,14 @@ final class Metrics:ObservableObject {
     // Buffer timing samples for the existing periodic save so enabling
     // diagnostics doesn't publish a SwiftUI model change on every tap.
     private var pendingLatency=InputLatencyCounts()
+    private var pendingMemory:ExtensionMemoryCounts?
+    func recordExtensionMemory(_ stage:ExtensionMemoryStage,rss:UInt64,footprint:UInt64,osVersion:String,simulator:Bool) {
+        if pendingMemory?.osVersion != osVersion || pendingMemory?.simulator != simulator {
+            pendingMemory=ExtensionMemoryCounts(osVersion:osVersion,simulator:simulator)
+        }
+        pendingMemory?.add(stage,rss:rss,footprint:footprint)
+        schedule()
+    }
     func recordLatency(_ stage:InputLatencyStage,ms:Double) {
         pendingLatency.add(stage,ms:ms)
         schedule()
@@ -322,13 +390,25 @@ final class Metrics:ObservableObject {
             pendingLatency=InputLatencyCounts()
             value.inputLatency=merged
         }
+        if let memory=pendingMemory,memory.valid,!memory.stages.isEmpty {
+            var merged=value.extensionMemory ?? ExtensionMemoryCounts(osVersion:memory.osVersion,simulator:memory.simulator)
+            merged.merge(memory)
+            pendingMemory=nil
+            value.extensionMemory=merged
+        }
         UserDefaults.standard.set(try? JSONEncoder().encode(value),forKey:key)
     }
     func resetCounters(){
         pendingLatency=InputLatencyCounts()
+        pendingMemory=nil
         let keys=value.keys, letters=value.letters
         var reset=LocalCounts(); reset.keys=keys; reset.letters=letters
         value=reset;save()
+    }
+    func resetExtensionMemory(){
+        pendingMemory=nil
+        value.extensionMemory=nil
+        save()
     }
     func resetMap(){
         value.keys=[:]; value.letters=TapCloud(); save()
@@ -350,6 +430,7 @@ extension LocalCounts {
                   [r.neural,r.sparse,r.empty,r.fast,r.dense,r.protected,r.uncertain,r.attempted].allSatisfy({(0...r.total).contains($0)}) else {return nil}
         }
         guard value.inputLatency?.valid != false,
+              value.extensionMemory?.valid != false,
               value.guardedRollovers.map({(0...1_000_000).contains($0)}) != false else {return nil}
         let ids=Set(LayoutSpec.loadBundled().keys(for:.letters).map(\.id))
         guard Set(value.keys.keys).isSubset(of:ids) else {return nil}

@@ -129,7 +129,7 @@ struct Controls:View {
             case .data:
                 Toggle("Local typing statistics",isOn:opt.stats)
                 Toggle("Adaptive tap map",isOn:opt.adapt)
-                Toggle("Measure stalls, input timing and swipe routing",isOn:opt.diagnostics)
+                Toggle("Measure stalls, input timing, routing and memory",isOn:opt.diagnostics)
                 TapReport(profile:profile)
             }
         }.buttonStyle(.borderless)
@@ -209,6 +209,23 @@ struct TapReport:View {
                     Text("Immediate proxy context matches: \(latency.echoMatches)/\(latency.echoChecks)")
                 }
                 Text("Finger contact uses UIKit's touch timestamps. The other stages measure keyboard processing and proxy calls, not physical haptic onset or host text rendering. Context mismatches may also be caused by bounded or unavailable host text. Only aggregate timings are stored.").font(.caption)
+            }
+            Text("Keyboard extension memory").font(.headline)
+            if let memory=data.extensionMemory,memory.valid {
+                Text("iOS \(memory.osVersion) · \(memory.simulator ? "Simulator" : "Device")")
+                ForEach(ExtensionMemoryStage.allCases,id:\.self) { stage in
+                    if let sample=memory.stages[stage.rawValue],sample.samples>0 {
+                        Text("\(stage.label) · \(sample.samples) samples").font(.caption.bold())
+                        Text("RSS: \(Double(sample.lastRSS)/1048576, specifier: "%.1f") MiB last · \(Double(sample.peakRSS)/1048576, specifier: "%.1f") sampled max")
+                        Text("Physical footprint: \(Double(sample.lastFootprint)/1048576, specifier: "%.1f") MiB last · \(Double(sample.peakFootprint)/1048576, specifier: "%.1f") sampled max")
+                    }
+                }
+                Text("Samples only while keyboard diagnostics are on. A sampled maximum can miss a transient peak. Simulator memory is not a physical iPhone result. Only aggregate byte counts, stage, OS and sample count are stored.").font(.caption)
+            } else {
+                Text("Enable diagnostics in the keyboard and type or open its emoji/GIF drawer; no samples yet.").font(.caption)
+            }
+            if data.extensionMemory != nil {
+                Button("Reset memory samples"){ metrics.resetExtensionMemory() }
             }
             Button("Reset counters",role:.destructive){ metrics.resetCounters() }
         }.font(.subheadline)

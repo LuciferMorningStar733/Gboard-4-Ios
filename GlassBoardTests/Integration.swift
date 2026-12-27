@@ -232,6 +232,45 @@ final class Integration: XCTestCase {
         XCTAssertNil(LocalCounts.read(updated.export))
     }
 
+    func testExtensionMemorySamplingAggregatesAndRejectsMalformedImports() throws {
+        let mb:UInt64=1024*1024
+        var first=ExtensionMemoryCounts(osVersion:"26.2",simulator:true)
+        first.add(.typing,rss:18*mb,footprint:12*mb)
+        first.add(.emojiGIF,rss:26*mb,footprint:22*mb)
+        first.add(.emojiGIF,rss:0,footprint:0)  // failed task_info is not a sample
+        var second=ExtensionMemoryCounts(osVersion:"26.2",simulator:true)
+        second.add(.typing,rss:20*mb,footprint:13*mb)
+        second.add(.emojiGIF,rss:24*mb,footprint:19*mb)
+        first.merge(second)
+        XCTAssertTrue(first.valid)
+        let typing=try XCTUnwrap(first.stages[ExtensionMemoryStage.typing.rawValue])
+        XCTAssertEqual(typing.samples,2)
+        XCTAssertEqual(typing.lastRSS,20*mb)
+        XCTAssertEqual(typing.peakFootprint,13*mb)
+        let drawer=try XCTUnwrap(first.stages[ExtensionMemoryStage.emojiGIF.rawValue])
+        XCTAssertEqual(drawer.samples,2)
+        XCTAssertEqual(drawer.lastRSS,24*mb)
+        XCTAssertEqual(drawer.peakRSS,26*mb)
+        XCTAssertEqual(drawer.peakFootprint,22*mb)
+        let old=LocalCounts()
+        XCTAssertNil(try JSONDecoder().decode(LocalCounts.self,from:JSONEncoder().encode(old)).extensionMemory)
+        var data=old;data.extensionMemory=first
+        XCTAssertEqual(LocalCounts.read(data.export)?.extensionMemory,first)
+        var bad=first
+        bad.stages["not-an-extension-stage"]=ExtensionMemoryBucket()
+        data.extensionMemory=bad
+        XCTAssertNil(LocalCounts.read(data.export))
+        var invalid=drawer;invalid.lastRSS=invalid.peakRSS+1
+        bad=first;bad.stages[ExtensionMemoryStage.emojiGIF.rawValue]=invalid
+        data.extensionMemory=bad
+        XCTAssertNil(LocalCounts.read(data.export))
+        // Do not mix simulator and device/OS evidence in an imported report.
+        var device=ExtensionMemoryCounts(osVersion:"27.2.1",simulator:false)
+        device.add(.typing,rss:19*mb,footprint:14*mb)
+        first.merge(device)
+        XCTAssertEqual(first,device)
+    }
+
     @MainActor func testSupersededRankingDoesNotRunStaleMainCallback()async {
         let engine=OfflineEngineWrapper()
         _ = engine.suggestSync(token:"ready")

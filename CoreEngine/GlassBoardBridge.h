@@ -7,6 +7,9 @@
 #import <Foundation/Foundation.h>
 extern id _Nullable GBCurrentProxy(id _Nullable controller);
 extern size_t GBMemoryHeadroom(void);
+// A single task_info query sampled only from the keyboard extension.
+typedef struct { unsigned long long resident; unsigned long long footprint; bool valid; } GBProcessMemory;
+extern GBProcessMemory GBReadProcessMemory(void);
 typedef struct { unsigned char bytes[16]; bool valid; } GBDocumentIdentity;
 extern GBDocumentIdentity GBReadDocumentID(id _Nullable object);
 #endif

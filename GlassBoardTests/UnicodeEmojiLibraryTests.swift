@@ -27,6 +27,12 @@ final class UnicodeEmojiLibraryTests:XCTestCase {
             XCTAssertTrue(base.contains(row.e) || (row.b != nil && base.contains(row.b!)),row.n)
         }
     }
+    func testCancelledDrawerCatalogueDoesNotPublishPartialIndex() {
+        XCTAssertNil(UnicodeEmojiLibrary.loadForDrawer(version:170,shouldCancel:{true}))
+        let complete=UnicodeEmojiLibrary.loadForDrawer(version:170,shouldCancel:{false})
+        XCTAssertEqual(complete?.entries.count,3953)
+        XCTAssertTrue(complete?.search("chai").contains("☕") == true)
+    }
     func testCatalogueLifetimeIsDrawerScoped() {
         var library:UnicodeEmojiLibrary?=UnicodeEmojiLibrary(version:151)
         weak var reference=library
