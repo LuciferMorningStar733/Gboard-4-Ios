@@ -200,8 +200,17 @@ extracted, filtered, lowercased, sorted and used for exact protection.
 Source SHA-256 respectively
 8b10e3289fee9e585d33ee61e12007a9a60a3c71890527a2d7235c27810a7002
 c0aa3d79961ac2484d2ccba6abd6ca95483e65c537619daa0b256174db5e5bff.
-Selected LLVM snapshot TSV SHA-256:
+Original builtin/keyword snapshot TSV SHA-256:
 6d734c673c32c8adb7f7fce3ec3de6c90aad666021aa81bd313ab54a4e36895c.
+Additional factual alphabetic tool names (length 4–20, absent from existing
+ranked/literal data), selected systematically from LLVM 18.1.8 official command
+guide and Clang extra-tool toctrees, with no description text:
+https://github.com/llvm/llvm-project/blob/llvmorg-18.1.8/llvm/docs/CommandGuide/index.rst
+https://github.com/llvm/llvm-project/blob/llvmorg-18.1.8/clang-tools-extra/docs/index.rst
+Source Git blob IDs 0dbb5f40f10f00182695d38f50953acfa58d5ab9 and
+d5c00b89a1555eecf7e42d633649a592654d8ab7 respectively.
+Updated combined LLVM protection TSV SHA-256:
+37965644cd3a947949bb115c5f7b7dfbce48add4c6f1b4747c89c9b28e5e8847.
 LLVM contributors; Apache License 2.0 with LLVM Exceptions. Full upstream
 license follows. Neither table adds proposed corrections or modifies
 ranking weights, and both are static offline exact-membership lookups.
