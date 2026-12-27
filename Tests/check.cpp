@@ -366,6 +366,28 @@ int main(){
  const auto pinnedSwap=manualEngine.suggest("liberlaized","the",3);
  assert(!pinnedSwap.empty() && pinnedSwap.front().word=="liberlaized" && !pinnedSwap.front().auto_apply);
  cout<<"Attested interior swap spare manual slot and boundary/rejection/pin guards passed"<<endl;
+ // Exact source corroboration plus a unique interior mechanical edit,
+ // no competing exact lexical neighbour/split, and both ranking lanes.
+ // Frozen off-centre contacts from development #37; fresh holdouts separate.
+ Engine structural;
+ assert(structural.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+ struct StructuralRow{string context,raw,target;vector<Point2D> points;};
+ for(const auto& row:vector<StructuralRow>{
+     {"we found","depeding","depending",{{.32413134f,.591285288f},{.25413081f,.447170675f},{.919107914f,.415977865f},{.275259137f,.379674792f},{.271020532f,.543130934f},{.773073554f,.392985076f},{.666921437f,.741235971f},{.517258286f,.557491779f}}},
+     {"it needs","descides","decides",{{.308246702f,.571523666f},{.2615062f,.419672221f},{.17990312f,.610194445f},{.376578152f,.7379601f},{.77491504f,.430363715f},{.276385874f,.522822797f},{.270942658f,.394343346f},{.235935166f,.549438715f}}}
+ }){
+     auto choices=structural.suggest(row.raw,row.context,3,row.points);
+     assert(!choices.empty() && choices.front().word==row.target && choices.front().auto_apply);
+     structural.set_flags(false,true,false);
+     choices=structural.suggest(row.raw,row.context,3,row.points);
+     assert(none_of(choices.begin(),choices.end(),[](const auto& c){return c.auto_apply;}));
+     structural.set_flags(true,true,true);
+     structural.record_rejection(row.raw,row.target);
+     choices=structural.suggest(row.raw,row.context,3,row.points);
+     assert(none_of(choices.begin(),choices.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Unique source-backed interior structural repair and flag/rejection protections passed"<<endl;
+
 
 
 }
