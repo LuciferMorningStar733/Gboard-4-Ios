@@ -53,7 +53,11 @@ public final class OfflineEngineWrapper {
         guard mutationGate.try() else {return nil}
         defer {mutationGate.unlock()}
         guard preparation.wait(timeout:.now()) == .success else {return nil}
-        let first=rankReadOnly(token:token,prevWord:previous,maxOut:1,points:points).first
+        // Use exactly the same ranking width as the asynchronous worker.
+        // Some competing completions are only evaluated at width three;
+        // a width-one fallback can silently commit a word the warmed
+        // suggestion strip would correctly leave for explicit review.
+        let first=rankReadOnly(token:token,prevWord:previous,maxOut:3,points:points).first
         return first?.autoApply == true ? first : nil
     }
 

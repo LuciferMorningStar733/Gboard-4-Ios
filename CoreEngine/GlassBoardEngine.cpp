@@ -1435,6 +1435,74 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                 results.front().auto_apply=true;
         }
     }
+    // An independently listed typo may have harmless higher-edit
+    // completions in the strip. Require a unique exact interior motor
+    // edit (insertion, deletion or adjacent swap, not a substitution),
+    // ordinary ranked target and agreement in the spelling-only lane.
+    // Any competing exact one-edit explanation remains manual.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=8 && lower.size()<=12 && !results.empty() && !results.front().auto_apply) {
+        const auto listed=explicit_typos::target(lower);
+        const auto& target=results.front().word;
+        const auto id=lower_to_idx_.find(target);
+        auto exactOne=[&](const std::string& w,bool interiorMotorOnly) {
+            if(w.empty() || lower==w || w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos)return false;
+            if(interiorMotorOnly && (w.front()!=lower.front() || w.back()!=lower.back()))return false;
+            if(w.size()==lower.size()) {
+                size_t first=0,second=0,changes=0;
+                for(size_t i=0;i<lower.size();++i)if(lower[i]!=w[i]){
+                    if(changes==0)first=i; else if(changes==1)second=i;
+                    ++changes;
+                }
+                if(changes==1)return !interiorMotorOnly;
+                return changes==2 && second==first+1 &&
+                    lower[first]==w[second] && lower[second]==w[first] &&
+                    (!interiorMotorOnly || (first>0 && second+1<lower.size()));
+            }
+            if(w.size()+1!=lower.size() && lower.size()+1!=w.size())return false;
+            const auto& longer=w.size()>lower.size()?w:lower;
+            const auto& shorter=w.size()>lower.size()?lower:w;
+            for(size_t k=interiorMotorOnly?1:0;k<longer.size()-(interiorMotorOnly?1:0);++k)
+                if(longer.compare(0,k,shorter,0,k)==0 &&
+                   longer.compare(k+1,std::string::npos,shorter,k,std::string::npos)==0)return true;
+            return false;
+        };
+        auto competingSplit=[&](const std::string& w) {
+            if(w.find(' ')==std::string::npos)return false;
+            auto joined=w;joined.erase(std::remove(joined.begin(),joined.end(),' '),joined.end());
+            return joined==lower;
+        };
+        if(listed && target==listed && id!=lower_to_idx_.end() &&
+           !lexicon_[id->second].is_proper && lexicon_[id->second].log_freq>=3.5f &&
+           exactOne(target,true) &&
+           std::none_of(scored.begin(),scored.end(),[&](const Scored& other){
+               return other.lower!=target && (exactOne(other.lower,false)||competingSplit(other.lower)); })) {
+            auto spelling=suggest_internal(token,prev_word,3,{});
+            if(!spelling.empty() && spelling.front().word==target &&
+               std::none_of(spelling.begin()+1,spelling.end(),[&](const Candidate& alt){
+                   const auto w=to_lower_ascii(alt.word);
+                   return exactOne(w,false)||competingSplit(w); })) {
+                // Check the complete existing lexical universe, not just
+                // candidates retained by distance/scoring. Unranked words
+                // and names can be equally plausible mechanical edits.
+                bool ambiguous=false;
+                auto inspect=[&](const std::string& w){
+                    if(w!=target && w!=lower && (lower_to_idx_.count(w) ||
+                        personal_words_.count(w) || attested_literals::contains(w) ||
+                        curated_literals::contains(w) || dialect_literals::contains(w)))
+                        ambiguous=true;
+                };
+                for(size_t k=0;k<lower.size()&&!ambiguous;++k) {
+                    auto w=lower;w.erase(k,1);inspect(w);
+                    if(k+1<lower.size()){w=lower;std::swap(w[k],w[k+1]);inspect(w);}
+                    for(char c='a';c<='z'&&!ambiguous;++c){w=lower;w[k]=c;inspect(w);}
+                }
+                for(size_t k=0;k<=lower.size()&&!ambiguous;++k)
+                    for(char c='a';c<='z'&&!ambiguous;++c){auto w=lower;w.insert(k,1,c);inspect(w);}
+                if(!ambiguous)results.front().auto_apply=true;
+            }
+        }
+    }
     // Recover a missing technical spelling only for exact source pairs
     // whose one-edit target is uniquely attested against the full lexical
     // universe. Never compete with any existing ranked result. The
