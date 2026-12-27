@@ -572,6 +572,29 @@ int main(){
  }
  cout<<"Independent motor-edit rescue and user controls passed"<<endl;
 
+ // Numeric-only dual motor slip confidence, development cases only.
+ // No word-specific exception and no use of sealed regression outcomes.
+ struct DualSlip { const char* context; const char* raw; const char* target; vector<Point2D> points; };
+ for(const auto& row:vector<DualSlip>{
+    {"please send","spsedung","speeding",{{0.204361f,0.586379f},{0.950347f,0.456067f},{0.227796f,0.496777f},{0.240116f,0.429905f},{0.308786f,0.546523f},{0.674279f,0.409000f},{0.696817f,0.717524f},{0.512063f,0.530233f}}},
+    {"you can","xraele","cradle",{{0.341404f,0.733000f},{0.377278f,0.454743f},{0.104818f,0.622675f},{0.270782f,0.463050f},{0.901282f,0.543707f},{0.259537f,0.461745f}}},
+    {"please send","examunatioj","examination",{{0.241311f,0.397961f},{0.307110f,0.735114f},{0.110738f,0.520495f},{0.801505f,0.707829f},{0.686867f,0.409000f},{0.725841f,0.717405f},{0.127606f,0.538916f},{0.481035f,0.395750f},{0.751391f,0.444470f},{0.876976f,0.451284f},{0.696300f,0.619005f}}}
+ }) {
+   Engine motor;assert(motor.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   motor.set_flags(true,true,true);
+   auto out=motor.suggest(row.raw,row.context,3,row.points);
+   auto exact=motor.boundary_candidate(row.raw,row.context,row.points);
+   assert(!out.empty() && out.front().auto_apply && out.front().word==row.target);
+   assert(exact.size()==1 && exact.front().word==out.front().word && exact.front().score==out.front().score);
+   motor.set_flags(false,true,true);
+   assert(motor.boundary_candidate(row.raw,row.context,row.points).empty());
+   motor.set_flags(true,true,true);motor.add_personal_word(row.raw,true);
+   assert(motor.boundary_candidate(row.raw,row.context,row.points).empty());
+   motor.clear_personal_words();motor.record_rejection(row.raw,row.target);
+   const auto rejected=motor.boundary_candidate(row.raw,row.context,row.points);
+   assert(rejected.empty() || rejected.front().word!=row.target);
+ }
+ cout<<"Numeric-only two-slip confidence and user controls passed"<<endl;
  // Official documented tool names are exact literals, not suggestions
  // and not unconditionally mapped to a neighbouring English token.
  for(const auto& word:vector<string>{"clangd","dsymutil","filecheck","tblgen","bugpoint"}){

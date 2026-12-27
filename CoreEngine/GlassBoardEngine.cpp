@@ -19,6 +19,7 @@
 #include "CorpusRomanSwipe.hpp"
 #include "TechnicalRecovery.hpp"
 #include "AbsentLexicalRecovery.hpp"
+#include "MotorConfidence.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "Context12.hpp"
@@ -998,7 +999,25 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     bool valid=keep || lower_to_idx_.count(lower);
     if(valid && max_out==1)return {{token,10,false}};
     if(valid) results.push_back({token,10,false});
-    std::unordered_set<uint32_t> cand_ids;
+    // IDs are dense and bounded by the live lexicon. A lazy bitset avoids
+    // per-candidate hash-node allocation and duplicate probes. Preserve
+    // all candidates; score sorting below remains the tie-break authority.
+    struct CandidateIds {
+        size_t capacity;
+        std::vector<uint64_t> flags;
+        std::vector<uint32_t> order;
+        explicit CandidateIds(size_t n):capacity(n){}
+        bool count(uint32_t id) const {return id<capacity && !flags.empty() && (flags[id/64]&(uint64_t(1)<<(id%64)));}
+        void insert(uint32_t id){
+            if(id>=capacity)return;
+            if(flags.empty()){flags.resize((capacity+63)/64);order.reserve(128);}
+            auto& f=flags[id/64];const auto bit=uint64_t(1)<<(id%64);
+            if(!(f&bit)){f|=bit;order.push_back(id);}
+        }
+        size_t size() const{return order.size();}
+        auto begin() const{return order.begin();}
+        auto end() const{return order.end();}
+    } cand_ids(lexicon_.size());
     auto lookupDelete=[&](const std::string& key,const uint64_t *start,size_t count){
         if(!count)return;
         uint64_t prefix=uint64_t(fingerprint(key))<<32;
@@ -1054,11 +1073,16 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // may be skipped. Standard delete retrieval also supplies missing letters.
     const bool spatial = !valid && taps.size()==lower.size() && lower.size()>=3 &&
         std::all_of(taps.begin(),taps.end(),[](auto p){return p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1;});
+    // Compute the same float operations once for each physical contact,
+    // instead of repeating hash lookups for every beam and lexicon path.
+    std::array<std::array<float,26>,32> tapDistance;
+    if(spatial)for(size_t i=0;i<taps.size();++i)for(int c=0;c<26;++c){
+        const float dx=(taps[i].x-centers_[c].x)*10.f,dy=(taps[i].y-centers_[c].y)*6.1f;
+        tapDistance[i][c]=dx*dx+dy*dy;
+    }
     auto distance2 = [&](size_t i, char letter) {
-        auto k=key_centers_.find(letter);
-        if(k==key_centers_.end()) return 100.f;
-        float dx=(taps[i].x-k->second.x)*10.f, dy=(taps[i].y-k->second.y)*6.1f;
-        return dx*dx+dy*dy;
+        if(!spatial || i>=taps.size() || letter<'a' || letter>'z')return 100.f;
+        return tapDistance[i][letter-'a'];
     };
     if(spatial){
         struct Path { float cost; std::string prefix; bool skipped; };
@@ -1761,6 +1785,44 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             results.erase(std::remove_if(results.begin(),results.end(),[&](const auto& c){return to_lower_ascii(c.word)==listed;}),results.end());
             results.insert(results.begin(),{listed,0.f,apply});
             if(results.size()>max_out)results.resize(max_out);
+        }
+    }
+    // Independent two-slip rescue. The frozen numeric abstention classifier
+    // never changes an existing automatic decision, accepts no new words,
+    // and only considers two physically coherent adjacent-key substitutions.
+    // Early mechanical guards avoid paying model/alternative costs for the
+    // large majority of boundary calls.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=3 && lower.size()<=12 && !results.empty() && !results.front().auto_apply &&
+       !scored.empty() && results.front().word==scored.front().lower &&
+       scored.front().lower!=lower && scored.front().lower.size()==lower.size() &&
+       !attested_literals::contains(lower) && !curated_literals::contains(lower) && !dialect_literals::contains(lower)){
+        const auto& w=scored.front().lower;
+        size_t first=0,last=0;int diff=0;float maxdelta=0.f,avgdelta=0.f,avgraw=0.f;
+        for(size_t k=0;k<w.size();++k)if(w[k]!=lower[k]){
+            if(!diff)first=k;
+            last=k;++diff;
+            if(diff>2)break;
+            const float d=distance2(k,w[k])-distance2(k,lower[k]);
+            maxdelta=std::max(maxdelta,d);avgdelta+=d;avgraw+=distance2(k,lower[k]);
+        }
+        if(diff==2 && !(last==first+1 && lower[first]==w[last] && lower[last]==w[first]) &&
+           key_sub_cost(lower[first],w[first])<=0.62f && key_sub_cost(lower[last],w[last])<=0.62f &&
+           maxdelta<=0.45f && avgdelta/2<=0.45f){
+            auto id=lower_to_idx_.find(w);
+            if(id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper){
+                const auto& entry=lexicon_[id->second];
+                auto lead=scored.size()>1?scored[0].score-scored[1].score:4.f;
+                int close=0,similar=0;float competing=0.f;
+                for(size_t i=1;i<scored.size();++i){
+                    const auto& c=scored[i];if(c.dist<=0.88f){++close;competing=std::max(competing,c.score);}
+                    if(c.dist<=1.05f && c.score>=scored[0].score-1.5f)++similar;
+                }
+                const float features[]={4.f,float(lower.size()),entry.log_freq,scored[0].score,lead,scored[0].dist,
+                    maxdelta,avgdelta/2,avgraw/2,float(first==0||last+1>=lower.size()),float(close),float(similar),
+                    float(everyday_.count(w)),contextual(w),float(scored[0].score-competing)};
+                if(motor_confidence::approve(features))results.front().auto_apply=true;
+            }
         }
     }
     return results;

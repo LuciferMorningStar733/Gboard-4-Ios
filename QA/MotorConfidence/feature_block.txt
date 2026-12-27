@@ -1,0 +1,42 @@
+    // Generic abstention calibration: a candidate already ranked by the
+    // baseline, not a new spelling pair or vocabulary entry. Features are
+    // strictly mechanical, geometric and aggregate lexical confidence.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=3 && lower.size()<=12 && !results.empty() && !results.front().auto_apply &&
+       !scored.empty() && results.front().word==scored.front().lower &&
+       scored.front().lower!=lower && !attested_literals::contains(lower) &&
+       !curated_literals::contains(lower) && !dialect_literals::contains(lower)){
+        const auto& w=scored.front().lower;
+        auto id=lower_to_idx_.find(w);
+        if(id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper){
+            const auto& entry=lexicon_[id->second];
+            int kind=-1;float maxdelta=0.f, avgdelta=0.f, avgraw=0.f;int diff=0;size_t first=0,last=0;
+            if(w.size()==lower.size()){
+                for(size_t k=0;k<w.size();++k)if(w[k]!=lower[k]){
+                    if(!diff)first=k;last=k;++diff;
+                    const float d=distance2(k,w[k])-distance2(k,lower[k]);
+                    maxdelta=std::max(maxdelta,d);avgdelta+=d;avgraw+=distance2(k,lower[k]);
+                }
+                if(diff==1 && key_sub_cost(lower[first],w[first])<=0.62f)kind=0;
+                if(diff==2 && last==first+1 && lower[first]==w[last] && lower[last]==w[first])kind=3;
+                else if(diff==2 && key_sub_cost(lower[first],w[first])<=0.62f && key_sub_cost(lower[last],w[last])<=0.62f)kind=4;
+                if(diff){avgdelta/=diff;avgraw/=diff;}
+            }else if(w.size()==lower.size()+1 && lower.size()>=4){
+                for(size_t k=1;k+1<w.size();++k)if(w.compare(0,k,lower,0,k)==0 && w.compare(k+1,std::string::npos,lower,k,std::string::npos)==0){kind=1;first=k;last=k;break;}
+            }else if(lower.size()==w.size()+1 && lower.size()>=5){
+                for(size_t k=1;k+1<lower.size();++k)if((lower[k]==lower[k-1]||lower[k]==lower[k+1]) && lower.compare(0,k,w,0,k)==0 && lower.compare(k+1,std::string::npos,w,k,std::string::npos)==0){kind=2;first=k;last=k;break;}
+            }
+            if(kind>=0){
+                auto lead=scored.size()>1?scored[0].score-scored[1].score:4.f;
+                int close=0,similar=0;float competing=0.f;
+                for(size_t i=1;i<scored.size();++i){
+                    const auto& c=scored[i];if(c.dist<=0.88f){++close;competing=std::max(competing,c.score);}
+                    if(c.dist<=1.05f && c.score>=scored[0].score-1.5f)++similar;
+                }
+                const float features[]={float(kind),float(lower.size()),entry.log_freq,scored[0].score,lead,scored[0].dist,
+                    maxdelta,avgdelta,avgraw,float(first==0||last+1>=lower.size()),float(close),float(similar),
+                    float(everyday_.count(w)),contextual(w),float(scored[0].score-competing)};
+                MOTOR_DECISION
+            }
+        }
+    }
