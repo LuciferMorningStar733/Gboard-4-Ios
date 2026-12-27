@@ -1,0 +1,7 @@
+# Beta 42: technical literal protection and billing vocabulary
+
+Reconstructed on the verified Beta41 commit following the interruption; this is a newly tested candidate, not a claim of recovered identical old files. Exact spelling protection for 20 alphabetic systemd and Rust tools, backed by official documentation. Add only invoice and invoices from the already attributed FrequencyWords source, preserving the existing rank scaling. No new global correction threshold or swipe-policy change.
+
+Native comparison: same mapped index format regenerated independently from each version, no learning, direct and centred geometry. Existing 226 eligible alphabetic lower-case rows from the Beta41 hosted probe (452 decisions): 419 to 424 correct, 5 wins, zero losses/new wrong. Newly generated 6,429 cases (12,858 decisions) use 1,600 randomly selected lexicon words, synthetic internal deletion/duplication/transposition errors, independent contexts, exact tool spellings and billing controls. 10,227 to 10,253 correct (+26, no correct losses or new wrong replacements). No suggest/boundary differences in either mapped-index build. These are native synthetic diagnoses, not fresh iPhone or Gboard accuracy. All eight native suites passed. Hosted iPhone controller cold/warm regression added; full CI and IPA publishing still required.
+
+Source of billing counts and official tool facts: Shared/NOTICE.md and Tests/curated_identifiers.tsv. Generated mapped index is produced by CI, not checked in.

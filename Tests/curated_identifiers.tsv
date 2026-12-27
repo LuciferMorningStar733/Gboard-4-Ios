@@ -15,3 +15,23 @@ tameer	https://www.jmi.ac.in/upload/menuupload/fet_ci_magzine18.pdf	Urdu roman t
 povs	https://helpx.adobe.com/in_hi/medium/using/control-panel.html	plural POV term spelling
 fikr	https://www.rekhtadictionary.com/meaning-of-fikr	Urdu roman lexical spelling
 biryaani	https://cbfcindia.gov.in/cbfcAdmin/search-result.php?recid=Q0EwNzE5MTIyMDI1MDAwNDQ%3D	roman Indian term spelling in certified title
+systemd	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+systemctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+journalctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+loginctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+hostnamectl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+timedatectl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+localectl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+bootctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+networkctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+resolvectl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+coredumpctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+machinectl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+homectl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+userdbctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+busctl	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+udevadm	https://www.freedesktop.org/software/systemd/man/latest/index.html	official command spelling
+rustc	https://doc.rust-lang.org/book/ch01-01-installation.html	official Rust tool spelling
+rustdoc	https://doc.rust-lang.org/book/ch01-01-installation.html	official Rust tool spelling
+rustfmt	https://doc.rust-lang.org/book/ch01-01-installation.html	official Rust tool spelling
+rustup	https://doc.rust-lang.org/book/ch01-01-installation.html	official Rust tool spelling
