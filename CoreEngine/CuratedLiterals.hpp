@@ -8265,9 +8265,11 @@ inline constexpr char llvm[][21]={
     "wmemmove",
 };
 inline constexpr char identifiers[][21]={
+    "biryaani",
     "bunx",
     "deccani",
     "dkms",
+    "fikr",
     "hematomas",
     "mogger",
     "npcs",
@@ -8275,6 +8277,7 @@ inline constexpr char identifiers[][21]={
     "oesophageal",
     "openapi",
     "opencl",
+    "povs",
     "rasterisation",
     "shader",
     "tameer",

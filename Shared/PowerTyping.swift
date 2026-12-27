@@ -58,6 +58,10 @@ enum MixedWords {
     static func preserves(_ token:String,after previous:String)->Bool {
         let word=token.lowercased()
         if keep.contains(word) || roman.contains(word) {return true}
+        // Conversational emphasis of the documented Hindi/Urdu interjection
+        // are/arey is not an English typo in a local conversation. Do not
+        // globally exempt it or treat the English word "are" as Roman context.
+        if word=="arree",previous.lowercased()=="arey" {return true}
         guard (3...20).contains(word.count),roman.contains(previous.lowercased()) else {return false}
         // Narrow contextual spellings, not unrestricted English literals.
         // The transliterated Hindi word milta and joined conversational

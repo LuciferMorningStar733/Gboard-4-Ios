@@ -418,6 +418,54 @@ int main(){
    assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Seven-letter source-backed structural repair, flags, pin and rejection passed"<<endl;
+ // Corroborate actual ranked dialogue words, not just the seed TSV:
+ // exact source, unique full lexical neighbour and existing strict gate.
+ for(const auto& row:vector<StructuralRow>{
+     {"a new","conains","contains",{{0.403109014f,0.790020347f},{0.821418464f,0.373898685f},{0.672058761f,0.790434361f},{0.079110719f,0.603199720f},{0.701597333f,0.405977607f},{0.708707035f,0.725445151f},{0.186721906f,0.579814136f}}},
+     {"we checked","prjects","projects",{{0.921365023f,0.463359565f},{0.344067454f,0.430647135f},{0.692633688f,0.572345495f},{0.262805730f,0.466189951f},{0.386857778f,0.789697230f},{0.448672414f,0.435629040f},{0.212154284f,0.585006416f}}},
+     {"a new","reliabe","reliable",{{0.341254711f,0.372033536f},{0.227489904f,0.364869565f},{0.928208530f,0.612785161f},{0.743923664f,0.421353847f},{0.129584000f,0.560794234f},{0.579426646f,0.672051132f},{0.245579168f,0.358666688f}}}
+ }){
+   Engine e8;assert(e8.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   e8.set_centers(shortCenters);e8.set_flags(true,true,false);
+   auto a=e8.suggest(row.raw,row.context,3,row.points);
+   auto fast=e8.boundary_candidate(row.raw,row.context,row.points);
+   assert(!a.empty()&&a.front().word==row.target&&a.front().auto_apply);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().auto_apply);
+   e8.set_flags(false,true,false);a=e8.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+   e8.set_flags(true,true,true);e8.add_personal_word(row.raw,true);
+   a=e8.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   e8.clear_personal_words();e8.record_rejection(row.raw,row.target);
+   a=e8.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Exact ranked dialogue corroboration and user controls passed"<<endl;
+ // Exact historical long-word contact regressions; source corroboration
+ // only activates when both ranking lanes agree and retain user control.
+ std::array<Point2D,26> longCenters={{{0.1067f,0.571f},{0.5998f,0.733f},{0.4002f,0.733f},{0.3033f,0.571f},{0.2543f,0.409f},{0.4017f,0.571f},{0.5f,0.571f},{0.5983f,0.571f},{0.7457f,0.409f},{0.6967f,0.571f},{0.795f,0.571f},{0.8933f,0.571f},{0.7993f,0.733f},{0.6995f,0.733f},{0.844f,0.409f},{0.9424f,0.409f},{0.0576f,0.409f},{0.3526f,0.409f},{0.205f,0.571f},{0.4509f,0.409f},{0.6474f,0.409f},{0.5f,0.733f},{0.156f,0.409f},{0.3005f,0.733f},{0.5491f,0.409f},{0.2007f,0.733f}}};
+ for(const auto& row:vector<StructuralRow>{
+     {"a careful","consciencious","conscientious",{{0.364119850f,0.677265664f},{0.867590904f,0.466704976f},{0.711874813f,0.756566536f},{0.229602886f,0.574605112f},{0.366499334f,0.740917336f},{0.720965116f,0.439208752f},{0.261310539f,0.425912728f},{0.683119597f,0.718695472f},{0.393867139f,0.721732576f},{0.734531536f,0.458126896f},{0.819301782f,0.459529528f},{0.619049849f,0.461952256f},{0.198429453f,0.519392416f}}},
+     {"the","correspondance","correspondence",{{0.421816762f,0.691512232f},{0.849653897f,0.442187896f},{0.330424403f,0.436925128f},{0.359031216f,0.450835528f},{0.233473712f,0.395530096f},{0.178307152f,0.570501544f},{0.957176398f,0.368103424f},{0.859517051f,0.374108080f},{0.728038899f,0.765411232f},{0.282019054f,0.515114968f},{0.131742878f,0.522464296f},{0.671736858f,0.744070360f},{0.436489008f,0.758131456f},{0.235952334f,0.435093592f}}}
+ }){
+   Engine e9;assert(e9.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   e9.set_centers(longCenters);e9.set_flags(true,true,false);
+   auto a=e9.suggest(row.raw,row.context,3,row.points);
+   auto fast=e9.boundary_candidate(row.raw,row.context,row.points);
+   assert(a.size()==1&&a.front().word==row.target&&a.front().auto_apply);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().auto_apply);
+   auto manual=e9.suggest(row.raw,row.context,3);
+   assert(manual.size()==1&&manual.front().word==row.target&&!manual.front().auto_apply);
+   e9.set_flags(false,true,false);a=e9.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+   e9.set_flags(true,true,true);e9.add_personal_word(row.raw,true);
+   a=e9.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   e9.clear_personal_words();e9.record_rejection(row.raw,row.target);
+   a=e9.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Exact long ranked source corroboration and user controls passed"<<endl;
  // Source-attested ordinary absent targets, no ranked competitor;
  // no-contact path stays manual and the user retains final control.
  for(const auto& row:vector<StructuralRow>{
@@ -470,7 +518,7 @@ int main(){
  cout<<"Official CLI and schema identifier protections passed"<<endl;
  // Authoritatively attested valid spellings stay literal, including
  // clinical variants, graphics terminology and conversational terms.
- for(const auto* token:{"opencl","wgsl","shader","hematomas","oesophageal","oedematous","rasterisation","mogger","npcs","deccani","tameer"}) {
+ for(const auto* token:{"opencl","wgsl","shader","hematomas","oesophageal","oedematous","rasterisation","mogger","npcs","deccani","tameer","povs","fikr","biryaani"}) {
    assert(gb_engine_is_attested_literal(token));
    const auto a=structural.suggest(token,"the",3);
    assert(!a.empty()&&a.front().word==token&&!a.front().auto_apply);

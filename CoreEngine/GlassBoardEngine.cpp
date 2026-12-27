@@ -11,6 +11,8 @@
 #include "DialectLiterals.hpp"
 #include "ExplicitTypos.hpp"
 #include "ShortExplicitTypos.hpp"
+#include "RankedDialogueRecovery.hpp"
+#include "LongRankedRecovery.hpp"
 #include "TechnicalRecovery.hpp"
 #include "AbsentLexicalRecovery.hpp"
 #include "SwipeModel.hpp"
@@ -1467,7 +1469,8 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // Any competing exact one-edit explanation remains manual.
     if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
        lower.size()>=7 && lower.size()<=12 && !results.empty() && !results.front().auto_apply) {
-        const auto listed=lower.size()==7?short_explicit_typos::target(lower):explicit_typos::target(lower);
+        const auto primary=lower.size()==7?short_explicit_typos::target(lower):explicit_typos::target(lower);
+        const auto listed=primary?primary:ranked_dialogue_recovery::target(lower);
         const auto& target=results.front().word;
         const auto id=lower_to_idx_.find(target);
         auto exactOne=[&](const std::string& w,bool interiorMotorOnly) {
@@ -1525,6 +1528,33 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                 for(size_t k=0;k<=lower.size()&&!ambiguous;++k)
                     for(char c='a';c<='z'&&!ambiguous;++c){auto w=lower;w.insert(k,1,c);inspect(w);}
                 if(!ambiguous)results.front().auto_apply=true;
+            }
+        }
+    }
+    // Long exact source pairs with a uniquely corroborated ranked target.
+    // Do not lower the ordinary ranking confidence or change known literals.
+    if(spatial && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=13 && lower.size()<=20 && !results.empty() && !results.front().auto_apply){
+        const auto listed=long_ranked_recovery::target(lower);
+        const auto id=listed?lower_to_idx_.find(listed):lower_to_idx_.end();
+        if(listed && results.front().word==listed && id!=lower_to_idx_.end() && !lexicon_[id->second].is_proper){
+            // Verify every live one-edit neighbour; static generation already
+            // excludes competing known full dictionary and geographic spellings.
+            bool conflict=false;
+            auto inspect=[&](const std::string& w){
+                if(w!=listed && w!=lower && (lower_to_idx_.count(w)||personal_words_.count(w)||attested_literals::contains(w)||curated_literals::contains(w)||dialect_literals::contains(w)))conflict=true;
+            };
+            for(size_t k=0;k<lower.size()&&!conflict;++k){
+                auto w=lower;w.erase(k,1);inspect(w);
+                if(k+1<lower.size()){w=lower;std::swap(w[k],w[k+1]);inspect(w);}
+                for(char c='a';c<='z'&&!conflict;++c){w=lower;w[k]=c;inspect(w);}
+            }
+            for(size_t k=0;k<=lower.size()&&!conflict;++k)
+                for(char c='a';c<='z'&&!conflict;++c){auto w=lower;w.insert(k,1,c);inspect(w);}
+            auto splitExact=[&](const std::string& w){if(w.find(' ')==std::string::npos)return false;auto joined=w;joined.erase(std::remove(joined.begin(),joined.end(),' '),joined.end());return joined==lower;};
+            if(!conflict && std::none_of(scored.begin(),scored.end(),[&](const Scored& c){return splitExact(c.lower);})){
+                const auto spelling=suggest_internal(token,prev_word,3,{});
+                if(spelling.size()==1 && spelling.front().word==listed && results.size()==1)results.front().auto_apply=true;
             }
         }
     }
