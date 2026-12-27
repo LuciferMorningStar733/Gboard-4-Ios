@@ -1,7 +1,7 @@
-name: Gboard sole English India calibration diagnostic
+name: Gboard en-IN online language initialization diagnostic
 on:
   push:
-    branches: ['qa/gboard-en-in-single41']
+    branches: ['qa/gboard-en-in-online43']
 permissions:
   contents: read
 jobs:
@@ -78,15 +78,15 @@ jobs:
             adb push qa-gboard/build/gboard-motion-driver.jar /data/local/tmp/gboard-motion-driver.jar
             adb shell wm size 1080x1920
             adb shell wm density 420
-            # Stock offline en-IN UI selection and exact calibration only; no matched corpus.
-            adb shell svc wifi disable
-            adb shell svc data disable
-            LOCALE_TARGET=en-IN GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/calibration_en_in_single.py
+            # Stock en-IN UI selection with network available, synthetic calibration only; no matched corpus.
+            adb shell svc wifi enable
+            adb shell svc data enable
+            GBENCH_KEEP_RADIOS=1 LOCALE_TARGET=en-IN GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/calibration_en_in_online.py
       - name: Export evidence even if blocked
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gboard-API37-en-IN-single41-${{ matrix.mode }}
+          name: Gboard-API37-en-IN-online43-${{ matrix.mode }}
           path: |
             qa-gboard/**/*.json
             qa-gboard/**/*.txt
