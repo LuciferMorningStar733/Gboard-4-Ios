@@ -1,12 +1,12 @@
-name: Synapse fresh repeated-consonant interaction QA
+name: Synapse isolated Intel repeated-consonant QA
 on:
   push:
-    branches: ['qa/synapse-fresh-repeated-consonant27']
+    branches: ['qa/synapse-repeated-consonant27-intel-preflight']
 permissions:
   contents: read
 jobs:
   hosted:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -15,6 +15,18 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '26.3'
+      - name: Intel simulator preflight (correctness only)
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun simctl list runtimes
+          test "$(uname -m)" = x86_64
+          mkdir -p build
+          python3 Tests/simulator.py > build/udid
+          UDID=$(cat build/udid)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl list devices booted
       - name: Generate exact project and mapped index
         run: |
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -23,8 +35,5 @@ jobs:
           mkdir -p build
       - name: New 40-case timed interaction gate and full regression
         run: |
-          python3 Tests/simulator.py > build/udid
           UDID=$(cat build/udid)
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
           xcodebuild test -project GlassBoard.xcodeproj -scheme GlassBoard -destination "platform=iOS Simulator,id=$UDID" -resultBundlePath build/Simulator.xcresult -parallel-testing-enabled NO
