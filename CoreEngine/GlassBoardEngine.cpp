@@ -12,6 +12,7 @@
 #include "ExplicitTypos.hpp"
 #include "ShortExplicitTypos.hpp"
 #include "TechnicalRecovery.hpp"
+#include "AbsentLexicalRecovery.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "Context12.hpp"
@@ -1532,9 +1533,36 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // universe. Never compete with any existing ranked result. The
     // no-contact path is suggestion-only; the contact path requires that
     // the full-width independent spelling search has no other candidate.
-    if(!valid && !keep && token==lower && results.empty() && scored.empty()) {
-        const auto listed=technical_recovery::target(lower);
-        if(listed && !lower_to_idx_.count(listed) && curated_literals::contains(listed)) {
+    if(!valid && !keep && token==lower) {
+        const auto technical=(results.empty()&&scored.empty())?technical_recovery::target(lower):nullptr;
+        const auto lexical=technical?nullptr:absent_lexical_recovery::target(lower);
+        const auto listed=technical?technical:lexical;
+        auto exactCompetitor=[&](const std::string& w){
+            if(w==lower || (listed&&w==listed))return false;
+            if(w.find(' ')!=std::string::npos){auto joined=w;joined.erase(std::remove(joined.begin(),joined.end(),' '),joined.end());return joined==lower;}
+            if(w.size()==lower.size()){
+                for(size_t k=0;k<lower.size();++k){auto a=lower;a[k]=w[k];if(a==w)return true;if(k+1<a.size()){a=lower;std::swap(a[k],a[k+1]);if(a==w)return true;}}
+            }else if(w.size()+1==lower.size() || w.size()==lower.size()+1){
+                const auto& longer=w.size()>lower.size()?w:lower;const auto& shorter=w.size()>lower.size()?lower:w;
+                for(size_t k=0;k<longer.size();++k)if(longer.substr(0,k)+longer.substr(k+1)==shorter)return true;
+            }
+            return false;
+        };
+        const bool existingConflict=lexical && (std::any_of(results.begin(),results.end(),[&](const auto& c){return c.auto_apply||exactCompetitor(to_lower_ascii(c.word));}) ||
+            std::any_of(scored.begin(),scored.end(),[&](const auto& c){return exactCompetitor(c.lower);}));
+        bool personalConflict=false;
+        if(lexical && !personal_words_.empty()){
+            auto test=[&](const std::string& w){if(w!=listed && w!=lower && personal_words_.count(w))personalConflict=true;};
+            for(size_t k=0;k<lower.size()&&!personalConflict;++k){
+                auto w=lower;w.erase(k,1);test(w);
+                if(k+1<lower.size()){w=lower;std::swap(w[k],w[k+1]);test(w);}
+                for(char c='a';c<='z'&&!personalConflict;++c){w=lower;w[k]=c;test(w);}
+            }
+            for(size_t k=0;k<=lower.size()&&!personalConflict;++k)
+                for(char c='a';c<='z'&&!personalConflict;++c){auto w=lower;w.insert(k,1,c);test(w);}
+        }
+        if(listed && !personalConflict && !existingConflict && !lower_to_idx_.count(listed) &&
+           (technical?curated_literals::contains(listed):(attested_literals::contains(listed)||curated_literals::contains(listed)||dialect_literals::contains(listed)))) {
             if(max_out<3 && spatial) {
                 auto full=suggest_internal(token,prev_word,3,taps);
                 if(full.size()>max_out)full.resize(max_out);
@@ -1543,9 +1571,12 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             bool apply=false;
             if(spatial && autocorrect_enabled_ && max_out>=3) {
                 auto spelling=suggest_internal(token,prev_word,3,{});
-                apply=spelling.size()==1 && spelling.front().word==listed;
+                apply=!spelling.empty() && spelling.front().word==listed && !spelling.front().auto_apply &&
+                      (technical?spelling.size()==1:std::none_of(spelling.begin()+1,spelling.end(),[&](const auto& c){return c.auto_apply||exactCompetitor(to_lower_ascii(c.word));}));
             }
-            results.push_back({listed,0.f,apply});
+            results.erase(std::remove_if(results.begin(),results.end(),[&](const auto& c){return to_lower_ascii(c.word)==listed;}),results.end());
+            results.insert(results.begin(),{listed,0.f,apply});
+            if(results.size()>max_out)results.resize(max_out);
         }
     }
     return results;

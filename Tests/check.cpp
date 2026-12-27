@@ -418,6 +418,37 @@ int main(){
    assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
  }
  cout<<"Seven-letter source-backed structural repair, flags, pin and rejection passed"<<endl;
+ // Source-attested ordinary absent targets, no ranked competitor;
+ // no-contact path stays manual and the user retains final control.
+ for(const auto& row:vector<StructuralRow>{
+     {"please check","excecutable","executable",{{0.258562356f,0.428364277f},{0.320335895f,0.743400991f},{0.416420490f,0.733861566f},{0.277452320f,0.381887823f},{0.407136679f,0.746676624f},{0.665939450f,0.426939458f},{0.438437939f,0.385656506f},{0.121189199f,0.583623827f},{0.608025372f,0.721169651f},{0.915024042f,0.572379231f},{0.274072766f,0.397220731f}}},
+     {"please check","unavaialbility","unavailability",{{0.650194526f,0.407688439f},{0.657242060f,0.697626889f},{0.121088527f,0.594428360f},{0.523516774f,0.785474896f},{0.092124604f,0.574134946f},{0.775750995f,0.418485522f},{0.107035793f,0.571236730f},{0.871272206f,0.609708786f},{0.596102238f,0.737324834f},{0.755630016f,0.438900322f},{0.869833648f,0.635500252f},{0.746022642f,0.434814692f},{0.452378154f,0.414184004f},{0.541061342f,0.426249176f}}},
+     {"the data","normlised","normalised",{{0.721840858f,0.699259937f},{0.843481064f,0.393525749f},{0.375936389f,0.393346936f},{0.787369549f,0.694881260f},{0.861203551f,0.610049546f},{0.788846493f,0.383992463f},{0.212684393f,0.618595839f},{0.249629125f,0.351749659f},{0.293941140f,0.573618531f}}}
+,
+     {"the process","optmized","optimized",{{0.830147585f,0.379127416f},{0.969078182f,0.429286000f},{0.429729052f,0.456388096f},{0.801604893f,0.776075872f},{0.765528973f,0.369552424f},{0.186825888f,0.772227328f},{0.288091386f,0.466878856f},{0.269031956f,0.545254168f}}}
+ }){
+   Engine absent;assert(absent.load_lexicon_tsv("Shared/lexicon_en_in.tsv",false));
+   absent.set_centers(shortCenters);absent.set_flags(true,true,false);
+   const auto manual=absent.suggest(row.raw,row.context,3);
+   assert(!manual.empty()&&manual.front().word==row.target&&!manual.front().auto_apply);
+   auto a=absent.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.target&&a.front().auto_apply);
+   const auto fast=absent.boundary_candidate(row.raw,row.context,row.points);
+   assert(fast.size()==1&&fast.front().word==row.target&&fast.front().auto_apply);
+   absent.set_flags(false,true,false);a=absent.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+   absent.set_flags(true,true,true);absent.add_personal_word(row.raw,true);
+   a=absent.suggest(row.raw,row.context,3,row.points);
+   assert(!a.empty()&&a.front().word==row.raw&&!a.front().auto_apply);
+   absent.clear_personal_words();
+   absent.add_personal_word(row.raw+"z",true);
+   a=absent.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[&](const auto& c){return c.word==row.target&&c.auto_apply;}));
+   absent.clear_personal_words();absent.record_rejection(row.raw,row.target);
+   a=absent.suggest(row.raw,row.context,3,row.points);
+   assert(none_of(a.begin(),a.end(),[](const auto& c){return c.auto_apply;}));
+ }
+ cout<<"Exact ordinary absent spellings and user controls passed"<<endl;
  // Official documented tool names are exact literals, not suggestions
  // and not unconditionally mapped to a neighbouring English token.
  for(const auto& word:vector<string>{"clangd","dsymutil","filecheck","tblgen","bugpoint"}){
