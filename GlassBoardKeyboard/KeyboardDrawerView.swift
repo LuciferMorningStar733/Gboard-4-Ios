@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 enum KeyboardDrawerMode: Equatable {
     case tools,personal,gif
@@ -13,7 +14,7 @@ enum KeyboardDrawerMode: Equatable {
 
 /// Offline native iOS Emoji catalog (Apple Color Emoji rendered natively by iOS, zero external assets).
 enum EmojiCatalog {
-    static let categories: [(name: String, icon: String, emojis: [String])] = [
+    static let quickCategories: [(name: String, icon: String, emojis: [String])] = [
         ("Smileys", "face.smiling", ["😂","🤣","😭","💀","🔥","❤️","😍","😊","🙏","🫡","😎","🤔","😅","🥲","😤","😡","🤯","🥳","😴","🤝","👍","👎","👏","🙌","💯","✨","⚡","🚀","🫶","👀","🤡","🫠","😬","🙄","😌","🤩","🙂"]),
         ("Savage & Memes", "flame.fill", ["💀","☠️","🤡","🔥","💯","🧢","🐐","🗿","🫡","🤨","💅","😮‍💨","😤","😈","👹","🤖","👾","🎯","🏆","🥇","💸","📈","📉","🧠","⚡","💥","💣","🚨","🚩","✅","❌"]),
         ("Tech & Dev", "laptopcomputer", ["💻","📱","⌨️","🖥️","🖱️","🔋","🔌","📡","🛠️","⚙️","🔧","🧪","🧬","📦","📁","🔒","🔓","🔑","🌐","☁️","🚀","🐛","🧩","📊","⏱️","💾","💿"]),
@@ -72,6 +73,16 @@ struct KeyboardDrawerView: View {
     @State private var selectedEmojiTab: Int = 0
     @State private var showGifTab: Bool = false
     @State private var recent = UserDefaults.standard.stringArray(forKey:"recentEmoji") ?? []
+    @State private var emojiQuery=""
+    @State private var emojiSearching=false
+    @State private var emojiLibrary:UnicodeEmojiLibrary?
+    @State private var emojiCounts = UserDefaults.standard.dictionary(forKey:"emojiCounts") as? [String:Int] ?? [:]
+    private var frequent:[String] {
+        Array(emojiCounts.keys.sorted{
+            let a=emojiCounts[$0] ?? 0, b=emojiCounts[$1] ?? 0
+            return a==b ? $0<$1 : a>b
+        }.prefix(48))
+    }
     @State private var translateTarget: TranslateTargetLanguage = .hindi
     @State private var translateOutput = ""
     @State private var translateStatus = ""
@@ -80,7 +91,7 @@ struct KeyboardDrawerView: View {
     @State private var working = false
     @State private var generation = UUID()
     private var categories: [(name:String, icon:String, emojis:[String])] {
-        [("Recent","clock",recent)] + EmojiCatalog.categories
+        [("Recent","clock",recent),("Frequent","star.fill",frequent)] + EmojiCatalog.quickCategories + (emojiLibrary?.categories ?? [])
     }
 
     @Environment(\.colorScheme) private var scheme
@@ -203,8 +214,17 @@ struct KeyboardDrawerView: View {
         .padding(.horizontal,4)
         .onReceive(NotificationCenter.default.publisher(for:.init("gbHistoryUpdated"))) { _ in snippets=clipboard.loadSnippets() }
         .environment(\.colorScheme,style.isLight ? .light : .dark)
-        .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 1 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
-        .onDisappear { generation = UUID(); translationTask?.cancel(); translateService.gemini.cancelInFlight() }
+        .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 2 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
+        .task(id: mode == .emojiAndGif && !showGifTab) {
+            guard mode == .emojiAndGif && !showGifTab else {emojiLibrary=nil;return}
+            if emojiLibrary == nil {
+                let load=Task.detached(priority:.userInitiated){UnicodeEmojiLibrary()}
+                let snapshot=await load.value
+                guard !Task.isCancelled else{return}
+                emojiLibrary=snapshot
+            }
+        }
+        .onDisappear { emojiLibrary=nil;generation = UUID(); translationTask?.cancel(); translateService.gemini.cancelInFlight() }
     }
 
     private var drawerTitle: String {
@@ -294,35 +314,88 @@ struct KeyboardDrawerView: View {
         }
     }
 
-    private var emojiBody: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 12) {
-                ForEach(categories.indices, id: \.self) { idx in
-                    Button {
-                        selectedEmojiTab = idx
-                    } label: {
-                        Image(systemName: categories[idx].icon)
-                            .foregroundStyle(selectedEmojiTab == idx ? Color.primary : Color.gray)
-                            .padding(.vertical, 4)
-                            .padding(.horizontal, 8)
-                            .background(selectedEmojiTab == idx ? Color.primary.opacity(0.15) : Color.clear)
-                            .cornerRadius(8)
-                    }
+    private func pickEmoji(_ emoji:String) {
+        onInsertText(emoji)
+        recent=Array(([emoji]+recent.filter{$0 != emoji}).prefix(48))
+        UserDefaults.standard.set(recent,forKey:"recentEmoji")
+        emojiCounts[emoji]=min(255,(emojiCounts[emoji] ?? 0)+1)
+        if emojiCounts.count>128 {
+            let victims=emojiCounts.keys.filter{$0 != emoji}.sorted{
+                let a=emojiCounts[$0] ?? 0,b=emojiCounts[$1] ?? 0
+                return a==b ? $0<$1 : a<b
+            }
+            for victim in victims.prefix(emojiCounts.count-128) {emojiCounts.removeValue(forKey:victim)}
+        }
+        UserDefaults.standard.set(emojiCounts,forKey:"emojiCounts")
+    }
+
+    @ViewBuilder private func emojiTile(_ emoji:String)->some View {
+        let variants=emojiLibrary?.variants(for:emoji) ?? []
+        let label=Text(emoji).font(.system(size:26)).frame(minHeight:32)
+        if variants.isEmpty {
+            Button{pickEmoji(emoji)}label:{label}
+                .accessibilityLabel((emojiLibrary?.name(for:emoji) ?? emoji))
+        } else {
+            Button{pickEmoji(emoji)}label:{
+                label.overlay(alignment:.bottomTrailing){
+                    Image(systemName:"chevron.down").font(.system(size:6)).foregroundStyle(.secondary)
+                }
+            }.accessibilityLabel((emojiLibrary?.name(for:emoji) ?? emoji)+", hold for skin tones")
+            .contextMenu{
+                ForEach(variants,id:\.self){variant in
+                    Button(variant+" "+(emojiLibrary?.name(for:variant) ?? variant)){pickEmoji(variant)}
                 }
             }
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: profile.value.options.emojiColumns), spacing: 6) {
-                    ForEach(categories[selectedEmojiTab].emojis, id: \.self) { emoji in
-                        Button {
-                            onInsertText(emoji)
-                            recent = Array(([emoji] + recent.filter { $0 != emoji }).prefix(24))
-                            UserDefaults.standard.set(recent,forKey:"recentEmoji")
-                        } label: {
-                            Text(emoji).font(.system(size: 26))
-                        }
-                    }
+        }
+    }
+
+    private var emojiBody: some View {
+        VStack(spacing:5) {
+            HStack(spacing:8) {
+                Button {
+                    emojiSearching.toggle()
+                } label: {
+                    Label(emojiQuery.isEmpty ? "Search emoji" : emojiQuery,systemImage:"magnifyingglass")
+                        .font(.caption).lineLimit(1)
+                }.accessibilityLabel("Search emoji")
+                Spacer()
+                if !emojiQuery.isEmpty {
+                    Button("Clear"){emojiQuery=""}.font(.caption)
                 }
-                .padding(.horizontal, 8)
+                if emojiSearching {Button("Done"){emojiSearching=false}.font(.caption)}
+            }.padding(.horizontal,8)
+            if emojiSearching { ClipQuery(text:$emojiQuery) }
+            if emojiLibrary == nil {Text("Loading full offline emoji catalogue…").font(.caption2).foregroundStyle(.secondary)}
+            if emojiQuery.isEmpty {
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:5) {
+                        ForEach(categories.indices,id:\.self){idx in
+                            Button{selectedEmojiTab=idx}label:{
+                                Image(systemName:categories[idx].icon)
+                                    .foregroundStyle(selectedEmojiTab==idx ? Color.primary : Color.secondary)
+                                    .padding(.vertical,4).padding(.horizontal,8)
+                                    .background(selectedEmojiTab==idx ? Color.primary.opacity(0.15) : Color.clear)
+                                    .cornerRadius(8)
+                            }.accessibilityLabel(categories[idx].name)
+                        }
+                    }.padding(.horizontal,5)
+                }
+                if categories.indices.contains(selectedEmojiTab) {
+                    Text(categories[selectedEmojiTab].name).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            let shown=emojiQuery.isEmpty ?
+                (categories.indices.contains(selectedEmojiTab) ? categories[selectedEmojiTab].emojis : []) :
+                (emojiLibrary?.search(emojiQuery) ?? [])
+            if shown.isEmpty {
+                Text(emojiQuery.isEmpty ? "Choose an emoji to add it here." : (emojiLibrary==nil ? "Loading search index…" : "No matching emoji")).font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength:0)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:4),count:profile.value.options.emojiColumns),spacing:4) {
+                        ForEach(shown,id:\.self){emoji in emojiTile(emoji)}
+                    }.padding(.horizontal,8)
+                }.id(emojiQuery.isEmpty ? "category-\(selectedEmojiTab)" : "search")
             }
         }
     }
@@ -330,8 +403,10 @@ struct KeyboardDrawerView: View {
     private var gifBody: some View {
         ScrollView {
             if hasFullAccess {
-                GIFSearch()
+                GIFSearch(access:hasFullAccess)
 
+                Text("Saved local GIFs").font(.caption.bold())
+                Text("Capture only GIFs you own or are authorised to store.").font(.caption2).foregroundStyle(.secondary)
                 Button("Capture GIF from clipboard") {
                     guard UIPasteboard.general.contains(pasteboardTypes:["com.compuserve.gif"]),
                           clipboard.captureSystemPasteboardOnTap(hasFullAccess:true) != nil else { onToast("Copy a GIF first"); return }
@@ -442,64 +517,113 @@ struct KeyboardDrawerView: View {
 }
 
 private struct GIFSearch:View {
+    let access:Bool
     @State private var service=GeminiFixService(account:"giphy")
     @State private var query=""
+    @State private var activeQuery=""
+    @State private var queryEditing=false
     @State private var results=[GIFResult]()
     @State private var work:Task<Void,Never>?
     @State private var message=""
-    func cancel(){work?.cancel();work=nil}
+    @State private var generation=UUID()
+    private static let categories=["Reactions","Laugh","Love","Celebration","Sad","Sports","Memes","Animals","Work","Thank you","Good morning"]
+    private func cancel(){generation=UUID();work?.cancel();work=nil}
+    private func submit(_ value:String){
+        guard access, !value.isEmpty else{return}
+        cancel();results=[];activeQuery=value;query=value;queryEditing=false;message="Searching…"
+        let ticket=generation
+        work=Task { @MainActor in
+            defer {if generation==ticket {work=nil}}
+            do {
+                let found=try await service.searchGIF(value,access:access)
+                guard !Task.isCancelled,generation==ticket else{return}
+                results=found;message=found.isEmpty ? "No matches" : "Tap a result to copy the GIF"
+            } catch {if !Task.isCancelled,generation==ticket {message=serviceMessage(error)}}
+        }
+    }
+    private func copy(_ item:GIFResult){
+        guard access,work==nil else{return}
+        let ticket=generation
+        work=Task { @MainActor in
+            defer {if generation==ticket {work=nil}}
+            do {
+                let data=try await service.gifBytes(item.images.fixed_width.url,access:access)
+                guard !Task.isCancelled,generation==ticket else{return}
+                UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
+                message="GIF copied — tap Paste in the host app"
+            }catch{if !Task.isCancelled,generation==ticket {message=serviceMessage(error)}}
+        }
+    }
     var body:some View {
-        VStack {
+        VStack(alignment:.leading,spacing:5) {
             DisclosureGroup("Powered by GIPHY • API setup") {
-                Text("Paste your GIPHY API key to save in the keyboard Keychain. Overwrite the clipboard afterwards. Search sends only your displayed query to GIPHY. Never paste sensitive data.")
+                Text("Online browsing uses your own GIPHY API key, saved in the keyboard Keychain. Provider limits apply. Only the query displayed here is sent, never the host text. Offline captures work without this key.")
                 PasteButton(payloadType:String.self){ values in
                     if let k=values.first,k.count>15,k.count<150,!k.contains(where:{$0.isWhitespace}) {
-                        message=service.saveAPIKeyToKeychain(k) ? "Key saved" : "Keychain unavailable"
+                        message=service.saveAPIKeyToKeychain(k) ? "Key saved. Clear the clipboard afterwards." : "Keychain unavailable"
                     }
                 }
-                Button("Remove GIPHY key",role:.destructive){cancel();service.deleteAPIKeyFromKeychain();results=[];message=""}
+                Button("Remove GIPHY key",role:.destructive){cancel();service.deleteAPIKeyFromKeychain();results=[];activeQuery="";message=""}
             }
-            HStack {
+            ScrollView(.horizontal,showsIndicators:false){
+                HStack(spacing:6){ForEach(Self.categories,id:\.self){category in
+                    Button(category){submit(category)}.buttonStyle(.bordered).accessibilityLabel("Browse "+category+" GIFs")
+                }}
+            }
+            HStack(spacing:5){
+                Button {queryEditing.toggle()} label:{Label(query.isEmpty ? "Type search" : query,systemImage:"magnifyingglass").lineLimit(1)}
+                    .accessibilityLabel("Type GIF query")
+                Spacer(minLength:2)
+                if queryEditing {Button("Done"){queryEditing=false}}
                 PasteButton(payloadType:String.self){items in
-                    cancel();results=[];query=""
-                    if let value=items.first,value.count<=48,GeminiFixService.permitted(value){query=value}
+                    cancel();results=[];activeQuery="";query=""
+                    if let value=items.first,value.count<=48,GeminiFixService.permitted(value){query=value;message=""}
                     else {message="Paste up to 48 non-sensitive characters, without numbers."}
-                }
-                Text(query.isEmpty ? "Paste search words" : query)
-                if work != nil {Button("Cancel"){cancel()}}
-                else {Button("Search GIPHY"){
-                    work=Task { @MainActor in
-                        do {
-                            let found=try await service.searchGIF(query,access:true)
-                            guard !Task.isCancelled else {return}
-                            results=found;message=found.isEmpty ? "No matches" : "Tap to copy"
-                        } catch {if !Task.isCancelled {message=serviceMessage(error)}}
-                        if !Task.isCancelled {work=nil}
-                    }
-                }.disabled(query.isEmpty)}
+                }.accessibilityLabel("Paste GIF query")
+                if work != nil {Button("Cancel"){cancel();message="Cancelled"}}
+                else {Button("Search"){submit(query)}.disabled(query.isEmpty)}
             }
-            Text(message)
-            ScrollView(.horizontal) {
-                HStack {
+            if queryEditing {ClipQuery(text:$query)}
+            if !query.isEmpty {Button("Clear query"){cancel();query="";activeQuery="";results=[];message=""}}
+            if !message.isEmpty {Text(message).accessibilityIdentifier("synapse.gif.status")}
+            ScrollView(.horizontal,showsIndicators:false){
+                LazyHStack(spacing:6){
                     ForEach(results){item in
-                        Button {
-                            work=Task { @MainActor in
-                                do {
-                                    let data=try await service.gifBytes(item.images.fixed_width.url)
-                                    guard !Task.isCancelled else {return}
-                                    UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
-                                    message="GIF copied — tap Paste"
-                                } catch {if !Task.isCancelled {message=serviceMessage(error)}}
-                                if !Task.isCancelled {work=nil}
-                            }
-                        } label: {
-                            AsyncImage(url:item.images.fixed_width_small_still.url){image in image.resizable().scaledToFit()} placeholder:{Text(item.title).lineLimit(2)}
+                        Button{copy(item)} label:{
+                            GIFPreviewTile(url:item.images.fixed_width_small_still.url,title:item.title,service:service,access:access)
                                 .frame(width:85,height:60).accessibilityLabel(item.title)
                         }.disabled(work != nil)
                     }
                 }
             }
-        }.onDisappear {cancel()}
+        }.onChange(of:query){_,newValue in
+            if newValue != activeQuery {cancel();results=[];message=""}
+        }.onDisappear{cancel();results=[]}
+    }
+}
+
+/// Only a small still preview is decoded, with no shared URL cache. The
+/// visible tile owns the downsampled image and drops it when dismissed.
+private struct GIFPreviewTile:View {
+    let url:URL
+    let title:String
+    let service:GeminiFixService
+    let access:Bool
+    @State private var thumbnail:UIImage?
+    var body:some View {
+        Group {
+            if let thumbnail {Image(uiImage:thumbnail).resizable().scaledToFit()}
+            else {Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)}
+        }.task(id:url){
+            guard access,thumbnail==nil else{return}
+            do {
+                let data=try await service.gifThumbnailBytes(url,access:access)
+                guard !Task.isCancelled,
+                      let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+                      let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:128,kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else{return}
+                thumbnail=UIImage(cgImage:image)
+            } catch { /* Accessible title remains available without preview. */ }
+        }.onDisappear{thumbnail=nil}
     }
 }
 

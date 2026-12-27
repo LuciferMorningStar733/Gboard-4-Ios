@@ -2554,3 +2554,29 @@ extension Integration {
         XCTAssertEqual(LocalProfile(defaults).value.approvedFixes?["teh"],"the")
     }
 }
+
+extension Integration {
+    @MainActor func testEmojiDrawerInsertsCompleteSequencesWithoutLearning() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let board=KeyboardViewController(),doc=Document(),other=Document()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        doc.text="hi "
+        board.textDidChange(nil)
+        board.selectForTest(.emoji)
+        let id=doc.documentIdentifier
+        let library=UnicodeEmojiLibrary(version:170)
+        for emoji in ["👨🏽‍💻","🇮🇳","1️⃣","🏳️‍🌈","❤️","🫶"] {
+            XCTAssertEqual(library.search(emoji),[emoji])
+            board.testInsertDrawerText(emoji,document:id)
+        }
+        XCTAssertEqual(doc.text,"hi 👨🏽‍💻🇮🇳1️⃣🏳️‍🌈❤️🫶")
+        XCTAssertTrue(LocalProfile(defaults).value.words.isEmpty)
+        other.text="untouched"
+        board.testProxy=other
+        board.testInsertDrawerText("😂",document:id)
+        XCTAssertEqual(other.text,"untouched")
+    }
+}

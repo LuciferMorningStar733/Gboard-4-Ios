@@ -33,6 +33,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     func useWritingDraftForTest(_ model:WritingDraft) {draft=model}
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
+    func testInsertDrawerText(_ text:String,document:UUID?) {insertDrawerText(text,document:document)}
     #endif
     static func safeID(_ proxy: AnyObject?) -> UUID? {
         guard !(proxy is DetachedProxy) else {return nil}
@@ -729,6 +730,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         case .emoji: openDrawer(.emojiAndGif)
         }
     }
+    private func insertDrawerText(_ text:String,document:UUID?) {
+        // User-selected emoji/snippets are direct insertions, never learned
+        // or autocorrected. Repeated taps stay in the same live document.
+        guard let document,connected,activeDrawer != .none,documentID==document else{return}
+        inputProxy.insertText(text)
+    }
     private func openDrawer(_ mode: KeyboardDrawerMode) {
         dismissFloating()
         if activeDrawer == mode {
@@ -740,6 +747,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         activeDrawer = mode
         rebuildToolbar()
         let opening = cursor()
+        let openingDocument=documentID
         let revision = contextRevision
         if mode == .clipboard {captureNewCopy()}
         let drawerView = KeyboardDrawerView(
@@ -761,7 +769,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             },
             translateService: translateService,
             onInsertText: { [weak self] text in
-                self?.inputProxy.insertText(text)
+                self?.insertDrawerText(text,document:openingDocument)
             },
             onToast: { [weak self] msg in
                 self?.showToast(msg)

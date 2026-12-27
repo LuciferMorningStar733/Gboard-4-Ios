@@ -355,25 +355,51 @@ extension GeminiFixService {
         components.queryItems=[URLQueryItem(name:"api_key",value:key),URLQueryItem(name:"q",value:query),
             URLQueryItem(name:"limit",value:"8"),URLQueryItem(name:"rating",value:"pg")]
         guard let url=components.url else {throw GeminiFixError.invalidResponse}
-        let (data,response)=try await performRequest(URLRequest(url:url))
-        let status=(response as? HTTPURLResponse)?.statusCode ?? 0
-        if status==429 {throw GeminiFixError.quotaExceeded429}
-        guard status==200,data.count<1000000 else {throw GeminiFixError.invalidResponse}
+        let data=try await gifSearchResponse(url,access:access)
         struct Results:Decodable {let data:[GIFResult]}
         return try JSONDecoder().decode(Results.self,from:data).data.filter {
             GIFResult.allowed($0.images.fixed_width_small_still.url) && GIFResult.allowed($0.images.fixed_width.url)
         }
     }
-    func gifBytes(_ url:URL) async throws -> Data {
+    // Apply the response bound while downloading, not after a potentially
+    // unbounded JSON response has already been allocated by URLSession.
+    func gifSearchResponse(_ url:URL,access:Bool) async throws -> Data {
+        guard access else {throw GeminiFixError.disclosureNotAccepted}
+        guard url.scheme=="https",url.host=="api.giphy.com",url.path=="/v1/gifs/search",
+              url.user==nil else {throw GeminiFixError.invalidResponse}
+        return try await boundedGIFResponse(url,limit:1_000_000,thumbnail:false,search:true)
+    }
+    private func boundedGIFMedia(_ url:URL,access:Bool,limit:Int,thumbnail:Bool) async throws -> Data {
+        guard access else {throw GeminiFixError.disclosureNotAccepted}
         guard GIFResult.allowed(url) else {throw GeminiFixError.invalidResponse}
-        let (stream,response)=try await session.bytes(from:url)
-        guard response.expectedContentLength<4000000 else {throw GeminiFixError.invalidResponse}
-        var data=Data()
-        for try await byte in stream {
-            if data.count>=4000000 {throw GeminiFixError.invalidResponse}
-            data.append(byte)
+        return try await boundedGIFResponse(url,limit:limit,thumbnail:thumbnail,search:false)
+    }
+    private func boundedGIFResponse(_ url:URL,limit:Int,thumbnail:Bool,search:Bool) async throws -> Data {
+        do {
+            let (stream,response)=try await session.bytes(from:url)
+            guard let http=response as? HTTPURLResponse else {throw GeminiFixError.invalidResponse}
+            if search && http.statusCode==429 {throw GeminiFixError.quotaExceeded429}
+            guard http.statusCode==200,response.expectedContentLength<=Int64(limit),
+                  !thumbnail || response.mimeType?.hasPrefix("image/")==true else {throw GeminiFixError.invalidResponse}
+            var data=Data()
+            if response.expectedContentLength>0 {data.reserveCapacity(Int(response.expectedContentLength))}
+            for try await byte in stream {
+                if data.count>=limit {throw GeminiFixError.invalidResponse}
+                data.append(byte)
+            }
+            return data
+        } catch let err as URLError {
+            if err.code == .notConnectedToInternet || err.code == .networkConnectionLost {throw GeminiFixError.noNetwork}
+            if err.code == .timedOut {throw GeminiFixError.timeout}
+            throw err
         }
-        guard data.starts(with:Data("GIF8".utf8)) else {throw GeminiFixError.invalidResponse}
+    }
+    func gifThumbnailBytes(_ url:URL,access:Bool) async throws -> Data {
+        try await boundedGIFMedia(url,access:access,limit:220_000,thumbnail:true)
+    }
+    func gifBytes(_ url:URL,access:Bool) async throws -> Data {
+        let data=try await boundedGIFMedia(url,access:access,limit:4_000_000,thumbnail:false)
+        guard data.starts(with:Data("GIF87a".utf8)) || data.starts(with:Data("GIF89a".utf8)) else {throw GeminiFixError.invalidResponse}
         return data
     }
 }
