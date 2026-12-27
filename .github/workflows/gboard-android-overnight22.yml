@@ -1,7 +1,7 @@
-name: Gboard en-IN online language initialization diagnostic
+name: Gboard official API 37.0 distinct stock environment diagnostic
 on:
   push:
-    branches: ['qa/gboard-en-in-online43']
+    branches: ['qa/gboard-api37-0-calibration44']
 permissions:
   contents: read
 jobs:
@@ -57,12 +57,12 @@ jobs:
           test -x "$SDKM"
           "$SDKM" --list --channel=0 > qa-gboard/sdk-packages.txt
           grep -E 'system-images;android-(36|37)[^;]*;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt || true
-          grep 'system-images;android-37.2;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt
+          grep 'system-images;android-37.0;google_apis_playstore;x86_64' qa-gboard/sdk-packages.txt
       - name: Boot genuine Google Play system image and run benchmark
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          system-image-api-level: '37.2'
+          system-image-api-level: '37.0'
           target: google_apis_playstore
           arch: x86_64
           profile: pixel_6
@@ -74,11 +74,12 @@ jobs:
           script: |
             adb shell getprop ro.build.version.sdk
             adb shell getprop ro.build.version.release
+            adb shell getprop ro.build.fingerprint
             adb install qa-gboard/build/fixture.apk
             adb push qa-gboard/build/gboard-motion-driver.jar /data/local/tmp/gboard-motion-driver.jar
             adb shell wm size 1080x1920
             adb shell wm density 420
-            # Stock en-IN UI selection with network available, synthetic calibration only; no matched corpus.
+            # Distinct official stable Play system image with synthetic online en-IN calibration only; no matched corpus.
             adb shell svc wifi enable
             adb shell svc data enable
             GBENCH_KEEP_RADIOS=1 LOCALE_TARGET=en-IN GBENCH_CORPUS=QA/Gboard/overnight-holdout22.json GBENCH_OUT=qa-gboard/words python3 -u QA/Gboard/calibration_en_in_online.py
@@ -86,7 +87,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gboard-API37-en-IN-online43-${{ matrix.mode }}
+          name: Gboard-API37-0-en-IN-calibration44-${{ matrix.mode }}
           path: |
             qa-gboard/**/*.json
             qa-gboard/**/*.txt
