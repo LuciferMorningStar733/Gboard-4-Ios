@@ -48,6 +48,7 @@ public:
     void set_flags(bool autocorrect, bool swipe, bool learning);
     void set_mixed_swipe(bool enabled) { mixed_swipe_enabled_=enabled; }
     void add_personal_word(const std::string& word, bool pinned = false);
+    void set_personal_word_state(const std::string& word, bool pinned, int acceptance);
     void add_seed_word(const std::string& word, bool independentCorrection);
     void remove_personal_word(const std::string& word);
     void clear_personal_words();

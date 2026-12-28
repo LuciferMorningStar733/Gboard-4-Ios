@@ -70,6 +70,57 @@ struct Profile: Codable, Equatable {
     var rejected: [String:String] = [:]
     var pairs: [String:Int] = [:]
 
+    // Native personal entries are casefolded. Select one deterministic
+    // spelling per key: explicit pins beat unpinned variants, then usage
+    // frequency, then stable spelling order. Both live and restored engines
+    // derive their saturated boost from exactly the same profile count.
+    struct NativePersonalEntry:Equatable {
+        let word:String
+        let pinned:Bool
+        let observations:Int
+        var acceptance:Int { min(7,max(1,observations-2)) }
+        func precedes(_ old:NativePersonalEntry)->Bool {
+            if pinned != old.pinned {return pinned}
+            if observations != old.observations {return observations>old.observations}
+            return word<old.word
+        }
+        // Once the native acceptance saturates, further counts with the same
+        // spelling/pin do not require a mutation or a ranking invalidation.
+        func sameNativeState(as old:NativePersonalEntry?)->Bool {
+            guard let old else{return false}
+            return word==old.word && pinned==old.pinned && acceptance==old.acceptance
+        }
+    }
+    private func nativeEntry(_ word:String,_ count:Int)->NativePersonalEntry? {
+        let pinned=pins.contains(word)
+        guard (pinned || count>=3),Self.allowed(word) else{return nil}
+        return NativePersonalEntry(word:word,pinned:pinned,observations:count)
+    }
+    func nativePersonalEntries()->[NativePersonalEntry] {
+        var entries=[String:NativePersonalEntry]()
+        for (word,count) in words {
+            guard let entry=nativeEntry(word,count) else{continue}
+            let key=word.lowercased()
+            if entries[key].map({entry.precedes($0)}) != false {entries[key]=entry}
+        }
+        return entries.keys.sorted().compactMap{entries[$0]}
+    }
+    // Called after observe. One bounded folded-key scan compares the old
+    // and new canonical state; unchanged/saturated single states and
+    // below-threshold observations avoid a queued native update.
+    func changedNativePersonalEntry(for word:String,previousCount:Int?)->NativePersonalEntry? {
+        guard let count=words[word],count != previousCount,nativeEntry(word,count) != nil else{return nil}
+        let key=word.lowercased()
+        var before:NativePersonalEntry?,after:NativePersonalEntry?
+        for (variant,n) in words where variant.lowercased()==key {
+            if let entry=nativeEntry(variant,n),after.map({entry.precedes($0)}) != false{after=entry}
+            let prior=variant==word ? previousCount : n
+            if let prior,let entry=nativeEntry(variant,prior),before.map({entry.precedes($0)}) != false{before=entry}
+        }
+        guard let after,!after.sameNativeState(as:before) else{return nil}
+        return after
+    }
+
     static func allowed(_ s: String) -> Bool {
         (2...28).contains(s.count) && s.allSatisfy { $0.isASCII && $0.isLetter }
     }
@@ -105,6 +156,13 @@ struct Profile: Codable, Equatable {
         pins.remove(word)
         rejected[word] = nil
         pairs = pairs.filter { !$0.key.hasSuffix(" " + word) && !$0.key.hasPrefix(word.lowercased()+" ") }
+    }
+    // Settings/appearance restores must not alter any local language
+    // history or explicit choices. Keep this inventory in one place.
+    mutating func retainPersonalState(from old:Profile) {
+        words=old.words; pairs=old.pairs; pins=old.pins; rejected=old.rejected
+        approvedFixes=old.approvedFixes; pendingChoices=old.pendingChoices
+        swipeChoices=old.swipeChoices; shortcuts=old.shortcuts
     }
     mutating func clear() {
         swipeChoices=nil
@@ -160,13 +218,7 @@ final class LocalProfile: ObservableObject {
         var next = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? value
         if let file, let data=try? Data(contentsOf:file),
            var saved=try? JSONDecoder().decode(Profile.self,from:data) {
-            saved.words=next.words
-            saved.pins=next.pins
-            saved.pairs=next.pairs
-            saved.rejected=next.rejected
-            saved.pendingChoices=next.pendingChoices
-            saved.approvedFixes=next.approvedFixes
-            saved.shortcuts=next.shortcuts
+            saved.retainPersonalState(from:next)
             next=saved
         }
         // A second controller can save an older appearance while learning.
@@ -220,12 +272,13 @@ final class LocalProfile: ObservableObject {
         guard let data = try? JSONEncoder().encode(value) else { return "" }
         return "GB3-" + data.base64EncodedString()
     }
-    @discardableResult func restore(_ code:String) -> Bool {
+    private func decodedProfile(_ code:String)->Profile? {
         if code.hasPrefix("GBFit-"),code.count<1024,
            let bytes=Data(base64Encoded:String(code.dropFirst(6))),
            let geometry=try? JSONDecoder().decode(ImportedGeometry.self,from:bytes),geometry.valid {
-            value.fit(geometry)
-            return true
+            var fitted=value
+            fitted.fit(geometry)
+            return fitted
         }
         guard code.hasPrefix("GB3-"), code.utf8.count < 200000,
               let data = Data(base64Encoded:String(code.dropFirst(4))),
@@ -233,6 +286,8 @@ final class LocalProfile: ObservableObject {
               p.geometry?.valid != false,p.options.valid, p.mine?.valid != false, p.expansionValid,
               (p.approvedFixes ?? [:]).count <= 128,
               (p.approvedFixes ?? [:]).allSatisfy({ Profile.validFix($0.key,$0.value) }),
+              (p.pendingChoices ?? [:]).count <= 128,
+              (p.pendingChoices ?? [:]).allSatisfy({ Profile.validFix($0.key,$0.value) }),
               (0...1).contains(p.amount),
               (0...1).contains(p.hapticStrength ?? 0.6),
               (-88...96).contains(p.fine), p.validLayouts(LayoutSpec.loadBundled()), p.words.count <= 512, p.pairs.count <= 768,
@@ -242,8 +297,22 @@ final class LocalProfile: ObservableObject {
               p.words.keys.allSatisfy(Profile.allowed), p.words.values.allSatisfy({ (1...255).contains($0) }),
               p.pairs.keys.allSatisfy({ $0.components(separatedBy:" ").count == 2 && $0.components(separatedBy:" ").allSatisfy(Profile.allowed) }),
               p.pairs.values.allSatisfy({ (1...255).contains($0) }),
-              p.rejected.allSatisfy({ Profile.allowed($0.key) && $0.value.count <= 32 }) else { return false }
-        value = p
+              p.rejected.allSatisfy({ Profile.allowed($0.key) && $0.value.count <= 32 }) else { return nil }
+        return p
+    }
+    // Explicit Copy/Import Profile still replaces the receiving profile.
+    @discardableResult func restore(_ code:String)->Bool {
+        guard let next=decodedProfile(code) else{return false}
+        value=next
+        return true
+    }
+    // A settings-only file is validated then merged BEFORE publication.
+    // Never publish or asynchronously persist a transient empty/replaced
+    // learning snapshot, and never import another profile's private state.
+    @discardableResult func restoreSettings(_ code:String)->Bool {
+        guard var next=decodedProfile(code) else{return false}
+        next.retainPersonalState(from:value)
+        value=next
         return true
     }
 }

@@ -42,6 +42,7 @@ void gb_engine_set_centers(GBEngineHandle* engine, const GBPoint* points, size_t
 void gb_engine_set_flags(GBEngineHandle* engine, bool autocorrect, bool swipe, bool learning);
 void gb_engine_set_mixed_swipe(GBEngineHandle* engine, bool enabled);
 void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned);
+void gb_engine_set_personal_word_state(GBEngineHandle* engine, const char* word, bool pinned, int acceptance);
 void gb_engine_add_seed_word(GBEngineHandle* engine, const char* word, bool independentCorrection);
 void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word);
 void gb_engine_clear_personal_words(GBEngineHandle* engine);

@@ -52,4 +52,23 @@ int main(){
  bool seedExact=same(seed,e.suggest("tomorro","is required",3));
  std::cout<<"explicit rejection retained; ordinary seed restoration exact "<<seedExact<<"\n";
  assert(!delta&&seedExact);
+ // Accepting an OOV pin must not revoke the explicit pin or its casing.
+ Engine restored;assert(restored.load_lexicon_tsv("Shared/lexicon_en_in.tsv")&&restored.mapped_index());
+ restored.set_flags(true,true,true);
+ e.add_personal_word("Zaphyron",true);
+ restored.set_personal_word_state("Zaphyron",true,7);
+ for(int i=0;i<10000;++i)e.record_acceptance("zaphyron");
+ size_t pinComparisons=0;
+ for(const auto& q:rawForms("zaphyron"))for(const auto* ctx:{"","the","we need"}){
+  assert(same(e.suggest(q,ctx,3),restored.suggest(q,ctx,3)));pinComparisons++;
+ }
+ e.remove_personal_word("Zaphyron");restored.remove_personal_word("Zaphyron");
+ // Direct updates and restoring the same persisted frequency are equivalent,
+ // including lowering a previous state instead of adding process-local boosts.
+ e.set_personal_word_state("receive",false,1000000);
+ e.set_personal_word_state("receive",false,3);
+ restored.set_personal_word_state("receive",false,3);
+ for(const auto& q:rawForms("receive"))for(const auto* ctx:{"","the","we need"})
+  assert(same(e.suggest(q,ctx,3),restored.suggest(q,ctx,3)));
+ std::cout<<"OOV pin/case and saturated acceptance exact "<<pinComparisons<<" comparisons; persisted state replaces prior boost\n";
 }

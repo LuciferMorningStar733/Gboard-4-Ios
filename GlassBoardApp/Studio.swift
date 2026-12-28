@@ -77,12 +77,7 @@ struct Backup:View {
                 defer {if access {url.stopAccessingSecurityScopedResource()} }
                 guard let size=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<200000,
                       let code=try? String(contentsOf:url,encoding:.utf8) else {return}
-                let old=profile.value
-                guard profile.restore(code) else {return}
-                var restored=profile.value
-                restored.pairs=old.pairs;restored.words=old.words;restored.pins=old.pins
-                restored.rejected=old.rejected;restored.approvedFixes=old.approvedFixes;restored.shortcuts=old.shortcuts
-                profile.value=restored
+                guard profile.restoreSettings(code) else {return}
                 message="App settings restored"
             }
         Text(message).font(.caption)
@@ -143,9 +138,8 @@ struct LinkedSettings:View {
     @AppStorage("studio.message") private var notice=""
     @AppStorage("studio.conflict") private var conflict=false
     private var code:String {
-        var safe=profile.value
-        safe.approvedFixes=nil;safe.shortcuts=nil;safe.pairs=[:];safe.words=[:];safe.rejected=[:];safe.pins=[]
-        return StyleFile(safe).code
+        // StyleFile constructs a fresh allowlisted settings profile.
+        return StyleFile(profile.value).code
     }
     private func link(_ url:URL) throws {
         let scope=url.startAccessingSecurityScopedResource()
@@ -170,12 +164,7 @@ struct LinkedSettings:View {
             let local=code
             if remote != last && remote != local {
                 if local != last && !acceptFile {conflict=true;notice="Both copies changed. Unlink to keep local settings or load the file.";return}
-                let old=profile.value
-                guard profile.restore(remote) else {notice="Invalid profile";return}
-                var clean=profile.value
-                clean.pairs=old.pairs;clean.words=old.words;clean.pins=old.pins
-                clean.rejected=old.rejected;clean.approvedFixes=old.approvedFixes;clean.shortcuts=old.shortcuts
-                profile.value=clean
+                guard profile.restoreSettings(remote) else {notice="Invalid profile";return}
             } else if local != remote {
                 try local.write(to:url,atomically:true,encoding:.utf8)
             }

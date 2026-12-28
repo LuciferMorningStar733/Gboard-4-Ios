@@ -670,6 +670,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func learn(_ word:String, prev:String, explicit:Bool = false) {
         guard canLearn, Profile.allowed(word) else { return }
+        let previousCount=profile.value.words[word]
         let evicted=profile.value.observe(word,after:prev,explicit:explicit)
         if let victim=evicted {
             let current=profile.value
@@ -686,8 +687,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let seed=current.options.mixed != false ? MixedWords.words.first{$0.lowercased()==lower} : nil
             engine.evictLearnedWord(victim,restoreSeed:seed,ordinary:seed.map{MixedWords.ordinarySeeds.contains($0)}==true)
         }
-        if (profile.value.words[word] ?? 0) >= 3 {
-            engine.recordLearnedWord(word,pinned:profile.value.pins.contains(word))
+        if let entry=profile.value.changedNativePersonalEntry(for:word,previousCount:previousCount) {
+            engine.updateLearnedWord(entry)
         }
     }
     private func reject(_ literal:String, _ change:String) {

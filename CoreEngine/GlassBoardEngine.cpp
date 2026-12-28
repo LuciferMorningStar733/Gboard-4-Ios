@@ -689,6 +689,16 @@ void Engine::add_personal_word(const std::string& word, bool pinned) {
     if (!pinned) pinned_words_.erase(lower);
 }
 
+// Restore/update the same persisted frequency state in a single mutation.
+// Tap boost saturates at seven observations; swipe already saturates at four.
+void Engine::set_personal_word_state(const std::string& word, bool pinned, int acceptance) {
+    if(word.empty())return;
+    add_personal_word(word,pinned);
+    const auto lower=to_lower_ascii(word);
+    if(acceptance>0)accepted_counts_[lower]=std::min(7,acceptance);
+    else accepted_counts_.erase(lower);
+}
+
 // Built-in conversational words are not the user's learned/pinned words.
 // Keep their exact literal and swipe behavior. Only the ordinary English
 // lane opts into independent duplicate correction; Roman dialect seeds
@@ -729,10 +739,13 @@ void Engine::record_rejection(const std::string& typed, const std::string& rejec
 }
 
 void Engine::record_acceptance(const std::string& word) {
-    if (!learning_enabled_) return;
+    if (!learning_enabled_ || word.empty()) return;
     std::string lower = to_lower_ascii(word);
-    accepted_counts_[lower]++;
-    if (lower_to_idx_.find(lower) == lower_to_idx_.end()) {
+    auto& count=accepted_counts_[lower];
+    if(count<7)++count;
+    // Observing a known personal word must never silently unpin it or
+    // replace its explicit spelling. Only create a missing OOV entry.
+    if (lower_to_idx_.find(lower) == lower_to_idx_.end() && !personal_words_.count(lower)) {
         add_personal_word(word);
     }
 }
@@ -2800,6 +2813,9 @@ void gb_engine_set_mixed_swipe(GBEngineHandle* engine, bool enabled) {
 }
 void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned) {
     if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.add_personal_word(word,pinned);});
+}
+void gb_engine_set_personal_word_state(GBEngineHandle* engine, const char* word, bool pinned, int acceptance) {
+    if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.set_personal_word_state(word,pinned,acceptance);});
 }
 void gb_engine_add_seed_word(GBEngineHandle* engine, const char* word, bool independentCorrection) {
     if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.add_seed_word(word,independentCorrection);});

@@ -126,10 +126,8 @@ public final class OfflineEngineWrapper {
             if profile.options.mixed != false {
                 for word in MixedWords.words {gb_engine_add_seed_word(h,word,MixedWords.ordinarySeeds.contains(word))}
             }
-            for (word,n) in profile.words where n >= 3 || profile.pins.contains(word) {
-                guard Self.bridgeSafe(word) else {continue}
-                gb_engine_add_personal_word(h,word,profile.pins.contains(word))
-                for _ in 0..<min(4,max(1,n-2)) { gb_engine_record_acceptance(h,word) }
+            for entry in profile.nativePersonalEntries() {
+                gb_engine_set_personal_word_state(h,entry.word,entry.pinned,Int32(entry.acceptance))
             }
             for (word,change) in profile.rejected where Self.bridgeSafe(word) && Self.bridgeSafe(change) { gb_engine_record_rejection(h,word,change) }
             gb_engine_set_flags(h,profile.correct,profile.swipe,profile.learn)
@@ -157,17 +155,16 @@ public final class OfflineEngineWrapper {
         }
     }
 
-    // One queued mutation, so a boundary cannot observe the word between
-    // registering it and its acknowledged acceptance.
-    func recordLearnedWord(_ word:String,pinned:Bool) {
-        guard Self.bridgeSafe(word) else{return}
+    // One queued mutation, identical to profile restoration, not an
+    // additional process-local acceptance counter.
+    func updateLearnedWord(_ entry:Profile.NativePersonalEntry) {
+        guard Self.bridgeSafe(entry.word) else{return}
         invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self,let h=self.handle else{return}
             self.mutationGate.lock()
             defer {self.mutationGate.unlock()}
-            gb_engine_add_personal_word(h,word,pinned)
-            gb_engine_record_acceptance(h,word)
+            gb_engine_set_personal_word_state(h,entry.word,entry.pinned,Int32(entry.acceptance))
         }
     }
 
@@ -253,8 +250,20 @@ public final class OfflineEngineWrapper {
     }
 
     #if DEBUG
+    // Worker-owned, one-shot gate to reproduce the interval between a
+    // complete single-token rank and the optional cross-space manual rank.
+    private var beforeNextJoinForTest:(DispatchSemaphore,DispatchSemaphore)?
     func holdWorkerForTest(_ gate:DispatchSemaphore) {
         queue.async { _ = gate.wait(timeout:.now() + .seconds(1)) }
+    }
+    func holdNextJoinForTest(entered:DispatchSemaphore,release:DispatchSemaphore) {
+        queue.async { [weak self] in self?.beforeNextJoinForTest=(entered,release) }
+    }
+    func hasReadyBoundaryForTest(token:String,previous:String,points:[CGPoint]=[])->Bool {
+        revisionLock.lock()
+        defer {revisionLock.unlock()}
+        guard let saved=readyItem else{return false}
+        return saved.0==token && saved.1==previous && saved.2==points
     }
     #endif
 
@@ -274,10 +283,29 @@ public final class OfflineEngineWrapper {
             guard let self else { return }
             guard self.isCurrentRanking(ticket) else {return}
             var items = self.rankReadOnly(token: token, prevWord: prevWord, maxOut: 3, points:points)
-            // A newer touch may have superseded this request during ranking.
-            // The expensive optional joined-word lookup is pointless then.
-            guard self.isCurrentRanking(ticket) else {return}
+            // A completed single-token rank already has the exact width-three
+            // automatic decision. A joined-word result can only be appended as
+            // a manual choice. Publish the primary decision before that extra
+            // native lookup, so an arriving space need not rank the same token
+            // again or wait for the manual suggestion.
+            self.revisionLock.lock()
+            let currentBeforeJoin=self.latest==ticket
+            if currentBeforeJoin, !token.isEmpty, let first=items.first {
+                self.readyItem=(token,prevWord,points,first)
+            }
+            self.revisionLock.unlock()
+            guard currentBeforeJoin else {return}
             if let left=joinLeft, !token.isEmpty, left.count>=2, token.count>=2 {
+                #if DEBUG
+                if let gate=self.beforeNextJoinForTest {
+                    self.beforeNextJoinForTest=nil
+                    gate.0.signal()
+                    _ = gate.1.wait(timeout:.now() + .seconds(2))
+                }
+                #endif
+                // A space or a newer touch can consume/invalidate the primary
+                // decision while the optional stage is about to start.
+                guard self.isCurrentRanking(ticket) else{return}
                 let span=left+" "+token
                 if var joined=self.rankReadOnly(token:span,prevWord:"",maxOut:1).first,
                    !joined.autoApply, joined.word != span, !joined.word.contains(" "),
@@ -288,7 +316,9 @@ public final class OfflineEngineWrapper {
             }
             self.revisionLock.lock()
             let current=self.latest==ticket
-            if current, !token.isEmpty, let first=items.first {
+            // Preserve the previous join-only/manual cache behavior when the
+            // primary returned no candidate. Never republish a consumed ticket.
+            if current, case nil = self.readyItem, !token.isEmpty, let first=items.first {
                 self.readyItem=(token,prevWord,points,first)
             }
             self.revisionLock.unlock()
