@@ -68,30 +68,59 @@ static bool length_source_covered(const std::string& raw) {
         length_source_has(medium_sub_recovery::pairs,raw)||length_source_has(technical_recovery::pairs,raw)||
         length_source_has(absent_lexical_recovery::pairs,raw);
 }
-bool Engine::prepare_length_model() const {
-    if(lengthModelMissing_||lengthModelPath_.empty()||!mapped_index())return false;
+// A ranking call retains its own snapshot until its last feature lookup.
+// Only the shared publication and epoch are protected by the short lock;
+// mapping, feature extraction and destruction never occur under that lock.
+void Engine::discard_length_model(bool missing, bool reload) const {
+    std::shared_ptr<const length_research::Bundle> retired;
+    {
+        std::lock_guard<std::mutex> lock(lengthModelMutex_);
+        ++lengthModelEpoch_;
+        retired=std::move(lengthModel_);
+        if(reload || missing)lengthModelMissing_.store(missing,std::memory_order_relaxed);
+    }
+}
+std::shared_ptr<const length_research::Bundle> Engine::prepare_length_model() const {
+    if(lengthModelMissing_.load(std::memory_order_relaxed)||lengthModelPath_.empty()||!mapped_index())return {};
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_SIMULATOR
-    // Do not retain or map additional model pages under extension memory pressure.
-    if(os_proc_available_memory()<20u*1024*1024){lengthModel_.reset();return false;}
+    // Keep existing memory-pressure threshold; in-flight readers retain
+    // their own snapshot, but a pressure event revokes old publications.
+    if(os_proc_available_memory()<20u*1024*1024){discard_length_model();return {};}
 #endif
-    if(lengthModel_)return true;
+    uint64_t epoch;
+    {
+        std::lock_guard<std::mutex> lock(lengthModelMutex_);
+        if(lengthModelMissing_.load(std::memory_order_relaxed))return {};
+        if(lengthModel_)return lengthModel_;
+        epoch=lengthModelEpoch_;
+    }
+    std::shared_ptr<const length_research::Bundle> loaded;
 #if defined(__APPLE__) || defined(__linux__)
     constexpr size_t bytes=1981940;
-    int fd=open(lengthModelPath_.c_str(),O_RDONLY);
-    if(fd<0){lengthModelMissing_=true;return false;}
-    struct stat st{};
-    if(fstat(fd,&st)||size_t(st.st_size)!=bytes){close(fd);lengthModelMissing_=true;return false;}
-    void* addr=mmap(nullptr,bytes,PROT_READ,MAP_PRIVATE,fd,0);close(fd);
-    if(addr==MAP_FAILED){lengthModelMissing_=true;return false;}
-    try {
-        std::shared_ptr<void> mapped(addr,[](void*p){munmap(p,1981940);});
-        lengthModel_=std::make_shared<length_research::Bundle>(std::move(mapped),bytes);
+    const int fd=open(lengthModelPath_.c_str(),O_RDONLY);
+    if(fd>=0){
+        struct stat st{};
+        if(!fstat(fd,&st)&&size_t(st.st_size)==bytes){
+            void* addr=mmap(nullptr,bytes,PROT_READ,MAP_PRIVATE,fd,0);
+            if(addr!=MAP_FAILED)try {
+                std::shared_ptr<void> mapped(addr,[](void*p){munmap(p,1981940);});
+                loaded=std::make_shared<length_research::Bundle>(std::move(mapped),bytes);
+            }catch(...){}
+        }
+        close(fd);
     }
-    catch(...){lengthModelMissing_=true;return false;}
-    return true;
-#else
-    lengthModelMissing_=true;return false;
 #endif
+    // Two first callers may map the same read-only file concurrently.
+    // Only one immutable snapshot is published, not two resident models.
+    // A concurrent trim/reload invalidates stale mappers before publishing.
+    {
+        std::lock_guard<std::mutex> lock(lengthModelMutex_);
+        if(epoch!=lengthModelEpoch_||lengthModelMissing_.load(std::memory_order_relaxed))return {};
+        if(lengthModel_)return lengthModel_;
+        if(!loaded){lengthModelMissing_.store(true,std::memory_order_relaxed);return {};}
+        lengthModel_=loaded;
+    }
+    return loaded;
 }
 
 std::string Engine::to_lower_ascii(const std::string& s) {
@@ -550,7 +579,7 @@ bool Engine::load_lexicon_tsv(const std::string& path, bool allowBuild) {
         }
     }
     modelPath_=dir+"swipe-model.bin";
-    lengthModelPath_=dir+"length-language.bin";lengthModel_.reset();lengthModelMissing_=false;
+    lengthModelPath_=dir+"length-language.bin";discard_length_model(false,true);
     if(!indexMapping_ && map_index(dir+"deletes.gbidx")){
         for(auto& bucket:swipe_buckets_)bucket.clear();
         alphabetical_.clear();
@@ -1979,7 +2008,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // branch did not pass strict tests and is intentionally disabled.
     // All prior automatic decisions and protected/source-covered raw tokens
     // retain precedence; only ranked mechanical one-character length edits.
-    if(max_out==3 && spatial && !lengthModelMissing_ && mapped_index() && !valid && !keep && autocorrect_enabled_ && token==lower &&
+    if(max_out==3 && spatial && !lengthModelMissing_.load(std::memory_order_relaxed) && mapped_index() && !valid && !keep && autocorrect_enabled_ && token==lower &&
        lower.size()>=3 && lower.size()<=12 && !results.empty()&&!results.front().auto_apply &&
        !scored.empty() && !attested_literals::contains(lower)&&!curated_literals::contains(lower)&&!dialect_literals::contains(lower) && !length_source_covered(lower)){
         std::unordered_set<std::string> seen;
@@ -2036,10 +2065,10 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             if(kind==1||kind==2)lengthCandidates.push_back({w,length_research::Vec(f,f+26)});
             if(++n>=8)break;
         }
-        if(!lengthCandidates.empty() && prepare_length_model())try{
+        if(!lengthCandidates.empty())if(auto model=prepare_length_model())try{
             // Same frozen 107-feature numeric MLP and independently calibrated
             // spatial confidence. The raw option is an explicit competitor.
-            auto group=length_research::features(lengthModel_->language,lower,prev_word,true,lengthCandidates);
+            auto group=length_research::features(model->language,lower,prev_word,true,lengthCandidates);
             auto selected=length_research::decide(group,length_research::probabilities(group),true);
             if(!selected.empty()){
                 auto updated=results;
@@ -2054,14 +2083,14 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                 if(updated.size()>max_out)updated.resize(max_out);
                 results.swap(updated);
             }
-        }catch(...){lengthModel_.reset();lengthModelMissing_=true;}
+        }catch(...){discard_length_model(true);}
     }
     return results;
 }
 
 // Swipe and trim operations share the worker queue. Tap ranking never
 // touches the neural model. Load lazily, with hysteresis after pressure.
-void Engine::trim_memory(){network_.reset();lengthModel_.reset();}
+void Engine::trim_memory(){network_.reset();discard_length_model();}
 bool Engine::prepare_network() const {
     if(modelPath_.empty() || modelMissing_)return false;
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_SIMULATOR

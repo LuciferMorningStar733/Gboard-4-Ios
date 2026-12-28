@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <atomic>
+#include <mutex>
 #include <marisa.h>
 #include <memory>
 #include <cstdint>
@@ -66,9 +68,14 @@ private:
     std::vector<Candidate> suggest_impl(const std::string&, const std::string&, size_t, const std::vector<Point2D>&, bool includeManual) const;
     std::string modelPath_;
     std::string lengthModelPath_;
+    // Tap suggestions on the serial worker and immediate Space decisions
+    // can rank concurrently. Publish only immutable owning snapshots.
+    mutable std::mutex lengthModelMutex_;
     mutable std::shared_ptr<const length_research::Bundle> lengthModel_;
-    mutable bool lengthModelMissing_=false;
-    bool prepare_length_model() const;
+    mutable std::atomic<bool> lengthModelMissing_{false};
+    mutable uint64_t lengthModelEpoch_=0;
+    std::shared_ptr<const length_research::Bundle> prepare_length_model() const;
+    void discard_length_model(bool missing=false, bool reload=false) const;
     mutable std::shared_ptr<swipekb::SwipeNet> network_;
     mutable bool modelMissing_=false;
     bool prepare_network() const;

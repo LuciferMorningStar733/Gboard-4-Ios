@@ -44,6 +44,31 @@ final class SpatialLengthRescueTests: XCTestCase {
         XCTAssertNil(worker.boundaryCandidate(token:raw,previous:context,points:taps))
     }
 
+    // The actual wrapper can run the strip lookup on its worker at the
+    // same time as the immediate space-boundary lookup. Repeatedly trim
+    // between pairs so both can encounter the lazy mapped model cold.
+    @MainActor func testConcurrentColdStripAndBoundaryKeepOwningSnapshots() {
+        let worker=OfflineEngineWrapper()
+        _ = worker.suggestSync(token:"ready")
+        for i in 0..<180 {
+            worker.trimMemory()
+            _ = worker.suggestSync(token:"ready")
+            let (context,raw,target,pairs)=cases[i % cases.count]
+            let taps=pairs.map { CGPoint(x:$0.0,y:$0.1) }
+            let lock=NSLock()
+            var matches=[Bool]()
+            DispatchQueue.concurrentPerform(iterations:2) { lane in
+                let item=lane==0
+                    ? worker.suggestSync(token:raw,prevWord:context,points:taps).first
+                    : worker.boundaryCandidate(token:raw,previous:context,points:taps)
+                lock.lock()
+                matches.append(item?.word==target && item?.autoApply==true)
+                lock.unlock()
+            }
+            XCTAssertEqual(matches,[true,true],"round \(i) \(raw)")
+        }
+    }
+
     @MainActor func testMissingLengthModelFailsClosed() throws {
         let root = try XCTUnwrap(Bundle.main.builtInPlugInsURL).appendingPathComponent("GlassBoardKeyboard.appex")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

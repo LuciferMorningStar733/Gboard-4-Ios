@@ -194,8 +194,8 @@ public final class OfflineEngineWrapper {
         gb_engine_is_protected_token(token)
     }
 
-    public func suggestSync(token: String, prevWord: String = "", maxOut: Int = 3) -> [SuggestionItem] {
-        queue.sync { rankReadOnly(token:token, prevWord:prevWord, maxOut:maxOut) }
+    public func suggestSync(token: String, prevWord: String = "", maxOut: Int = 3, points:[CGPoint]=[]) -> [SuggestionItem] {
+        queue.sync { rankReadOnly(token:token, prevWord:prevWord, maxOut:maxOut, points:points) }
     }
 
     private func rankReadOnly(token:String, prevWord:String, maxOut:Int, points:[CGPoint]=[]) -> [SuggestionItem] {
