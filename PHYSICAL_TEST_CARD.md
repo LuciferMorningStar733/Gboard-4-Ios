@@ -25,7 +25,7 @@ Use this card only after a successful iPhoneOS archive and simulator review.
 - Screen recording can compare visible popup and text timings to within approximately one frame, but does not measure physical touch or haptic onset. Compare under identical conditions, and share any diagnosed stage that is consistently over a frame (about 16.7 ms on a 60 Hz screen).
 - Also verify long press/flick, an intentional standalone swipe, rapid overlapping taps, backspace repeat, Space trackpad, field switch, selection/cursor movement and cancelled touches. No earlier touch should be inserted after it is cancelled or delivered into another document.
 
-## App-only local calibration and practice (Beta 59+)
+## App-only local calibration and practice (Beta 60+)
 
 In Synapse → Typing → Playground → Local typing practice and calibration, label the keyboard you manually selected. Enable autocorrect, English (India), normal typing field. The 15 controls match the Android standalone calibrator; type the exact raw word then Space without tapping a suggestion. Failed raw observation is an invalid attempt, not a score. First three and >=12/15 repaired passes this **practice calibration only**, never matched Android Gboard.
 

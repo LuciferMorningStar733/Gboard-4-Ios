@@ -75,7 +75,7 @@ enum PhysicalQA {
         .init(id:"hi2",category:"Hinglish",text:"bhai message bhej dena jab ghar pahunch jao, chai peene chalte hain"),
         .init(id:"dk1",category:"Dakhani",text:"nakko miya abich aaraam karo, kal milte apan theek hai"),
         .init(id:"dk2",category:"Dakhani",text:"hau bhai chai peene chalo, kaiku itna jaldi jaare miya"),
-        .init(id:"tech1",category:"Technical literals",text:"git status; sudo apt update; cd ~/projects; print("hello")"),
+        .init(id:"tech1",category:"Technical literals",text:"git status; sudo apt update; cd ~/projects; print('hello')"),
         .init(id:"tech2",category:"Technical literals",text:"npm run build -- --mode=dev; ssh user@example.com"),
         .init(id:"sym1",category:"Symbols and emoji",text:"Price ₹250, battery 85%, meeting at 10:30 🙂"),
         .init(id:"cas1",category:"Casual",text:"bro that's wild lol, I'll call you later when I'm free"),
