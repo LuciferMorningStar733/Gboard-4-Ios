@@ -133,14 +133,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             String((inputProxy.documentContextAfterInput ?? "").prefix(32)) == expected.after
     }
     private func observeContext() {
-        if let task=pendingGlide, task.document != documentID ||
-            task.anchor != cursor() || inputProxy.selectedText?.isEmpty == false {
-            cancelGlide()
-        }
+        if let task=pendingGlide,!glideContextValid(task) {cancelGlide()}
         guard !sendingLiteral, let expected = stamp ?? undoStamp else { return }
         let actual = cursor()
         if actual == expected {
             pendingEcho = nil
+        } else if isSwipeResult,Self.matchesCommit(actual,expected,suffix:swipeInsertion) {
+            stamp=actual
+            pendingEcho=nil
         } else if !awaitingEcho(actual,expected:expected) {
             if !reanchor(actual,from:expected) { resetEditing() }
         }
@@ -157,16 +157,36 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         case accent(KeySpec, String)
         case repeatDelete
     }
-    private var pendingGlide:(ticket:Int, document:UUID, anchor:CursorStamp?)?
+    private struct PendingGlide {
+        let ticket:Int
+        let document:UUID
+        let anchor:CursorStamp?
+        var acknowledgement:CursorStamp?=nil
+        var suffix=""
+        var extraEcho:CursorStamp?=nil
+    }
+    private var pendingGlide:PendingGlide?
     private var following:[FollowingInput]=[]
+    // During a synchronous drain, an acknowledged same-UUID host edit can
+    // invalidate all other already released keys without invalidating fresh
+    // touches that actually begin in the new context.
+    private var interruptedInputSerial:UInt64=0
+    private var drainingInputDepth=0
+    private func interruptInput() {interruptedInputSerial &+= 1}
+    private func glideContextValid(_ task:PendingGlide)->Bool {
+        guard task.document==documentID,inputProxy.selectedText?.isEmpty != false,floating==nil else {return false}
+        let live=cursor()
+        if live==task.anchor {return true}
+        guard let intended=task.acknowledgement else {return false}
+        return (task.extraEcho != nil && live==task.extraEcho) || Self.matchesCommit(live,intended,suffix:task.suffix)
+    }
     private func cancelGlide() {
         pendingGlide=nil
         following.removeAll(keepingCapacity:false)
     }
     private func enqueue(_ event:FollowingInput) -> Bool {
         guard let task=pendingGlide else {return false}
-        guard task.document==documentID, task.anchor==cursor(),
-              inputProxy.selectedText?.isEmpty != false, floating==nil else {
+        guard glideContextValid(task) else {
             cancelGlide()
             return false
         }
@@ -175,9 +195,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func resumeInput(_ batch:[FollowingInput]) {
         guard let origin=documentID else {return}
-        let epoch=appearanceEpoch
+        let epoch=appearanceEpoch,serial=interruptedInputSerial
+        drainingInputDepth+=1
+        defer{drainingInputDepth-=1}
         for event in batch {
-            guard connected, appearanceEpoch==epoch, documentID==origin else {break}
+            guard connected, appearanceEpoch==epoch, interruptedInputSerial==serial,documentID==origin else {break}
             if enqueue(event) {continue}
             switch event {
             case let .tap(key,contact,tap,queuedAt):
@@ -839,9 +861,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard let text = FixExcerpt.replacement(preview,stamp:opening,live:cursor()),
               text != preview.original else { return false }
         resetEditing()
+        let epoch=appearanceEpoch
         guard cursor() == opening else { return false }
         guard replaceSuffix(preview.original,with:text,at:opening) else {return false}
-        if remember { profile.value.rememberFix(preview.original,preview.suggested) }
+        if remember,safeProse,acknowledgedCursor(replacing(preview.original,with:text,at:opening),suffix:text,epoch:epoch) != nil {
+            profile.value.rememberFix(preview.original,preview.suggested)
+        }
         canvasView.pulse()
         return true
     }
@@ -1220,7 +1245,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 verifiedLiteralContext=actual
             }
             if expected != actual {
-                if key.kind=="char", key.label.first?.isLetter==true, awaitingEcho(actual,expected:expected) {
+                if isSwipeResult,Self.matchesCommit(actual,expected,suffix:swipeInsertion) {
+                    stamp=actual
+                } else if key.kind=="char", key.label.first?.isLetter==true, awaitingEcho(actual,expected:expected) {
                     outstanding=expected
                 } else if !reanchor(actual,from:expected) { resetEditing() }
             }
@@ -1247,12 +1274,23 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 // implicit inter-word gap is inserted. Never send the
                 // following literal into that new field.
                 let epoch=appearanceEpoch
-                guard let origin=documentID else {resetEditing();return}
+                guard let opening=cursor(),opening==stamp else {interruptInput();resetEditing();return}
+                let gap=opening.appending(" ")
                 inputProxy.insertText(" ")
-                guard connected,appearanceEpoch==epoch,documentID==origin else {
+                guard connected,appearanceEpoch==epoch,documentID==opening.id else {
+                    interruptInput()
                     resetEditing()
                     return
                 }
+                let visible=cursor()
+                if Self.matchesCommit(visible,gap,suffix:" ") {
+                    verifiedLiteralContext=visible
+                } else if visible==opening {
+                    // Known older echo: preserve the logical gap as part of
+                    // the new token's cursor, without authorizing deletion.
+                    outstanding=gap
+                    verifiedLiteralContext=visible
+                } else {interruptInput();resetEditing();return}
             }
             resetEditing()
         }
@@ -1385,7 +1423,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let behind = outstanding != nil && observed == acknowledged
             pendingEcho = behind ? acknowledged : ((observed == nil || observed == prior) ? prior : nil)
             if let prior, observed != nil, observed != prior, observed != expected, !behind {
-                if !reanchor(observed,from:expected,inserting:true) { resetEditing() }
+                if !reanchor(observed,from:expected,inserting:true) {interruptInput();resetEditing()}
                 return
             }
             refreshSuggestionsAsync(expected:expected)
@@ -1431,10 +1469,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             valid:valid,apply:{ [weak self] word in
                 guard let self,valid(),Profile.allowed(word) else {return}
                 let prev=self.previousWordBeforeCurrentToken()
+                let epoch=self.appearanceEpoch
                 if token != word {
                     guard self.replaceSuffix(token,with:word,at:opening) else {return}
                 }
-                self.learn(word,prev:prev,explicit:true)
+                if self.acknowledgedCursor(self.replacing(token,with:word,at:opening),suffix:word,epoch:epoch) != nil {
+                    self.learn(word,prev:prev,explicit:true)
+                }
                 self.dismissFloating()
             },setup:{[weak self] in self?.dismissFloating();self?.openDrawer(.fix)},
             close:{[weak self] in self?.dismissFloating()})
@@ -1460,7 +1501,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         generation += 1
         let ticket = generation
         let epoch=appearanceEpoch
-        pendingGlide=(ticket,document,start)
+        pendingGlide=PendingGlide(ticket:ticket,document:document,anchor:start)
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
             let began=CACurrentMediaTime()
@@ -1506,45 +1547,101 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 let word = top.word
                 self.count { $0.swipes+=1; $0.words+=1 }
                 var revision:(original:String,replacement:String)?
+                let insertion=prefix+word
+                var beforeWrite=start
+                var intended=start?.appending(insertion)
                 if self.canLearn, self.isSwipeResult, self.swipeRevision==nil,
                    let opening=start, self.stamp==opening, opening.permits(self.currentToken),
                    opening.after?.isEmpty != false, prefix==" ",
                    let replacement=SwipeReview.pick(self.currentToken,self.suggestions,next:word,profile:self.profile.value),
                    self.cursor()==opening {
                     let old=self.currentToken
-                    guard self.exchangeSwipe(old,for:replacement,at:opening) else {
+                    let replacementText=replacement+insertion
+                    guard self.exchangeSwipe(old,for:replacementText,at:opening) else {
                         self.resetEditing()
                         return
                     }
+                    // One host insertion avoids navigating between the
+                    // retrospective correction and the next swipe word.
+                    beforeWrite=self.replacing(old,with:"",at:opening)
+                    intended=self.replacing(old,with:replacementText,at:opening)
                     revision=(old,replacement)
+                } else {
+                    if intended==nil {
+                        // Some empty/transient proxies return nil before a
+                        // first edit. Only a matching visible acknowledgement
+                        // can bind the resulting swipe to that context.
+                        let empty=CursorStamp(id:document,before:"",after:String((self.inputProxy.documentContextAfterInput ?? "").prefix(32)))
+                        intended=empty.appending(insertion)
+                    }
+                    self.inputProxy.insertText(insertion)
                 }
-                self.inputProxy.insertText(prefix + word)
-                guard self.connected,self.appearanceEpoch==epoch,self.documentID==document else {
-                    // The host may have navigated in response to insertion.
-                    // Do not attach the old swipe result to its new cursor.
+                guard self.connected,self.appearanceEpoch==epoch,self.documentID==document,let intended else {
                     self.resetEditing()
                     return
                 }
-                if shift == 1 { self.canvasView.shiftState = 0 }
+                if shift == 1 {self.canvasView.shiftState=0}
                 self.resetEditing()
-                self.swipeRevision=revision
-                self.currentToken = word
-                self.stamp = self.cursor()
-                self.isSwipeResult = true
-                self.swipeInsertion = prefix + word
-                self.suggestions = results
-                self.rebuildToolbar()
-                if self.documentID==document {self.resumeInput(batch)}
+                let live=self.cursor()
+                guard self.connected,self.appearanceEpoch==epoch else {return}
+                if Self.matchesCommit(live,intended,suffix:insertion),let live {
+                    self.publishSwipe(word:word,insertion:insertion,revision:revision,results:results,live:live,batch:batch)
+                } else if live==beforeWrite || live==start {
+                    // Preserve already released keys and new input order for
+                    // one bounded delayed acknowledgement; no stale cursor
+                    // authorizes an automatic replacement or an implicit gap.
+                    let ackTicket=self.generation
+                    self.pendingGlide=PendingGlide(ticket:ackTicket,document:document,anchor:beforeWrite,
+                                                   acknowledgement:intended,suffix:insertion,extraEcho:start)
+                    self.following=batch
+                    let choices=results,finalRevision=revision
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.035) { [weak self] in
+                        guard let self,self.pendingGlide?.ticket==ackTicket,self.pendingGlide?.acknowledgement != nil else {return}
+                        let queued=self.following
+                        self.cancelGlide()
+                        guard self.generation==ackTicket,let live=self.acknowledgedCursor(intended,suffix:insertion,epoch:epoch) else {
+                            self.resetEditing()
+                            return
+                        }
+                        self.publishSwipe(word:word,insertion:insertion,revision:finalRevision,results:choices,live:live,batch:queued)
+                    }
+                }
+                // A demonstrably unrelated same-UUID context is neither an
+                // acknowledgement nor an echo. Old queued actions stay inert.
             }
         }
     }
 
-    private func verifiedResult(_ intended:CursorStamp,suffix:String)->CursorStamp {
-        guard let live=cursor(),live.id==intended.id,live.after==intended.after,
-              live.before.hasSuffix(suffix), live.before.count>=suffix.count+4,
-              live.before.hasSuffix(intended.before) || intended.before.hasSuffix(live.before)
-        else {return intended}
+    private func publishSwipe(word:String,insertion:String,revision:(original:String,replacement:String)?,
+                              results:[SuggestionItem],live:CursorStamp,batch:[FollowingInput]) {
+        guard connected,documentID==live.id else {return}
+        swipeRevision=revision
+        currentToken=word
+        stamp=live
+        isSwipeResult=true
+        swipeInsertion=insertion
+        suggestions=results
+        rebuildToolbar()
+        if documentID==live.id {resumeInput(batch)}
+    }
+
+    private static func matchesCommit(_ live:CursorStamp?,_ intended:CursorStamp,suffix:String)->Bool {
+        let relevant=String(suffix.suffix(96))
+        guard let live,live.id==intended.id,live.after==intended.after,
+              live.before.hasSuffix(relevant) else {return false}
+        return live==intended || (min(live.before.count,intended.before.count)>=relevant.count+4 &&
+            (live.before.hasSuffix(intended.before) || intended.before.hasSuffix(live.before)))
+    }
+    private func acknowledgedCursor(_ intended:CursorStamp,suffix:String,epoch:UInt64)->CursorStamp? {
+        guard connected,appearanceEpoch==epoch,let live=cursor(),appearanceEpoch==epoch,
+              Self.matchesCommit(live,intended,suffix:suffix) else {return nil}
         return live
+    }
+    private func replacing(_ old:String,with new:String,at anchor:CursorStamp)->CursorStamp {
+        CursorStamp(id:anchor.id,before:String(anchor.before.dropLast(old.count)),after:anchor.after).appending(new)
+    }
+    private func verifiedResult(_ intended:CursorStamp,suffix:String)->CursorStamp {
+        acknowledgedCursor(intended,suffix:suffix,epoch:appearanceEpoch) ?? intended
     }
 
     // A proxy may synchronously change the active app or selection inside
@@ -1554,19 +1651,54 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let epoch=appearanceEpoch
         editingHost=true
         defer {editingHost=false}
+        // A document identifier can remain unchanged when a host moves
+        // the cursor or replaces its text during one delete. Recognize only
+        // the original and already attempted shrinking contexts; delayed
+        // echoes are allowed, but never a new unrelated context or right side.
+        var attempted:Set<String>=[anchor.before]
+        var shrinking=anchor.before
+        func knownEcho(_ left:String)->Bool {
+            let count=left.count
+            return attempted.contains(left) || (count>=4 && attempted.contains(where:{ expected in
+                expected.count>=4 && (left.hasSuffix(expected) || expected.hasSuffix(left))
+            }))
+        }
         func current() -> UITextDocumentProxy? {
             let p=inputProxy
-            guard p.selectedText?.isEmpty != false,Self.safeID(p)==anchor.id,
-                  epoch==appearanceEpoch,connected else {return nil}
+            guard Self.safeID(p)==anchor.id,epoch==appearanceEpoch,connected else {return nil}
+            let before=p.documentContextBeforeInput
+            // UIKit legitimately reports nil once the last character before
+            // the cursor was removed. Only that known-empty state qualifies.
+            guard before != nil || shrinking.isEmpty else {return nil}
+            let left=String((before ?? "").suffix(96))
+            let right=String((p.documentContextAfterInput ?? "").prefix(32))
+            guard right==anchor.after,knownEcho(left),p.selectedText?.isEmpty != false,Self.safeID(p)==anchor.id,
+               epoch==appearanceEpoch,connected else {return nil}
             return p
         }
         for _ in old {
-            guard let proxy=current() else {return false}
+            guard let proxy=current() else {interruptInput();return false}
             proxy.deleteBackward()
+            shrinking=String(shrinking.dropLast())
+            attempted.insert(shrinking)
         }
-        guard let proxy=current() else {return false}
-        if !new.isEmpty {proxy.insertText(new)}
-        return connected && epoch==appearanceEpoch && documentID==anchor.id
+        guard let proxy=current() else {interruptInput();return false}
+        if new.isEmpty {return true}
+        proxy.insertText(new)
+        guard connected,epoch==appearanceEpoch,documentID==anchor.id else {interruptInput();return false}
+        let intended=replacing(old,with:new,at:anchor)
+        let live=cursor()
+        if Self.matchesCommit(live,intended,suffix:new) {return true}
+        // The final insert can itself navigate within the same UUID. A
+        // known older delete echo is not authorization to learn/undo, but
+        // is compatible with a successful pending insertion.
+        if let live,live.id==anchor.id,live.after==anchor.after,knownEcho(live.before) {return true}
+        if live==nil,shrinking.isEmpty,proxy.selectedText?.isEmpty != false,
+           proxy.documentContextBeforeInput==nil,
+           String((proxy.documentContextAfterInput ?? "").prefix(32))==anchor.after,
+           connected,epoch==appearanceEpoch,documentID==anchor.id {return true}
+        interruptInput()
+        return false
     }
 
     private func exchangeSwipe(_ old:String,for new:String,at anchor:CursorStamp)->Bool {
@@ -1577,10 +1709,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if let pair=swipeRevision,let expected=stamp,expected==cursor(),
            expected.permits(pair.replacement+swipeInsertion) {
             let inserted=swipeInsertion
-            if exchangeSwipe(pair.replacement+inserted,for:pair.original+inserted,at:expected) {
+            let old=pair.replacement+inserted,new=pair.original+inserted,epoch=appearanceEpoch
+            if exchangeSwipe(old,for:new,at:expected),
+               let live=acknowledgedCursor(replacing(old,with:new,at:expected),suffix:new,epoch:epoch) {
                 reject(pair.original,pair.replacement)
                 swipeRevision=nil
-                stamp=cursor()
+                stamp=live
             } else { resetEditing() }
             return
         }
@@ -1601,12 +1735,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let prior=String(expected.before.dropLast(undo.appliedWord.count+undo.trailingSeparator.count))
             let target=CursorStamp(id:expected.id,before:prior,after:expected.after).appending(restored)
             resetEditing()
+            let epoch=appearanceEpoch
             guard replaceSuffix(undo.appliedWord+undo.trailingSeparator,with:restored,at:expected) else {return}
+            guard let live=acknowledgedCursor(target,suffix:restored,epoch:epoch) else {return}
             count { $0.undos+=1 }
             guard profile.value.shortcuts?[undo.originalTyped] == nil else {return}
             reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased())
-            guard profile.value.options.suggestions,let live=cursor(),live==verifiedResult(target,suffix:restored),
-                  live.before.hasSuffix(restored) else {return}
+            guard profile.value.options.suggestions else {return}
             stamp=live
             restoredChoice=undo
             var alternatives=[undo.originalTyped,undo.appliedWord]
@@ -1875,6 +2010,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // In particular, a successful insertText call is not an acknowledgement.
         let epoch=appearanceEpoch
         let origin=expected?.id ?? documentID
+        let queuedAnchor=drainingInputDepth>0 ? cursor():nil
         let eligible=safe && canLearn
         let evaluated=automatic
         let uncertain=evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
@@ -1887,7 +2023,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         inputProxy.insertText(separator)
         resetEditing(keepStrip:keepStrip)
-        guard connected,appearanceEpoch==epoch,documentID==origin else {return}
+        guard connected,appearanceEpoch==epoch,documentID==origin else {interruptInput();return}
+        if let queuedAnchor {
+            let observed=cursor()
+            if observed != queuedAnchor && !Self.matchesCommit(observed,queuedAnchor.appending(separator),suffix:separator) {
+                interruptInput()
+                return
+            }
+        }
         if let expected,teach || !acceptedTaps.isEmpty {
             let intended=expected.appending(separator)
             let suffix=token+separator
@@ -2062,8 +2205,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard expected.before.hasSuffix(suffix),expected==cursor() else {resetEditing();return}
             resetEditing()
             if chosen != undo.originalTyped {
-                guard replaceSuffix(suffix,with:chosen+undo.trailingSeparator,at:expected) else {return}
-                if profile.value.learn && chosen==undo.appliedWord {
+                let value=chosen+undo.trailingSeparator,epoch=appearanceEpoch
+                guard replaceSuffix(suffix,with:value,at:expected) else {return}
+                if canLearn && chosen==undo.appliedWord,
+                   acknowledgedCursor(replacing(suffix,with:value,at:expected),suffix:value,epoch:epoch) != nil {
                     profile.value.rejected[undo.originalTyped.lowercased()]=nil
                     engine.configure(profile.value)
                 }
@@ -2089,23 +2234,26 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
            !profile.value.pins.contains(original), Profile.validFix(original,chosen) {
             confirmedLiteral=original
         }
+        let epoch=appearanceEpoch
+        let committed=chosen+" "
         if chosen != original {
             guard cursor()==expected else {resetEditing();return}
-            guard replaceSuffix(original,with:chosen,at:expected) else {resetEditing();return}
+            guard replaceSuffix(original,with:committed,at:expected) else {resetEditing();return}
+        } else {
+            guard documentID==expected.id else {resetEditing();return}
+            inputProxy.insertText(" ")
         }
-        guard documentID==expected.id else {resetEditing();return}
-        inputProxy.insertText(" ")
-        guard documentID==expected.id else {resetEditing();return}
-        let committedTail=String((expectedPrefix+chosen+" ").suffix(96))
-        if canLearn, let actual=cursor(), actual.id==expected.id,
-           actual.before.hasSuffix(committedTail), actual.after==expected.after {
+        guard connected,appearanceEpoch==epoch,documentID==expected.id else {resetEditing();return}
+        let intended=CursorStamp(id:expected.id,before:expectedPrefix,after:expected.after).appending(committed)
+        let confirmed=acknowledgedCursor(intended,suffix:committed,epoch:epoch)
+        if canLearn,confirmed != nil {
             if let pair=rejectedChoice {reject(pair.0,pair.1)}
             if let literal=confirmedLiteral {profile.value.confirmChoice(literal,chosen)}
             if wasSwipe, chosen != original {profile.value.choseSwipe(original,chosen)}
             learn(chosen,prev:prev,explicit:true)
         }
         resetEditing(keepStrip:true)
-        predictNext(chosen)
+        predictNext(confirmed != nil ? chosen:"")
     }
 
     private var resizeBar:UIStackView?

@@ -901,6 +901,23 @@ final class InlineReviewTests:XCTestCase {
         XCTAssertEqual(LocalProfile(store).value.approvedFixes?["defaukt"],"default")
         XCTAssertFalse(board.applyReviewedFix(preview,opening:opening,remember:true))
     }
+    @MainActor func testInterruptedReviewedFixDoesNotRememberWrongHostText() throws {
+        let suite=UUID().uuidString
+        let store=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{store.removePersistentDomain(forName:suite)}
+        let doc=Document(),board=KeyboardViewController()
+        board.testProxy=doc
+        board.useTestDefaults(store)
+        board.loadViewIfNeeded()
+        doc.text="my defaukt "
+        let opening=CursorStamp(id:doc.documentIdentifier,before:doc.text,after:"")
+        let preview=GeminiFixPreview(original:"defaukt ",suggested:"default",modelUsed:"stub",contextFingerprint:"stub")
+        doc.onInsert={ [weak doc] _ in doc?.text="unrelated default " }
+        XCTAssertFalse(board.applyReviewedFix(preview,opening:opening,remember:true))
+        XCTAssertNil(LocalProfile(store).value.approvedFixes?["defaukt"])
+        XCTAssertEqual(doc.text,"unrelated default ")
+    }
+
     func testBlockedSnippetsAndOfflineFix() {
         for text in ["password hello","OTP hello","test@host.com","secret word","number123","https://example.com","a_b","API key here"] {
             let stamp = CursorStamp(id:UUID(),before:text,after:"")
@@ -2168,6 +2185,88 @@ final class HandoffTests:XCTestCase {
         XCTAssertEqual(next.text,"private")
     }
 
+    @MainActor func testSameUUIDCursorMoveDuringCorrectionStopsRemainingDeletes() throws {
+        let board=KeyboardViewController(),doc=Document()
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(defaults)
+        profile.value.correct=true
+        profile.value.options.capitalize=false
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        doc.text="please "
+        doc.onDelete={ [weak doc] in
+            doc?.text="unrelated"
+            doc?.right=" moved cursor"
+        }
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for id in ["char_t","char_e","char_h","space"] {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+        }
+        XCTAssertEqual(doc.text,"unrelated")
+        XCTAssertEqual(doc.right," moved cursor")
+        XCTAssertNil(LocalProfile(defaults).value.words["the"])
+    }
+
+    @MainActor func testCorrectionAcceptsKnownDelayedAndRollingContextEchoes() throws {
+        let board=KeyboardViewController(),doc=Document()
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(defaults)
+        profile.value.correct=true
+        profile.value.options.capitalize=false
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for delayed in [true,false] {
+            doc.documentIdentifier=UUID()
+            doc.text="a deliberately long visible context "
+            let prefix=doc.text
+            doc.right=""
+            doc.limit=delayed ? nil:20
+            doc.acknowledge()
+            doc.onDelete=nil;doc.onInsert=nil
+            board.textDidChange(nil)
+            for id in ["char_t","char_e","char_h"] {
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            }
+            if delayed {
+                let echo=doc.text
+                doc.onDelete={ [weak doc] in doc?.buffered=echo }
+                doc.onInsert={ [weak doc] _ in doc?.acknowledge() }
+            }
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id=="space"}))
+            XCTAssertEqual(doc.text,prefix+"the ")
+        }
+    }
+
+    @MainActor func testUndoneCorrectionDoesNotTrainWhenSameUUIDHostReplacesText() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(defaults)
+        profile.value.correct=true
+        profile.value.learn=true
+        profile.value.options.capitalize=false
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws{board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))}
+        doc.text="please "
+        for id in ["char_t","char_e","char_h","space"] {try tap(id)}
+        XCTAssertEqual(doc.text,"please the ")
+        doc.onInsert={ [weak doc] value in if value.hasSuffix(" ") {doc?.text="other teh "} }
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"other teh ")
+        XCTAssertNil(LocalProfile(defaults).value.rejected["teh"])
+    }
+
     @MainActor func testInterruptedSwipeAndRepeatDoNotFollowNewApp() async throws {
         let board=KeyboardViewController(),doc=Document()
         board.testProxy=doc
@@ -2578,7 +2677,7 @@ extension Integration {
         // Same document identity is not enough: the host changed its text
         // synchronously at the final boundary while retaining its UUID.
         first.onInsert={ [weak first] value in
-            if value==" " {first?.text="interrupted "}
+            if value.hasSuffix(" ") {first?.text="interrupted "}
         }
         try typeAndChoose(first)
         XCTAssertEqual(first.text,"interrupted ")
@@ -2899,6 +2998,122 @@ final class ContactScopeTests:XCTestCase {
         XCTAssertEqual(next.text,"new")
         board.canvasDidTapKey(try key("char_b"))
         XCTAssertEqual(next.text,"newb","A stale swipe must not create an extra leading space")
+    }
+
+    @MainActor func testSameUUIDSwipeInsertionMutationDropsOldQueue() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        doc.onInsert={ [weak doc] _ in doc?.text="replacement" }
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("char_a"))
+        for _ in 0..<40 {
+            if !doc.text.isEmpty {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        XCTAssertEqual(doc.text,"replacement")
+        doc.onInsert=nil
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(doc.text,"replacementb","No stale swipe gap after same-UUID mutation")
+    }
+
+    @MainActor func testSameUUIDGapMutationStopsTrailingLiteral() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        try swipeScreen(board)
+        for _ in 0..<40 {
+            if !doc.text.isEmpty {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        XCTAssertFalse(doc.text.isEmpty)
+        doc.onInsert={ [weak doc] value in if value==" " {doc?.text="replacement"} }
+        board.canvasDidTapKey(try key("char_a"))
+        XCTAssertEqual(doc.text,"replacement")
+        doc.onInsert=nil
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(doc.text,"replacementb")
+    }
+
+    @MainActor func testQueuedLiteralMutationInvalidatesRemainingReleasedKeys() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        doc.onInsert={ [weak doc] value in if value=="a" {doc?.text="replacement"} }
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("char_a"))
+        board.canvasDidTapKey(try key("char_b"))
+        for _ in 0..<40 {
+            if doc.text.hasPrefix("replacement") {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        XCTAssertEqual(doc.text,"replacement")
+        doc.onInsert=nil
+        board.canvasDidTapKey(try key("char_c"))
+        XCTAssertEqual(doc.text,"replacementc")
+    }
+
+    @MainActor func testQueuedBoundaryMutationInvalidatesRemainingReleasedKey() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        doc.onInsert={ [weak doc] value in if value==" " {doc?.text="replacement"} }
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("space"))
+        board.canvasDidTapKey(try key("char_a"))
+        for _ in 0..<40 {
+            if doc.text.hasPrefix("replacement") {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        XCTAssertEqual(doc.text,"replacement")
+        doc.onInsert=nil
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(doc.text,"replacementb")
+    }
+
+    @MainActor func testDelayedSwipeEchoAndNewKeyPreserveQueueOrder() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        let b=try key("char_b")
+        doc.reportsLater=true
+        var swipe=""
+        doc.onInsert={ [weak doc,weak board] value in
+            guard let doc,doc.reportsLater else{return}
+            swipe=value
+            DispatchQueue.main.async {
+                doc.acknowledge();doc.reportsLater=false
+                board?.textDidChange(nil)
+                board?.canvasDidTapKey(b)
+            }
+        }
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("char_a"))
+        for _ in 0..<60 {
+            if doc.text.hasSuffix(" ab") {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        XCTAssertFalse(swipe.isEmpty)
+        XCTAssertEqual(doc.text,swipe+" ab")
+    }
+
+    @MainActor func testDelayedSwipeGapEchoKeepsNewTokenSeparate() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        try swipeScreen(board)
+        for _ in 0..<40 {
+            if !doc.text.isEmpty {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        let swipe=doc.text
+        XCTAssertFalse(swipe.isEmpty)
+        doc.reportsLater=true
+        board.canvasDidTapKey(try key("char_a"))
+        XCTAssertEqual(doc.text,swipe+" a")
+        doc.acknowledge();doc.reportsLater=false;board.textDidChange(nil)
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(doc.text,swipe+" ab")
     }
 
     @MainActor func testSwitchOnImplicitSwipeGapStopsTrailingLiteral() async throws {
