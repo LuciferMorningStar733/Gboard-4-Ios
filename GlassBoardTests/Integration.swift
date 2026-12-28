@@ -2676,3 +2676,248 @@ extension Integration {
         XCTAssertEqual(doc.text,"sudo receivables ")
     }
 }
+
+// Hosted edit-proxy tests exercise the same touch-down, ordered-release,
+// timer and controller paths used by UIKit; they do not fabricate UITouch
+// events or claim physical-device coverage.
+final class ContactScopeTests:XCTestCase {
+    @MainActor private func rig(learn:Bool=false)throws->(KeyboardViewController,Document,UserDefaults,String) {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        let local=LocalProfile(defaults)
+        local.value.learn=learn
+        local.value.correct=false
+        local.value.options.capitalize=false
+        local.value.options.period=false
+        local.value.options.adapt=false
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        board.testCanvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        return (board,doc,defaults,suite)
+    }
+
+    @MainActor private func key(_ id:String)throws->KeySpec {
+        try XCTUnwrap(LayoutSpec.loadBundled().keys(for:.letters).first{$0.id==id})
+    }
+
+    @MainActor private func down(_ canvas:KeyboardCanvasView,_ id:ObjectIdentifier,_ key:KeySpec,_ time:Double) {
+        canvas.simulateContactDown(id,key:key,at:CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height),timestamp:time)
+    }
+
+    @MainActor func testOrderedReleaseRevalidatesAfterSynchronousUnannouncedSwitch() throws {
+        let (board,first,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let next=Document(); next.text="unrelated"
+        let a=NSObject(),b=NSObject()
+        let one=ObjectIdentifier(a),two=ObjectIdentifier(b),canvas=board.testCanvas
+        let t=try key("char_t"),h=try key("char_h")
+        down(canvas,one,t,1.0)
+        down(canvas,two,h,1.02)
+        canvas.simulateContactUp(two)
+        XCTAssertTrue(first.text.isEmpty)
+        first.onInsert={ [weak board] _ in board?.testProxy=next }
+        canvas.simulateContactUp(one)
+        XCTAssertEqual(first.text,"t")
+        XCTAssertEqual(next.text,"unrelated","A previously released thumb cannot enter a different field")
+        down(canvas,two,h,2.0)
+        canvas.simulateContactUp(two)
+        XCTAssertEqual(next.text,"unrelatedh","A genuinely new contact must work immediately")
+    }
+
+    @MainActor func testSilentSwitchNewThumbAndOldCancellationDoNotPoisonRepeat() throws {
+        let (board,first,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        first.text="old"
+        let next=Document();next.text="xyz"
+        let a=NSObject(),b=NSObject(),one=ObjectIdentifier(a),two=ObjectIdentifier(b)
+        let canvas=board.testCanvas
+        down(canvas,one,try key("char_a"),1.0)
+        board.testProxy=next
+        down(canvas,two,try key("backspace"),1.03)
+        canvas.simulateContactCancellation(one)
+        canvas.simulateRepeat(two)
+        canvas.simulateContactUp(two)
+        XCTAssertEqual(first.text,"old")
+        XCTAssertEqual(next.text,"xy")
+        // A second, unannounced field switch while a backspace is still down.
+        down(canvas,one,try key("backspace"),2.0)
+        canvas.simulateRepeat(one)
+        XCTAssertEqual(next.text,"x")
+        board.testProxy=first
+        canvas.simulateRepeat(one)
+        canvas.simulateContactUp(one)
+        XCTAssertEqual(first.text,"old","The stale repeat and lift must both be inert")
+    }
+
+    @MainActor func testDelayedFieldCallbackPreservesNewContact() async throws {
+        let (board,first,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.testRequiresAppearance=true
+        board.viewWillAppear(false);board.viewDidAppear(false)
+        defer{board.viewWillDisappear(false)}
+        try await Task.sleep(nanoseconds:50_000_000)
+        let next=Document();next.text="new"
+        let a=NSObject(),b=NSObject(),one=ObjectIdentifier(a),two=ObjectIdentifier(b)
+        let canvas=board.testCanvas
+        down(canvas,one,try key("char_a"),1.0)
+        board.testProxy=next
+        down(canvas,two,try key("char_b"),1.03)
+        // UIKit delivers its field-change callback after the new finger down.
+        board.selectionDidChange(nil);board.textDidChange(nil)
+        canvas.simulateContactUp(one)
+        canvas.simulateContactUp(two)
+        XCTAssertTrue(first.text.isEmpty)
+        XCTAssertEqual(next.text,"newb")
+    }
+
+    @MainActor func testRapidReverseLiftRecycledContactsAndRepeatedDelete() throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas,a=NSObject(),b=NSObject(),one=ObjectIdentifier(a),two=ObjectIdentifier(b)
+        let t=try key("char_t"),h=try key("char_h"),back=try key("backspace")
+        for i in 0..<60 {
+            let now=Double(i)*0.10+1
+            down(canvas,one,t,now)
+            down(canvas,two,h,now+0.02)
+            canvas.simulateContactUp(two)
+            canvas.simulateContactUp(one)
+        }
+        XCTAssertEqual(doc.text,String(repeating:"th",count:60))
+        // Recycle one touch repeatedly while the other is held. This also
+        // verifies that cancelled head slots release valid later actions.
+        down(canvas,one,t,8.0)
+        for i in 0..<10 {
+            down(canvas,two,h,8.01+Double(i)*0.03)
+            canvas.simulateContactUp(two)
+        }
+        canvas.simulateContactCancellation(one)
+        XCTAssertEqual(doc.text,String(repeating:"th",count:60)+String(repeating:"h",count:10))
+        doc.text="abcdef"
+        board.textDidChange(nil)
+        down(canvas,one,back,10.0)
+        canvas.simulateRepeat(one)
+        down(canvas,two,back,10.5)
+        canvas.simulateContactUp(two)
+        canvas.simulateContactUp(one)
+        XCTAssertEqual(doc.text,"abcd","A repeated first delete must not repeat again on lift")
+    }
+
+    @MainActor func testTrackpadHoldAndDragDoNotCrossSilentFieldChange() async throws {
+        let (board,first,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let next=Document(),a=NSObject(),one=ObjectIdentifier(a)
+        first.text="abcdef";next.text="uvwxyz"
+        let canvas=board.testCanvas
+        let start=CGPoint(x:200,y:220),space=try key("space")
+        canvas.simulateSpaceDown(one,at:start,key:space)
+        try await Task.sleep(nanoseconds:510_000_000)
+        board.testProxy=next
+        canvas.dragCursor(to:CGPoint(x:170,y:200))
+        canvas.simulateContactUp(one)
+        XCTAssertEqual(first.text,"abcdef")
+        XCTAssertEqual(next.text,"uvwxyz")
+        XCTAssertTrue(next.right.isEmpty)
+        // A switch before the hold timer fires is guarded too.
+        canvas.simulateSpaceDown(one,at:start,key:space)
+        board.testProxy=first
+        try await Task.sleep(nanoseconds:510_000_000)
+        canvas.dragCursor(to:CGPoint(x:170,y:200))
+        XCTAssertEqual(first.text,"abcdef")
+        XCTAssertTrue(first.right.isEmpty)
+    }
+
+    @MainActor func testImplicitLearningRequiresAcknowledgedBoundaryAndNoInterveningEdit() async throws {
+        let (board,doc,defaults,suite)=try rig(learn:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let next=Document()
+        func prepare(_ word:String)throws {
+            board.testProxy=doc
+            doc.documentIdentifier=UUID()
+            doc.text="please "
+            doc.right=""
+            doc.reportsLater=false
+            doc.acknowledge()
+            doc.onInsert=nil
+            board.textDidChange(nil)
+            for c in word {board.canvasDidTapKey(try key("char_"+String(c)))}
+            XCTAssertEqual(doc.text,"please "+word)
+        }
+        let space=try key("space")
+        try prepare("kavro")
+        doc.onInsert={ [weak board] value in if value==" " {board?.testProxy=next} }
+        board.canvasDidTapKey(space)
+        XCTAssertNil(LocalProfile(defaults).value.words["kavro"])
+        XCTAssertTrue(next.text.isEmpty)
+        try prepare("kavro")
+        doc.onInsert={ [weak doc] value in if value==" " {doc?.text="unrelated kavro "} }
+        board.canvasDidTapKey(space)
+        XCTAssertNil(LocalProfile(defaults).value.words["kavro"],"Same UUID and matching word are not enough")
+        try prepare("kavro")
+        board.canvasDidTapKey(space)
+        XCTAssertEqual(LocalProfile(defaults).value.words["kavro"],1)
+        try prepare("zemro")
+        doc.reportsLater=true
+        board.canvasDidTapKey(space)
+        XCTAssertNil(LocalProfile(defaults).value.words["zemro"])
+        doc.acknowledge()
+        doc.reportsLater=false
+        try await Task.sleep(nanoseconds:100_000_000)
+        XCTAssertEqual(LocalProfile(defaults).value.words["zemro"],1)
+        try prepare("tavro")
+        doc.reportsLater=true
+        board.canvasDidTapKey(space)
+        doc.acknowledge()
+        doc.reportsLater=false
+        board.canvasDidTapKey(try key("char_a"))
+        try await Task.sleep(nanoseconds:100_000_000)
+        XCTAssertNil(LocalProfile(defaults).value.words["tavro"],"The delayed learning ticket expires on the next edit")
+    }
+
+    @MainActor private func swipeScreen(_ board:KeyboardViewController)throws {
+        let points=try "screen".map{ c -> CGPoint in
+            let k=try key("char_"+String(c))
+            return CGPoint(x:k.cx,y:k.cy)
+        }
+        board.canvasDidCommitSwipe(points:points,durationMs:500)
+    }
+
+    @MainActor func testSwipeInsertionSwitchClearsOldResultAndQueuedKeys() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        let next=Document();next.text="new"
+        doc.onInsert={ [weak board] _ in board?.testProxy=next }
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("char_a"))
+        for _ in 0..<40 {
+            if !doc.text.isEmpty {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        XCTAssertFalse(doc.text.isEmpty)
+        XCTAssertEqual(next.text,"new")
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(next.text,"newb","A stale swipe must not create an extra leading space")
+    }
+
+    @MainActor func testSwitchOnImplicitSwipeGapStopsTrailingLiteral() async throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        try swipeScreen(board)
+        for _ in 0..<40 {
+            if !doc.text.isEmpty {break}
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        let swiped=doc.text
+        XCTAssertFalse(swiped.isEmpty)
+        let next=Document();next.text="new"
+        doc.onInsert={ [weak board] value in if value==" " {board?.testProxy=next} }
+        board.canvasDidTapKey(try key("char_a"))
+        XCTAssertEqual(doc.text,swiped+" ")
+        XCTAssertEqual(next.text,"new")
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(next.text,"newb")
+    }
+}

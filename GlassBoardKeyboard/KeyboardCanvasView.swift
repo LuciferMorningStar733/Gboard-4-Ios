@@ -43,6 +43,15 @@ public extension KeyboardCanvasDelegate {
     func clear() { slots.removeAll() }
 }
 
+// Bind deferred touch actions to the host observed on touch-down. The
+// appearance epoch catches an old keyboard presentation, while a nil UIKit
+// document identifier is conservatively scoped to its current context revision.
+struct CanvasInputScope: Equatable {
+    let appearance: UInt64
+    let document: UUID?
+    let unknownRevision: Int?
+}
+
 /// Raw multi-touch rollover UIView canvas for low-latency two-thumb bursts,
 /// keypress popups clamped inside extension bounds, repeat backspace, and glide-swipe capture.
 public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
@@ -91,6 +100,57 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         }
     }
     public weak var delegate: KeyboardCanvasDelegate?
+    // The controller exposes only an identity; no text is read on touch-down.
+    // Standalone canvases without a provider retain their local behaviour.
+    var inputScope: (() -> CanvasInputScope?)?
+    var inputScopeInvalidated: (() -> Void)?
+    private var contactScope: CanvasInputScope?
+    private var contactSerial: UInt64 = 0
+
+    private func prepareContactScope() -> Bool {
+        guard let provider=inputScope else {return true}
+        let serial=contactSerial
+        guard let current=provider(), serial==contactSerial else {
+            if serial==contactSerial && contactScope != nil {invalidateContacts()}
+            return false
+        }
+        if let previous=contactScope,previous != current {
+            invalidateContacts()
+            // A reset callback may synchronously change the host again.
+            let freshSerial=contactSerial
+            guard provider()==current,freshSerial==contactSerial else {return false}
+        }
+        contactScope=current
+        return true
+    }
+
+    private func validateContactScope(_ serial:UInt64)->Bool {
+        guard serial==contactSerial else {return false}
+        guard let provider=inputScope else {return true}
+        let current=provider()
+        guard serial==contactSerial else {return false}
+        guard let expected=contactScope,current==expected else {
+            invalidateContacts()
+            return false
+        }
+        return true
+    }
+
+    private func invalidateContacts() {
+        clearContactState()
+        refreshFeedback()
+        inputScopeInvalidated?()
+    }
+
+    // Check at *delivery*, not merely at finger-up: earlier ordered actions
+    // can synchronously move UIKit to another document before this slot runs.
+    private func finishOrdered(_ id:ObjectIdentifier,_ action:@escaping (KeyboardCanvasView)->Void) {
+        let serial=contactSerial
+        sequence.finish(id) { [weak self] in
+            guard let self,self.validateContactScope(serial) else {return}
+            action(self)
+        }
+    }
 
     public var page: KeyboardPage = .letters { didSet { if oldValue != page { setNeedsLayout() } } }
     public var swipeEnabled = true
@@ -118,6 +178,15 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         impact=nil
         lastPulse=nil
         releaseGlassPlane()
+        clearContactState()
+        refreshFeedback()
+        feedback.layer.contents=nil
+        layer.contents=nil
+    }
+
+    private func clearContactState() {
+        contactSerial &+= 1
+        contactScope=nil
         spaceHold?.invalidate()
         spaceHold=nil
         edgeTimer?.invalidate()
@@ -126,6 +195,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         if let id = cursorTouch { endSpace(id) }
         stopBackspaceRepeat()
         draggedDelete=nil
+        repeatedDelete.removeAll()
         previousDown = nil
         activeTouches.removeAll()
         rollover.clear()
@@ -133,9 +203,6 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         popupKey = nil
         swipeTrail.removeAll()
         trailTimes.removeAll()
-        refreshFeedback()
-        feedback.layer.contents=nil
-        layer.contents=nil
     }
     func resumeFeedback() {
         if suspended { suspended=false; setNeedsLayout(); setNeedsDisplay() }
@@ -161,7 +228,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
 
     private var draggedDelete:ObjectIdentifier?
-    private var repeatingDelete=false
+    private var repeatedDelete=Set<ObjectIdentifier>()
     func flick(_ key:KeySpec,dx:CGFloat,dy:CGFloat,ms:Double,burst:Bool)->String? {
         guard options.flickSymbols==true,!burst,page == .letters,key.kind=="char",
               (60...175).contains(ms),dy>bounds.height*0.098,dy<bounds.height*0.23,
@@ -341,18 +408,41 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     #if DEBUG
     func simulateSpaceDown(_ id:ObjectIdentifier,at point:CGPoint,key:KeySpec) {
+        guard prepareContactScope() else {return}
         activeTouches[id] = (key,point,0,[],[],false)
         armSpace(id,at:point)
     }
+
+    // Expose the same contact-order and release gate to hosted tests without
+    // fabricating a private UIKit UITouch. No production bypass is compiled.
+    func simulateContactDown(_ id:ObjectIdentifier,key:KeySpec,at point:CGPoint,timestamp:Double) {
+        guard prepareContactScope() else {return}
+        beginContact(id,key:key,at:point,timestamp:timestamp)
+    }
+    func simulateContactUp(_ id:ObjectIdentifier) {
+        guard let entry=activeTouches.removeValue(forKey:id) else {return}
+        let multi=rollover.finish(id)
+        if entry.key.id=="backspace" {
+            finishBackspace(id,key:entry.key,multi:multi,count:0)
+        } else if entry.key.id=="space",endSpace(id) {
+            sequence.finish(id)
+        } else {
+            finishLiteral(id,key:entry.key,point:entry.start,durationMs:50,releasedAt:nil)
+        }
+    }
+    func simulateContactCancellation(_ id:ObjectIdentifier) {_=cancelContact(id)}
+    func simulateRepeat(_ id:ObjectIdentifier) {repeatBackspace(id,serial:contactSerial)}
     #endif
 
     private func armSpace(_ id:ObjectIdentifier,at point:CGPoint) {
         guard options.trackpad else { return }
         spaceHold?.invalidate()
         cursorAnchor = point
+        let serial=contactSerial
         let timer = Timer(timeInterval:max(0.22,options.hold-0.1),repeats:false) { [weak self] _ in
             guard let self, self.activeTouches.count == 1,
-                  self.activeTouches[id]?.key.id == "space", !self.rollover.contains(id) else { return }
+                  self.activeTouches[id]?.key.id == "space", !self.rollover.contains(id),
+                  self.validateContactScope(serial) else { return }
             self.beginCursor(id)
         }
         spaceHold = timer
@@ -373,7 +463,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     func dragCursor(to p:CGPoint) {
         guard cursorTouch != nil, p.x.isFinite, p.y.isFinite,
-              abs(p.x-cursorAnchor.x)<10000, abs(p.y-cursorAnchor.y)<10000 else { return }
+              abs(p.x-cursorAnchor.x)<10000, abs(p.y-cursorAnchor.y)<10000,
+              validateContactScope(contactSerial) else { return }
         let pitch=CGFloat(max(3,min(14,options.cursorStep ?? 6)))
         let dx = Int((p.x-cursorAnchor.x)/pitch)
         let dy = Int((p.y-cursorAnchor.y)/20)
@@ -388,8 +479,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             edgeTimer?.invalidate()
             edgeDirection = edge
             if edge != 0 {
+                let serial=contactSerial
                 let timer = Timer(timeInterval:0.09,repeats:true) { [weak self] _ in
-                    guard let self, self.cursorTouch != nil else { return }
+                    guard let self, self.cursorTouch != nil,self.validateContactScope(serial) else { return }
                     self.delegate?.canvasCursorMoved(columns:self.edgeDirection,lines:0)
                 }
                 timer.fireDate = Date().addingTimeInterval(0.25)
@@ -414,40 +506,54 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
 
     // MARK: - Multi-Touch Rollover Handling
+    private func beginContact(_ id:ObjectIdentifier,key:KeySpec,at pt:CGPoint,timestamp:Double) {
+        guard cursorTouch == nil, activeTouches[id]==nil else {return}
+        let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
+        activeTouches[id] = (key,pt,timestamp,[norm],[0],beginsInBurst(at:timestamp))
+        if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
+        pulse()
+        sequence.begin(id)
+        if activeTouches.count > 1 {
+            let glideStart=rollover.establishedGlide.flatMap { activeTouches[$0]?.startTime }
+            if rollover.beginOverlap(activeTouches.keys,establishedStart:glideStart,at:timestamp),
+               options.diagnostics {
+                let metrics=Metrics.shared
+                metrics.value.guardedRollovers=min(999_999,max(0,metrics.value.guardedRollovers ?? 0))+1
+                metrics.schedule()
+            }
+            swipeTrail.removeAll()
+            trailTimes.removeAll()
+            spaceHold?.invalidate()
+            stopBackspaceRepeat()
+            if draggedDelete != nil {
+                // Keep the drag's identity until release, but remove the
+                // stale preview as soon as an overlap disarms the edit.
+                delegate?.canvasDeleteDrag(0,commit:true)
+            }
+        } else if key.id=="space" {armSpace(id,at:pt)}
+        popupKey=(key.kind=="char" || key.kind=="digit" || key.kind=="symbol") ? key:nil
+        if key.id=="backspace" {
+            // The repeat belongs to the finger that fired it, not the most
+            // recent backspace down. Overlap disarms repeats and word drags.
+            if !rollover.contains(id) {
+                delegate?.canvasDeleteDrag(-1,commit:false)
+                if activeTouches[id] != nil {startBackspaceRepeat(id)}
+            }
+        }
+    }
+
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         let began=options.diagnostics ? CACurrentMediaTime():nil
+        guard prepareContactScope() else {return}
+        let serial=contactSerial
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            guard contactSerial==serial else {break}
             guard cursorTouch == nil else { continue }
             let pt = touch.location(in: self)
             // At the outer margin trust the actual edge hit over learned drift.
             let edge=pt.x<4 || pt.x>bounds.width-4
             guard let key = (edge ? keyAt(point:pt):calibrated(pt)) else {continue}
-            let id = ObjectIdentifier(touch)
-            let norm = CGPoint(x: pt.x / max(bounds.width, 1), y: pt.y / max(bounds.height, 1))
-            activeTouches[id] = (key, pt, touch.timestamp, [norm], [0], beginsInBurst(at:touch.timestamp))
-            if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
-            pulse()
-            sequence.begin(id)
-            if activeTouches.count > 1 {
-                let glideStart=rollover.establishedGlide.flatMap { activeTouches[$0]?.startTime }
-                if rollover.beginOverlap(activeTouches.keys, establishedStart:glideStart, at:touch.timestamp),
-                   options.diagnostics {
-                    let metrics=Metrics.shared
-                    metrics.value.guardedRollovers=min(999_999,max(0,metrics.value.guardedRollovers ?? 0))+1
-                    metrics.schedule()
-                }
-                swipeTrail.removeAll()
-                trailTimes.removeAll()
-                spaceHold?.invalidate()
-            } else if key.id == "space" { armSpace(id,at:pt) }
-            popupKey = (key.kind == "char" || key.kind == "digit" || key.kind == "symbol") ? key : nil
-
-            if key.id == "backspace" {
-                repeatingDelete=false
-                draggedDelete=nil
-                delegate?.canvasDeleteDrag(-1,commit:false)
-                startBackspaceRepeat()
-            }
+            beginContact(ObjectIdentifier(touch),key:key,at:pt,timestamp:touch.timestamp)
         }
         refreshFeedback()
         if let began {
@@ -467,8 +573,9 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             if entry.key.id=="backspace" {
                 let dx=entry.start.x-touch.location(in:self).x
-                if options.deleteDrag != false,!repeatingDelete,!rollover.contains(id),
+                if options.deleteDrag != false,!repeatedDelete.contains(id),!rollover.contains(id),
                    dx>=28 || draggedDelete==id {
+                    guard validateContactScope(contactSerial) else {continue}
                     draggedDelete=id
                     stopBackspaceRepeat()
                     delegate?.canvasDeleteDrag(min(8,max(0,Int(dx/28))),commit:false)
@@ -527,15 +634,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 }
             }
             if entry.key.id == "backspace" {
-                stopBackspaceRepeat()
                 let count=min(8,max(0,Int((entry.start.x-touch.location(in:self).x)/28)))
-                let drag=draggedDelete==id
-                let repeated=repeatingDelete
-                draggedDelete=nil
-                sequence.finish(id) { [weak self] in
-                    if drag {self?.delegate?.canvasDeleteDrag(multi ? 0 : count,commit:true)}
-                    else if !repeated {self?.delegate?.canvasDidTapKey(entry.key)}
-                }
+                finishBackspace(id,key:entry.key,multi:multi,count:count)
                 continue
             }
             let durationMs = (touch.timestamp - entry.startTime) * 1000.0
@@ -543,13 +643,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 // Rollover arbitration or the existing minimum gesture
                 // durations exclude swipe, flick and hold. Deliver the original key on release
                 // in the same touch-down order, with no path copying.
-                sequence.finish(id) { [weak self] in
-                    guard let self else {return}
-                    if let releasedAt {
-                        Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
-                    }
-                    self.deliver(entry.key,at:entry.start,contactMs:durationMs)
-                }
+                finishLiteral(id,key:entry.key,point:entry.start,durationMs:durationMs,releasedAt:releasedAt)
                 continue
             }
             let endPt = touch.location(in: self)
@@ -572,64 +666,99 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let times=elapsed
             let aspect=Float(bounds.height/max(1,bounds.width))
             let path=samples
-            sequence.finish(id) { [weak self] in
-                guard let self else { return }
+            finishOrdered(id) { canvas in
                 if let releasedAt {
                     Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
                 }
-                if self.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
-                    self.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs,times:times,aspect:aspect)
-                } else if !multi,let symbol=self.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
-                    self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
-                } else if durationMs >= self.options.hold*1000, moved < 18, !multi {
+                if canvas.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
+                    canvas.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs,times:times,aspect:aspect)
+                } else if !multi,let symbol=canvas.flick(entry.key,dx:endPt.x-entry.start.x,dy:endPt.y-entry.start.y,ms:durationMs,burst:entry.burst) {
+                    canvas.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
+                } else if durationMs >= canvas.options.hold*1000, moved < 18, !multi {
                     if entry.key.id == "mode_emoji" {
-                        self.delegate?.canvasDidLongPressKey(entry.key,accent:"")
-                    } else if self.options.alternate, let symbol=Options.symbols[entry.key.label] {
-                        self.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
+                        canvas.delegate?.canvasDidLongPressKey(entry.key,accent:"")
+                    } else if canvas.options.alternate, let symbol=Options.symbols[entry.key.label] {
+                        canvas.delegate?.canvasDidLongPressKey(entry.key,accent:symbol)
                     } else if let alternate=Options.quickHolds[entry.key.label] {
-                        self.delegate?.canvasDidLongPressKey(entry.key,accent:alternate)
-                    } else if entry.key.label==".",let period=Options.periodAlternate(heldMilliseconds:durationMs,thresholdSeconds:self.options.hold) {
-                        self.delegate?.canvasDidLongPressKey(entry.key,accent:period)
-                    } else if let quote=Options.quoteAlternate(entry.key.label,heldMilliseconds:durationMs,thresholdSeconds:self.options.hold) {
-                        self.delegate?.canvasDidLongPressKey(entry.key,accent:quote)
+                        canvas.delegate?.canvasDidLongPressKey(entry.key,accent:alternate)
+                    } else if entry.key.label==".",let period=Options.periodAlternate(heldMilliseconds:durationMs,thresholdSeconds:canvas.options.hold) {
+                        canvas.delegate?.canvasDidLongPressKey(entry.key,accent:period)
+                    } else if let quote=Options.quoteAlternate(entry.key.label,heldMilliseconds:durationMs,thresholdSeconds:canvas.options.hold) {
+                        canvas.delegate?.canvasDidLongPressKey(entry.key,accent:quote)
                     } else if let choices=Self.accentMap[entry.key.label] {
-                        let index=min(choices.count-1,Int((durationMs-self.options.hold*1000)/280))
-                        self.delegate?.canvasDidLongPressKey(entry.key,accent:choices[index])
-                    } else { self.deliver(entry.key,at:entry.start,contactMs:durationMs) }
-                } else { self.deliver(entry.key,at:entry.start,contactMs:durationMs) }
+                        let index=min(choices.count-1,Int((durationMs-canvas.options.hold*1000)/280))
+                        canvas.delegate?.canvasDidLongPressKey(entry.key,accent:choices[index])
+                    } else { canvas.deliver(entry.key,at:entry.start,contactMs:durationMs) }
+                } else { canvas.deliver(entry.key,at:entry.start,contactMs:durationMs) }
             }
         }
         swipeTrail.removeAll()
         popupKey = nil
         refreshFeedback()
+    }
+
+    private func finishLiteral(_ id:ObjectIdentifier,key:KeySpec,point:CGPoint,durationMs:Double,releasedAt:CFTimeInterval?) {
+        finishOrdered(id) { canvas in
+            if let releasedAt {
+                Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
+            }
+            canvas.deliver(key,at:point,contactMs:durationMs)
+        }
+    }
+
+    private func finishBackspace(_ id:ObjectIdentifier,key:KeySpec,multi:Bool,count:Int) {
+        stopBackspaceRepeat()
+        let drag=draggedDelete==id
+        let repeated=repeatedDelete.remove(id) != nil
+        if drag {draggedDelete=nil}
+        finishOrdered(id) { canvas in
+            if drag {canvas.delegate?.canvasDeleteDrag(multi ? 0 : count,commit:true)}
+            else if !repeated {canvas.delegate?.canvasDidTapKey(key)}
+        }
+    }
+
+    @discardableResult
+    private func cancelContact(_ id:ObjectIdentifier)->Bool {
+        // A UIKit cancellation for an already invalidated touch must not
+        // stop the new field's repeat timer or clear its cursor gesture.
+        guard let entry=activeTouches.removeValue(forKey:id) else {return false}
+        if entry.key.id=="space" {endSpace(id)}
+        if entry.key.id=="backspace" {
+            if draggedDelete==id {draggedDelete=nil}
+            if validateContactScope(contactSerial) {delegate?.canvasDeleteDrag(0,commit:true)}
+            repeatedDelete.remove(id)
+            stopBackspaceRepeat()
+        }
+        _=rollover.finish(id)
+        sequence.finish(id)
+        return true
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) { let id = ObjectIdentifier(touch)
-            if activeTouches[id]?.key.id == "space" { endSpace(id) }
-            if activeTouches[id]?.key.id=="backspace" {
-                draggedDelete=nil
-                delegate?.canvasDeleteDrag(0,commit:true)
-            }
-            activeTouches.removeValue(forKey:id)
-            _ = rollover.finish(id)
-            sequence.finish(id)
+        var changed=false
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            if cancelContact(ObjectIdentifier(touch)) {changed=true}
         }
-        stopBackspaceRepeat()
+        guard changed else {return}
         swipeTrail.removeAll()
-        popupKey = nil
+        popupKey=nil
         refreshFeedback()
     }
 
-    private func startBackspaceRepeat() {
+    private func repeatBackspace(_ id:ObjectIdentifier,serial:UInt64) {
+        guard activeTouches.count==1,activeTouches[id]?.key.id=="backspace",
+              !rollover.contains(id),validateContactScope(serial) else {return}
+        repeatedDelete.insert(id)
+        delegate?.canvasDidRequestRepeatBackspace()
+    }
+
+    private func startBackspaceRepeat(_ id:ObjectIdentifier) {
         stopBackspaceRepeat()
-        backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self] _ in
-            guard let self, self.activeTouches.count==1,let id=self.activeTouches.keys.first,
-                  self.activeTouches[id]?.key.id=="backspace",!self.rollover.contains(id) else {return}
-            self.repeatingDelete=true
-            self.delegate?.canvasDidRequestRepeatBackspace()
+        let serial=contactSerial
+        backspaceTimer = Timer.scheduledTimer(withTimeInterval:0.085,repeats:true) { [weak self] _ in
+            self?.repeatBackspace(id,serial:serial)
         }
-        backspaceTimer?.fireDate = Date().addingTimeInterval(0.42)
+        backspaceTimer?.fireDate=Date().addingTimeInterval(0.42)
     }
 
     private func stopBackspaceRepeat() {

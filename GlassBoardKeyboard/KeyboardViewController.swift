@@ -257,6 +257,30 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var watching=false
     private var feedbackDocument:UUID?
 
+    private func captureCanvasScope()->CanvasInputScope? {
+        guard readyForChanges,connected else {return nil}
+        let epoch=appearanceEpoch
+        let proxy=inputProxy
+        guard !(proxy is DetachedProxy) else {return nil}
+        let document=Self.safeID(proxy)
+        guard connected,epoch==appearanceEpoch else {return nil}
+        // A touch can precede the asynchronous presentation refresh. Seed
+        // the observed identity so its first normal callback is not mistaken
+        // for a handoff and allowed to cancel this fresh finger.
+        if visible,feedbackDocument==nil,let document {feedbackDocument=document}
+        return CanvasInputScope(appearance:epoch,document:document,
+                                unknownRevision:document==nil ? contextRevision:nil)
+    }
+
+    private func invalidateCanvasScope(syncIdentity:Bool=false) {
+        guard readyForChanges else {return}
+        if syncIdentity,visible {feedbackDocument=documentID}
+        deletionStart=nil
+        preferredColumn=nil
+        toastLabel.alpha=0
+        resetEditing()
+    }
+
     public override func viewWillAppear(_ animated:Bool){
         appearanceEpoch &+= 1
         leaving=false
@@ -295,7 +319,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard feedbackDocument != current else {return}
         feedbackDocument=current
         canvasView.suspendFeedback()
-        resetEditing()
+        invalidateCanvasScope()
         if visible && !leaving {canvasView.resumeFeedback()}
     }
 
@@ -590,6 +614,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // 2. Raw multi-touch canvas
         canvasView = KeyboardCanvasView(spec: layoutSpec)
         canvasView.delegate = self
+        canvasView.inputScope = { [weak self] in self?.captureCanvasScope() }
+        canvasView.inputScopeInvalidated = { [weak self] in self?.invalidateCanvasScope(syncIdentity:true) }
         let bottom=canvasView.bottomAnchor.constraint(equalTo:view.bottomAnchor)
         bottom.priority = .defaultHigh
         canvasView.translatesAutoresizingMaskIntoConstraints = false
@@ -1216,7 +1242,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if key.id != "space" { spaceStamp=nil }
         if key.id != "backspace" { lastAutoUndo = nil; undoStamp = nil }
         if isSwipeResult && key.id != "backspace" {
-            if key.id.hasPrefix("char_") { inputProxy.insertText(" ") }
+            if key.id.hasPrefix("char_") {
+                // A host can move to a new field synchronously when the
+                // implicit inter-word gap is inserted. Never send the
+                // following literal into that new field.
+                let epoch=appearanceEpoch
+                guard let origin=documentID else {resetEditing();return}
+                inputProxy.insertText(" ")
+                guard connected,appearanceEpoch==epoch,documentID==origin else {
+                    resetEditing()
+                    return
+                }
+            }
             resetEditing()
         }
         switch key.id {
@@ -1271,9 +1308,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                last.before.hasSuffix(" "),last.before.dropLast().last?.isLetter == true {
                 _=replaceSuffix(" ",with:". ",at:last); resetEditing(); return
             }
+            let epoch=appearanceEpoch
+            let origin=documentID
             commitBoundary(separator: " ")
-            spaceTime=now
-            spaceStamp=cursor()
+            if connected,appearanceEpoch==epoch,let origin,documentID==origin {
+                spaceTime=now
+                spaceStamp=cursor()
+            } else {spaceStamp=nil}
             return
         default:
             break
@@ -1418,6 +1459,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             (start?.before.isEmpty != false || [". ","? ","! ","\n"].contains{start?.before.hasSuffix($0)==true})
         generation += 1
         let ticket = generation
+        let epoch=appearanceEpoch
         pendingGlide=(ticket,document,start)
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
@@ -1439,7 +1481,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard let self, self.pendingGlide?.ticket==ticket else {return}
                 let batch=self.following
                 self.cancelGlide()
-                guard ticket==self.generation, start==self.cursor(), self.floating==nil,
+                guard ticket==self.generation, self.appearanceEpoch==epoch, start==self.cursor(), self.floating==nil,
                       self.documentID==document,
                       self.inputProxy.selectedText?.isEmpty != false else {return}
                 if self.profile.value.options.diagnostics && self.canLearn {
@@ -1477,6 +1519,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                     revision=(old,replacement)
                 }
                 self.inputProxy.insertText(prefix + word)
+                guard self.connected,self.appearanceEpoch==epoch,self.documentID==document else {
+                    // The host may have navigated in response to insertion.
+                    // Do not attach the old swipe result to its new cursor.
+                    self.resetEditing()
+                    return
+                }
                 if shift == 1 { self.canvasView.shiftState = 0 }
                 self.resetEditing()
                 self.swipeRevision=revision
@@ -1822,22 +1870,61 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
             return
         }
-        if safe, canLearn, profile.value.options.adapt, !isSwipeResult, !taps.isEmpty, taps.count==token.count,
+        // Capture eligible learning before calling the host, but commit it
+        // only after the exact same field acknowledges the literal and boundary.
+        // In particular, a successful insertText call is not an acknowledgement.
+        let epoch=appearanceEpoch
+        let origin=expected?.id ?? documentID
+        let eligible=safe && canLearn
+        let evaluated=automatic
+        let uncertain=evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
+        let teach=eligible && !shellLiteral && ((evaluated != nil && !uncertain) || !profile.value.correct)
+        var acceptedTaps=[TapPoint]()
+        if eligible,profile.value.options.adapt,!isSwipeResult,!taps.isEmpty,taps.count==token.count,
            automatic?.word.lowercased()==token.lowercased() || profile.value.pins.contains(token) {
-            if separator==" ",let point=canvasView.lastTap { taps.append(point) }
-            metrics.value.accept(taps); metrics.schedule()
+            acceptedTaps=taps
+            if separator==" ",let point=canvasView.lastTap {acceptedTaps.append(point)}
         }
         inputProxy.insertText(separator)
-        let evaluated = automatic
         resetEditing(keepStrip:keepStrip)
-        if safe {
-            // Do not promote an unevaluated typo just because the worker was late.
-            // Repeatedly missing a proposed edit must not turn the slip into
-            // a permanent custom spelling. Explicit literal picks still teach.
-            let uncertain = evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
-            if !shellLiteral && ((evaluated != nil && !uncertain) || !profile.value.correct) { learn(token,prev:prev) }
+        guard connected,appearanceEpoch==epoch,documentID==origin else {return}
+        if let expected,teach || !acceptedTaps.isEmpty {
+            let intended=expected.appending(separator)
+            let suffix=token+separator
+            let ticket=generation
+            if !confirmBoundaryLearning(intended,suffix:suffix,epoch:epoch,token:token,prev:prev,
+                                       teach:teach,points:acceptedTaps),cursor()==expected {
+                // Give a delayed proxy echo a single bounded chance to
+                // acknowledge, never at the expense of an intervening edit.
+                let points=acceptedTaps
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.035) { [weak self] in
+                    guard let self,self.generation==ticket else {return}
+                    _=self.confirmBoundaryLearning(intended,suffix:suffix,epoch:epoch,token:token,
+                                                   prev:prev,teach:teach,points:points)
+                }
+            }
         }
         if separator==" " {predictNext(token)}
+    }
+
+    @discardableResult
+    private func confirmBoundaryLearning(_ intended:CursorStamp,suffix:String,epoch:UInt64,
+                                         token:String,prev:String,teach:Bool,points:[TapPoint])->Bool {
+        guard connected,appearanceEpoch==epoch,canLearn,let live=cursor(),
+              live.id==intended.id,live.after==intended.after,live.before.hasSuffix(suffix) else {return false}
+        // Some hosts expose a shorter rolling context. Require either exact
+        // agreement or the complete suffix plus at least four shared characters
+        // of left context. A same-UUID replacement with unrelated text is not a
+        // valid learning acknowledgement.
+        let same=live==intended || (min(live.before.count,intended.before.count)>=suffix.count+4 &&
+            (live.before.hasSuffix(intended.before) || intended.before.hasSuffix(live.before)))
+        guard same else {return false}
+        if !points.isEmpty,profile.value.options.adapt {
+            metrics.value.accept(points)
+            metrics.schedule()
+        }
+        if teach {learn(token,prev:prev)}
+        return true
     }
 
     private func refreshSuggestionsAsync(expected:CursorStamp?) {
