@@ -1,4 +1,5 @@
 #include "SwipeNet.hpp"
+#include "ConstrainedCTC.hpp"
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #if TARGET_OS_IOS
@@ -2240,6 +2241,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             float direct=metric(loc[k],ideal[k]);
             float best=direct;
             for(int j=std::max(0,k-2);j<=std::min(23,k+2);++j) {
+                if(j==k)continue; // direct already contains this exact metric
                 float x=loc[k].x-ideal[j].x, y=(loc[k].y-ideal[j].y)*0.61f;
                 best=std::min(best,std::sqrt(x*x+y*y)+0.009f*std::abs(j-k));
             }
@@ -2326,6 +2328,30 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
     const auto count=std::min<size_t>(32,hits.size());
     std::partial_sort(hits.begin(),hits.begin()+count,hits.end(),better);
     hits.resize(count);
+    // Key-to-raw-path projection is identical for every candidate in one
+    // gesture. Compute lazily at most 26 times, using the original nearest
+    // segment scan, arithmetic, tie order and original raw coordinates.
+    struct Contact {float nearest=100,where=0;bool ready=false;};
+    std::array<Contact,26> contactCache{};
+    auto contactFor=[&](char c)->const Contact& {
+        auto& value=contactCache[size_t(c-'a')];
+        if(value.ready)return value;
+        const auto key=key_centers_.at(c);
+        float nearest=100,where=0;
+        for(size_t j=1;j<raw_points.size();++j) {
+            auto a=raw_points[j-1], b=raw_points[j];
+            float dx=b.x-a.x,dy=(b.y-a.y)*0.61f;
+            float x=key.x-a.x,y=(key.y-a.y)*0.61f;
+            float t=std::clamp((x*dx+y*dy)/std::max(dx*dx+dy*dy,1e-8f),0.f,1.f);
+            x-=dx*t; y-=dy*t;
+            float d=x*x+y*y;
+            if(d<nearest){nearest=d;where=float(j-1)+t;}
+        }
+        value={nearest,where,true};
+        return value;
+    };
+    float actualPath=0;
+    for(int k=1;k<24;++k) actualPath+=metric(loc[k],loc[k-1]);
     for(size_t n=0;n<count;++n) {
         std::array<Point2D,24> ideal;
         const auto spelling=to_lower_ascii(hits[n].word);
@@ -2342,12 +2368,11 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         }
         // Reward accurate paths only. A candidate outside the shortlist
         // cannot leapfrog a better match by escaping this pass.
-        float sum=0,peak=0,direction=0,actual=0,expected=0;
+        float sum=0,peak=0,direction=0,actual=actualPath,expected=0;
         for(int k=0;k<24;k++){
             float gap=metric(loc[k],ideal[k]);
             sum+=gap; peak=std::max(peak,gap);
             if(k==0) continue;
-            actual+=metric(loc[k],loc[k-1]);
             expected+=metric(ideal[k],ideal[k-1]);
             direction+=metric({loc[k].x-loc[k-1].x,loc[k].y-loc[k-1].y},
                               {ideal[k].x-ideal[k-1].x,ideal[k].y-ideal[k-1].y});
@@ -2372,22 +2397,12 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         for(char c:spelling) {
             if(c==previous) continue;
             previous=c;
-            const auto key=key_centers_.at(c);
-            float nearest=100,where=0;
-            for(size_t j=1;j<raw_points.size();++j) {
-                auto a=raw_points[j-1], b=raw_points[j];
-                float dx=b.x-a.x,dy=(b.y-a.y)*0.61f;
-                float x=key.x-a.x,y=(key.y-a.y)*0.61f;
-                float t=std::clamp((x*dx+y*dy)/std::max(dx*dx+dy*dy,1e-8f),0.f,1.f);
-                x-=dx*t; y-=dy*t;
-                float d=x*x+y*y;
-                if(d<nearest){nearest=d;where=float(j-1)+t;}
-            }
-            float miss=std::sqrt(nearest);
+            const auto& contact=contactFor(c);
+            float miss=std::sqrt(contact.nearest);
             misses+=miss;
             worst=std::max(worst,miss);
-            reverse+=std::max(0.f,progress-where);
-            progress=where;
+            reverse+=std::max(0.f,progress-contact.where);
+            progress=contact.where;
             keys++;
         }
         if(continuous) {
@@ -2480,47 +2495,21 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         std::vector<float> out;
         if(network_->buildInput(trace,layout,aspect,input) && network_->forward(input,out)){
             routeFlags|=64;
-            struct State {std::string w;float score;int last;};
-            std::vector<State> beam{{"",0,0}},next;
-            // CTC reuses prefixes across frames. Cache exact queries per gesture.
-            std::unordered_map<std::string,bool> prefixes;
-            prefixes.reserve(512);
+            // Keep the deployed Viterbi model and exact decision order.
+            // Compact letter prefixes and bounded hash lookup replace
+            // allocating/repeatedly comparing strings on each frame.
             marisa::Agent query;
-            for(int t=0;t<input.steps;t++){
-                auto row=out.data()+27*t;
-                float peak=*std::max_element(row,row+27);
-                next.clear();
-                for(auto& b:beam)for(int k=0;k<27;k++){
-                    if(k && row[k]<peak-6.5f)continue;
-                    auto w=b.w;
-                    if(k && k!=b.last){
-                        if(w.size()>=24)continue;
-                        w+=char('a'+k-1);
-                        if(indexMapping_){
-                            auto found=prefixes.find(w);
-                            if(found!=prefixes.end()) {
-                                if(!found->second)continue;
-                            } else {
-                                query.set_query(w.data(),w.size());
-                                bool ok=lower_to_idx_.trie.predictive_search(query);
-                                if(prefixes.size()<1536)prefixes.emplace(w,ok);
-                                if(!ok)continue;
-                            }
-                        }else{
-                        auto it=std::lower_bound(alphabetical_.begin(),alphabetical_.end(),w,
-                           [&](auto id,const auto& key){return lexicon_[id].lower<key;});
-                        if(it==alphabetical_.end() || lexicon_[*it].lower.compare(0,w.size(),w)!=0)continue;
-                        }
+            const auto beam=constrained_ctc::decode(out,input.steps,glide && separation<.45f ? 48u : 32u,
+                bool(indexMapping_),[&](const char* w,size_t length){
+                    if(indexMapping_){
+                        query.set_query(w,length);
+                        return lower_to_idx_.trie.predictive_search(query);
                     }
-                    next.push_back({w,b.score+row[k],k});
-                }
-                std::sort(next.begin(),next.end(),[](const State& a,const State& b){return a.score>b.score;});
-                beam.clear();
-                for(auto& n:next){
-                    if(std::none_of(beam.begin(),beam.end(),[&](const State& s){return s.last==n.last && s.w==n.w;}))beam.push_back(n);
-                    if(beam.size()==(glide && separation<.45f ? 48u : 32u))break;
-                }
-            }
+                    const std::string_view key(w,length);
+                    auto it=std::lower_bound(alphabetical_.begin(),alphabetical_.end(),key,
+                        [&](auto id,const auto& prefix){return lexicon_[id].lower<prefix;});
+                    return it!=alphabetical_.end() && lexicon_[*it].lower.compare(0,length,w,length)==0;
+                });
             std::vector<SwipeHit> neural;
             for(auto& b:beam){
                 auto it=lower_to_idx_.find(b.w);
