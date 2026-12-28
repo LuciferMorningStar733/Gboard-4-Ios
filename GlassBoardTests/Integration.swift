@@ -2267,6 +2267,65 @@ final class HandoffTests:XCTestCase {
         XCTAssertNil(LocalProfile(defaults).value.rejected["teh"])
     }
 
+    @MainActor func testDelayedUndoMemoryAcknowledgedBeforeNextLiteralWithoutCallback() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let profile=LocalProfile(defaults)
+        profile.value.correct=true
+        profile.value.learn=true
+        profile.value.options.capitalize=false
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults)
+        board.testProxy=doc
+        board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws{board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))}
+        doc.text="please "
+        for id in ["char_t","char_e","char_h","space"] {try tap(id)}
+        XCTAssertEqual(doc.text,"please the ")
+        doc.reportsLater=true
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"please teh ")
+        XCTAssertNil(LocalProfile(defaults).value.rejected["teh"],"No learning until the host echo acknowledges")
+        doc.acknowledge()
+        doc.reportsLater=false
+        // No textDidChange callback: the next literal sees the exact ack.
+        try tap("char_t")
+        XCTAssertEqual(LocalProfile(defaults).value.rejected["teh"],"the")
+        for id in ["char_e","char_h","space"] {try tap(id)}
+        XCTAssertEqual(doc.text,"please teh teh ")
+    }
+
+    @MainActor func testDelayedUndoMemoryCancelledWhenSameUUIDChangesOrNextEditIntervenes() throws {
+        for intervene in [false,true] {
+            let suite=UUID().uuidString
+            let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer{defaults.removePersistentDomain(forName:suite)}
+            let profile=LocalProfile(defaults)
+            profile.value.correct=true
+            profile.value.learn=true
+            profile.value.options.capitalize=false
+            let board=KeyboardViewController(),doc=Document()
+            board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+            let keys=LayoutSpec.loadBundled().keys(for:.letters)
+            func tap(_ id:String)throws{board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))}
+            doc.text="please "
+            for id in ["char_t","char_e","char_h","space"] {try tap(id)}
+            doc.reportsLater=true
+            try tap("backspace")
+            XCTAssertEqual(doc.text,"please teh ")
+            XCTAssertNil(LocalProfile(defaults).value.rejected["teh"])
+            if intervene {
+                // The host still has the old echo when another real key arrives.
+                try tap("char_a")
+            } else {doc.text="unrelated teh "}
+            doc.acknowledge();doc.reportsLater=false
+            board.textDidChange(nil)
+            XCTAssertNil(LocalProfile(defaults).value.rejected["teh"],"An interrupted acknowledgement must not train")
+        }
+    }
+
     @MainActor func testInterruptedSwipeAndRepeatDoNotFollowNewApp() async throws {
         let board=KeyboardViewController(),doc=Document()
         board.testProxy=doc

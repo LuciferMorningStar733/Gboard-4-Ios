@@ -133,6 +133,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             String((inputProxy.documentContextAfterInput ?? "").prefix(32)) == expected.after
     }
     private func observeContext() {
+        settleHostConfirmation(final:false)
         if let task=pendingGlide,!glideContextValid(task) {cancelGlide()}
         guard !sendingLiteral, let expected = stamp ?? undoStamp else { return }
         let actual = cursor()
@@ -149,6 +150,57 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var generation = 0
     private var updatingToolbar=false
     private var undoStamp: CursorStamp?
+    // Undo can complete before UIKit's text context acknowledges it. Keep
+    // the intended result only for one bounded interval. A real edit, field
+    // change, unrelated context or expired ticket cancels the memory event.
+    private struct PendingHostConfirmation {
+        let epoch:UInt64
+        let ticket:Int
+        let target:CursorStamp
+        let suffix:String
+        let echoes:[CursorStamp]
+        let deadline:CFTimeInterval
+        let finish:(CursorStamp)->Void
+    }
+    private var pendingHostConfirmation:PendingHostConfirmation?
+    private func isConfirmationEcho(_ live:CursorStamp?,echoes:[CursorStamp],document:UUID)->Bool {
+        if let live {return echoes.contains{Self.matchesCommit(live,$0,suffix:"")}}
+        guard documentID==document,inputProxy.selectedText?.isEmpty != false,
+              inputProxy.documentContextBeforeInput==nil else {return false}
+        let after=String((inputProxy.documentContextAfterInput ?? "").prefix(32))
+        return echoes.contains{$0.id==document && $0.before.isEmpty && $0.after==after}
+    }
+    private func settleHostConfirmation(final:Bool) {
+        guard let task=pendingHostConfirmation else {return}
+        guard connected,appearanceEpoch==task.epoch,generation==task.ticket,
+              CACurrentMediaTime()<=task.deadline,documentID==task.target.id else {
+            pendingHostConfirmation=nil
+            return
+        }
+        let live=cursor()
+        if let live,Self.matchesCommit(live,task.target,suffix:task.suffix),
+           appearanceEpoch==task.epoch,generation==task.ticket {
+            pendingHostConfirmation=nil
+            task.finish(live)
+        } else if final || !isConfirmationEcho(live,echoes:task.echoes,document:task.target.id) {
+            pendingHostConfirmation=nil
+        }
+    }
+    private func confirmHostEdit(_ target:CursorStamp,suffix:String,epoch:UInt64,echoes:[CursorStamp],
+                                 finish:@escaping (CursorStamp)->Void) {
+        guard connected,appearanceEpoch==epoch,documentID==target.id else {return}
+        if let live=acknowledgedCursor(target,suffix:suffix,epoch:epoch) {finish(live);return}
+        guard isConfirmationEcho(cursor(),echoes:echoes,document:target.id) else {return}
+        let ticket=generation
+        pendingHostConfirmation=PendingHostConfirmation(epoch:epoch,ticket:ticket,target:target,suffix:suffix,
+                                                         echoes:echoes,deadline:CACurrentMediaTime()+0.06,finish:finish)
+        // Let the normal host callback resolve immediately; this one retry
+        // handles a host that updates its context without a callback.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.035) { [weak self] in
+            guard let self,self.pendingHostConfirmation?.ticket==ticket else {return}
+            self.settleHostConfirmation(final:true)
+        }
+    }
     // One in-flight decode per document. Preserve input order even when
     // a second gesture or a space arrives before the worker returns.
     private enum FollowingInput {
@@ -504,6 +556,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func resetEditing(keepStrip:Bool=false) {
         cancelGlide()
+        pendingHostConfirmation=nil
         manualOnly=false
         restoredChoice=nil
         priorChoices=[]
@@ -794,6 +847,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func insertDrawerText(_ text:String,document:UUID?) {
+        settleHostConfirmation(final:true)
         // User-selected emoji/snippets are direct insertions, never learned
         // or autocorrected. Repeated taps stay in the same live document.
         guard let document,connected,activeDrawer != .none,documentID==document else{return}
@@ -1112,6 +1166,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var deletionStart:CursorStamp?
     private var deletionRevision=0
     public func canvasDeleteDrag(_ count:Int,commit:Bool) {
+        if commit {settleHostConfirmation(final:true)}
         if count<0 && !commit {
             deletionStart=cursor()
             deletionRevision=contextRevision
@@ -1133,6 +1188,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private var preferredColumn:Int?
     public func canvasCursorBegan() {
+        settleHostConfirmation(final:true)
         preferredColumn=nil
         resetEditing()
     }
@@ -1218,6 +1274,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         applyKey(key,contact:point,tap:tap)
     }
     private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?) {
+        // A new action first acknowledges any exact completed undo, or
+        // cancels it if its text is still unverified.
+        settleHostConfirmation(final:true)
         let measure=profile.value.options.diagnostics && key.kind=="char" && key.label.first?.isLetter==true
         let began=measure ? CACurrentMediaTime():nil
         if resizeBar != nil {return}
@@ -1433,6 +1492,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
         guard readyForChanges,connected,!editingHost else {return}
         if enqueue(.accent(key,accent)) {return}
+        settleHostConfirmation(final:true)
         if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
         if [",","!","?",";"].contains(accent) {
@@ -1446,6 +1506,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidRequestRepeatBackspace() {
         guard readyForChanges,connected,!editingHost else {return}
         if enqueue(.repeatDelete) {return}
+        settleHostConfirmation(final:true)
         deletionStart=nil
         if let draft {draft.edit(String(draft.input.dropLast()));return}
         handleBackspace()
@@ -1488,6 +1549,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float) {
         guard readyForChanges,connected,!editingHost,floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
         if enqueue(.glide(points,durationMs,times,aspect)) {return}
+        settleHostConfirmation(final:true)
         let start = cursor()
         // The previous swipe is already in the proxy, even without trailing space.
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
@@ -1736,23 +1798,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let target=CursorStamp(id:expected.id,before:prior,after:expected.after).appending(restored)
             resetEditing()
             let epoch=appearanceEpoch
-            guard replaceSuffix(undo.appliedWord+undo.trailingSeparator,with:restored,at:expected) else {return}
-            guard let live=acknowledgedCursor(target,suffix:restored,epoch:epoch) else {return}
-            count { $0.undos+=1 }
-            guard profile.value.shortcuts?[undo.originalTyped] == nil else {return}
-            reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased())
-            guard profile.value.options.suggestions else {return}
-            stamp=live
-            restoredChoice=undo
-            var alternatives=[undo.originalTyped,undo.appliedWord]
-            if undo.appliedWord.hasSuffix("n't") {
-                let stem=String(undo.appliedWord.dropLast(3))
-                let expanded=["ca":"can","wo":"will","sha":"shall"][stem] ?? stem
-                alternatives.append(expanded+" not")
+            let removed=undo.appliedWord+undo.trailingSeparator
+            let empty=CursorStamp(id:expected.id,before:prior,after:expected.after)
+            guard replaceSuffix(removed,with:restored,at:expected) else {return}
+            confirmHostEdit(target,suffix:restored,epoch:epoch,echoes:[expected,empty]) { [weak self] live in
+                self?.finishAutoUndo(undo,extras:extras,live:live)
             }
-            for word in extras where !alternatives.contains(word) {alternatives.append(word)}
-            suggestions=alternatives.prefix(3).map{SuggestionItem(word:$0,score:1,autoApply:false)}
-            rebuildToolbar()
             return
         }
         let continuing = stamp != nil && stamp == cursor() && !currentToken.isEmpty
@@ -1782,6 +1833,24 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing(keepStrip:true)
         resumeSuggestions()
         if suggestions.isEmpty {rebuildToolbar()}
+    }
+
+    private func finishAutoUndo(_ undo:UndoRecord,extras:[String],live:CursorStamp) {
+        count { $0.undos+=1 }
+        guard profile.value.shortcuts?[undo.originalTyped] == nil else {return}
+        reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased())
+        guard profile.value.options.suggestions else {return}
+        stamp=live
+        restoredChoice=undo
+        var alternatives=[undo.originalTyped,undo.appliedWord]
+        if undo.appliedWord.hasSuffix("n't") {
+            let stem=String(undo.appliedWord.dropLast(3))
+            let expanded=["ca":"can","wo":"will","sha":"shall"][stem] ?? stem
+            alternatives.append(expanded+" not")
+        }
+        for word in extras where !alternatives.contains(word) {alternatives.append(word)}
+        suggestions=alternatives.prefix(3).map{SuggestionItem(word:$0,score:1,autoApply:false)}
+        rebuildToolbar()
     }
 
     // Early releases counted repeated mistakes as learned vocabulary.
@@ -1919,7 +1988,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // when we opened is never eligible for automatic replacement.
     private func resumeSuggestions() {
         guard connected,!sendingLiteral, currentToken.isEmpty, suggestions.isEmpty,
-              pendingGlide==nil, pendingPeriod==nil, undoStamp==nil,
+              pendingGlide==nil,pendingHostConfirmation==nil,pendingPeriod==nil,undoStamp==nil,
               floating==nil, resizeBar==nil, activeDrawer == .none,
               profile.value.options.suggestions, proseField, inputProxy.isSecureTextEntry != true,
               let live=cursor(), live.after?.isEmpty != false || live.after?.first?.isWhitespace == true else {return}
@@ -2179,6 +2248,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     @objc private func didTapSuggestion(_ sender:UIButton) {
         guard sender.isDescendant(of:toolbarContainer) else {return}
+        settleHostConfirmation(final:true)
         if suggestions.isEmpty && currentToken.isEmpty && !profile.value.options.showBar, let word=sender.currentTitle {
             inputProxy.insertText(word+" "); resetEditing(); predictNext(word); return
         }
