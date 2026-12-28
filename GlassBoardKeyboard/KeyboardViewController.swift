@@ -204,7 +204,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // One in-flight decode per document. Preserve input order even when
     // a second gesture or a space arrives before the worker returns.
     private enum FollowingInput {
-        case tap(KeySpec, CGPoint?, TapPoint?, CFTimeInterval?)
+        case tap(KeySpec, CGPoint?, TapPoint?, CFTimeInterval?, CFTimeInterval?)
         case glide([CGPoint], Double, [Double], Float)
         case accent(KeySpec, String)
         case repeatDelete
@@ -254,11 +254,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard connected, appearanceEpoch==epoch, interruptedInputSerial==serial,documentID==origin else {break}
             if enqueue(event) {continue}
             switch event {
-            case let .tap(key,contact,tap,queuedAt):
+            case let .tap(key,contact,tap,queuedAt,spaceTapAt):
                 if let queuedAt {
                     metrics.recordLatency(.swipeBarrier,ms:(CACurrentMediaTime()-queuedAt)*1000)
                 }
-                applyKey(key,contact:contact,tap:tap)
+                applyKey(key,contact:contact,tap:tap,spaceTapAt:spaceTapAt)
             case let .glide(points,ms,times,aspect): canvasDidCommitSwipe(points:points,durationMs:ms,times:times,aspect:aspect)
             case let .accent(key,accent): canvasDidLongPressKey(key,accent:accent)
             case .repeatDelete: canvasDidRequestRepeatBackspace()
@@ -1283,10 +1283,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard readyForChanges,connected,!editingHost else {return}
         let point=canvasView.contact, tap=canvasView.lastTap
         let queuedAt=pendingGlide != nil && profile.value.options.diagnostics ? CACurrentMediaTime():nil
-        if enqueue(.tap(key,point,tap,queuedAt)) {return}
-        applyKey(key,contact:point,tap:tap)
+        // Capture at physical touch-down, not when an ordered release or
+        // a delayed swipe finally drains. Accessibility/direct actions
+        // still use their actual dispatch time. Long contacts are not taps.
+        var spaceTapAt:CFTimeInterval?=nil
+        if key.id=="space" {
+            if let timing=canvasView.spaceContact {
+                if timing.startedAt.isFinite,timing.startedAt>=0,
+                   timing.durationMs.map({$0.isFinite && $0>=0 && $0<450}) != false {
+                    spaceTapAt=timing.startedAt
+                }
+            } else {spaceTapAt=CACurrentMediaTime()}
+        }
+        if enqueue(.tap(key,point,tap,queuedAt,spaceTapAt)) {return}
+        applyKey(key,contact:point,tap:tap,spaceTapAt:spaceTapAt)
     }
-    private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?) {
+    private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?,spaceTapAt:CFTimeInterval?) {
         // A new action first acknowledges any exact completed undo, or
         // cancels it if its text is still unverified.
         settleHostConfirmation(final:true)
@@ -1413,17 +1425,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             commitBoundary(separator: "\n")
             return
         case "space":
-            let now=CACurrentMediaTime()
-            if profile.value.options.period,now-spaceTime<0.45,let last=spaceStamp,last==cursor(),
+            if profile.value.options.period,let now=spaceTapAt,now>=spaceTime,now-spaceTime<0.45,
+               let last=spaceStamp,last==cursor(),
                last.before.hasSuffix(" "),last.before.dropLast().last?.isLetter == true {
                 _=replaceSuffix(" ",with:". ",at:last); resetEditing(); return
             }
-            let epoch=appearanceEpoch
-            let origin=documentID
-            commitBoundary(separator: " ")
-            if connected,appearanceEpoch==epoch,let origin,documentID==origin {
-                spaceTime=now
-                spaceStamp=cursor()
+            // Only a positively acknowledged new boundary may arm a
+            // destructive double-space substitution. An old host echo or
+            // a same-document context change must not arm it.
+            let acknowledged=commitBoundary(separator: " ",armQuickPeriod:profile.value.options.period && spaceTapAt != nil)
+            if let time=spaceTapAt,let acknowledged {
+                spaceTime=time
+                spaceStamp=acknowledged
             } else {spaceStamp=nil}
             return
         default:
@@ -2083,7 +2096,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
 
-    private func commitBoundary(separator:String) {
+    @discardableResult
+    private func commitBoundary(separator:String,armQuickPeriod:Bool=false) -> CursorStamp? {
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
         let expected = stamp
@@ -2098,20 +2112,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let prefix = String(expected.before.dropLast(token.count))
             let result = CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement + separator)
             let alternatives=suggestions.map{$0.word}
+            let epoch=appearanceEpoch
             resetEditing(keepStrip:keepStrip)
-            guard replaceSuffix(token,with:replacement+separator,at:expected) else {return}
+            guard replaceSuffix(token,with:replacement+separator,at:expected) else {return nil}
             priorChoices=alternatives
             undoStamp = verifiedResult(result,suffix:replacement+separator)
             if separator==" " && shortcut==nil {predictNext(replacement)}
             lastAutoUndo = UndoRecord(originalTyped:token,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:currentContextFingerprint())
-            return
+            return armQuickPeriod ? acknowledgedCursor(result,suffix:replacement+separator,epoch:epoch) : nil
         }
         // Capture eligible learning before calling the host, but commit it
         // only after the exact same field acknowledges the literal and boundary.
         // In particular, a successful insertText call is not an acknowledgement.
         let epoch=appearanceEpoch
         let origin=expected?.id ?? documentID
-        let queuedAnchor=drainingInputDepth>0 ? cursor():nil
+        let boundaryAnchor=drainingInputDepth>0 ? cursor() : (armQuickPeriod ? (safe ? expected : cursor()) : nil)
+        let queuedAnchor=drainingInputDepth>0 ? boundaryAnchor:nil
         let eligible=safe && canLearn
         let evaluated=automatic
         let uncertain=evaluated.map { $0.word != token && !$0.word.hasPrefix(token) } ?? false
@@ -2124,12 +2140,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         inputProxy.insertText(separator)
         resetEditing(keepStrip:keepStrip)
-        guard connected,appearanceEpoch==epoch,documentID==origin else {interruptInput();return}
+        guard connected,appearanceEpoch==epoch,documentID==origin else {interruptInput();return nil}
         if let queuedAnchor {
             let observed=cursor()
             if observed != queuedAnchor && !Self.matchesCommit(observed,queuedAnchor.appending(separator),suffix:separator) {
                 interruptInput()
-                return
+                return nil
             }
         }
         if let expected,teach || !acceptedTaps.isEmpty {
@@ -2148,7 +2164,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 }
             }
         }
-        if separator==" " {predictNext(token)}
+        if separator==" " {
+            predictNext(token)
+            if armQuickPeriod,let boundaryAnchor,
+               let live=acknowledgedCursor(boundaryAnchor.appending(separator),suffix:separator,epoch:epoch),
+               live != boundaryAnchor {return live}
+        }
+        return nil
     }
 
     @discardableResult

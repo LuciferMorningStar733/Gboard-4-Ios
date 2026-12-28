@@ -1030,6 +1030,37 @@ extension RedlineTests {
         XCTAssertEqual(canvas.calibrated(CGPoint(x:r.minX+r.width*0.2,y:r.midY))?.id,"char_e")
         XCTAssertEqual(canvas.calibrated(CGPoint(x:r.midX,y:r.midY))?.id,"char_e")
     }
+
+    @MainActor func testLearnedLetterOffsetCannotBecomePunctuation() throws {
+        let spec=LayoutSpec.loadBundled(),canvas=KeyboardCanvasView(spec:spec)
+        let original=Metrics.shared.value
+        defer {Metrics.shared.value=original}
+        var counts=LocalCounts()
+        // Strong, consistent upward bias on both thumbs reaches the next row.
+        for id in ["char_z","char_m"] {
+            counts.accept(Array(repeating:TapPoint(id:id,x:0,y:-0.33),count:40))
+        }
+        Metrics.shared.value=try XCTUnwrap(LocalCounts.read(counts.export))
+        canvas.options.adapt=true
+        for height in [CGFloat(248),280,312] {
+            canvas.frame=CGRect(x:0,y:0,width:428,height:height)
+            for (id,punct) in [("char_z","punct_comma"),("char_m","punct_period")] {
+                let key=try XCTUnwrap(spec.keys(for:.letters).first{$0.id==id})
+                let punctuation=try XCTUnwrap(spec.keys(for:.letters).first{$0.id==punct})
+                let r=key.rect(in:canvas.bounds)
+                let point=CGPoint(x:r.midX,y:r.maxY-0.01)
+                let bias=Metrics.shared.value.correction(for:id,left:key.cx<0.5,leftKeys:Set(spec.keys(for:.letters).filter{$0.cx<0.5}.map{$0.id}))
+                XCTAssertEqual(canvas.keyAt(point:point)?.id,id)
+                XCTAssertEqual(canvas.keyAt(point:CGPoint(x:point.x-bias.x*r.width,y:point.y-bias.y*r.height))?.id,punct,
+                               "Pre-fix redirection must genuinely reach the punctuation key")
+                XCTAssertEqual(canvas.calibrated(point)?.id,id)
+                let pr=punctuation.rect(in:canvas.bounds)
+                XCTAssertEqual(canvas.calibrated(CGPoint(x:pr.midX,y:pr.midY))?.id,punct)
+                let space=try XCTUnwrap(spec.keys(for:.letters).first{$0.id=="space"}).rect(in:canvas.bounds)
+                XCTAssertEqual(canvas.calibrated(CGPoint(x:space.maxX-0.01,y:space.midY))?.id,"space")
+            }
+        }
+    }
 }
 
 extension NetworkGuards {
@@ -2839,14 +2870,14 @@ extension Integration {
 // timer and controller paths used by UIKit; they do not fabricate UITouch
 // events or claim physical-device coverage.
 final class ContactScopeTests:XCTestCase {
-    @MainActor private func rig(learn:Bool=false)throws->(KeyboardViewController,Document,UserDefaults,String) {
+    @MainActor private func rig(learn:Bool=false,period:Bool=false,correct:Bool=false)throws->(KeyboardViewController,Document,UserDefaults,String) {
         let suite=UUID().uuidString
         let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
         let local=LocalProfile(defaults)
         local.value.learn=learn
-        local.value.correct=false
+        local.value.correct=correct
         local.value.options.capitalize=false
-        local.value.options.period=false
+        local.value.options.period=period
         local.value.options.adapt=false
         let board=KeyboardViewController(),doc=Document()
         board.useTestDefaults(defaults)
@@ -2862,6 +2893,94 @@ final class ContactScopeTests:XCTestCase {
 
     @MainActor private func down(_ canvas:KeyboardCanvasView,_ id:ObjectIdentifier,_ key:KeySpec,_ time:Double) {
         canvas.simulateContactDown(id,key:key,at:CGPoint(x:key.cx*canvas.bounds.width,y:key.cy*canvas.bounds.height),timestamp:time)
+    }
+
+    @MainActor func testQuickPeriodUsesContactTimeRatherThanOrderedDeliveryTime() throws {
+        let space=try key("space")
+        for (interval,firstDuration,secondDuration,wanted) in [
+            (0.18,250.0,50.0,"hello. "),
+            (0.52,50.0,50.0,"hello  "),
+            (0.18,500.0,50.0,"hello  "),
+            (0.18,50.0,500.0,"hello  ")
+        ] {
+            let (board,doc,defaults,suite)=try rig(period:true)
+            defer{defaults.removePersistentDomain(forName:suite)}
+            doc.text="hello"
+            let a=NSObject(),b=NSObject(),one=ObjectIdentifier(a),two=ObjectIdentifier(b)
+            let canvas=board.testCanvas
+            down(canvas,one,space,1)
+            down(canvas,two,space,1+interval)
+            canvas.simulateContactUp(two,durationMs:secondDuration)
+            XCTAssertEqual(doc.text,"hello")
+            canvas.simulateContactUp(one,durationMs:firstDuration)
+            XCTAssertEqual(doc.text,wanted,"Ordered delivery must not manufacture a rapid double tap")
+        }
+    }
+
+    @MainActor func testQuickPeriodRequiresAcknowledgedNewSpace() throws {
+        let space=try key("space")
+        for delayed in [true,false] {
+            let (board,doc,defaults,suite)=try rig(period:true)
+            defer{defaults.removePersistentDomain(forName:suite)}
+            doc.text="hello "
+            doc.reportsLater=delayed
+            if !delayed {
+                // A same-UUID host rewrite, not acknowledgement of this space.
+                doc.onInsert={ [weak doc] _ in
+                    doc?.text="elsewhere "
+                    doc?.onInsert=nil
+                }
+            }
+            let a=NSObject(),b=NSObject(),one=ObjectIdentifier(a),two=ObjectIdentifier(b)
+            let canvas=board.testCanvas
+            down(canvas,one,space,1)
+            canvas.simulateContactUp(one)
+            down(canvas,two,space,1.15)
+            canvas.simulateContactUp(two)
+            XCTAssertEqual(doc.text,delayed ? "hello   " : "elsewhere  ")
+            XCTAssertFalse(doc.text.contains("."),"Neither an old echo nor an unrelated host rewrite authorizes punctuation")
+        }
+    }
+
+    @MainActor func testQuickPeriodTimingSurvivesPendingSwipeQueue() async throws {
+        for (interval,suffix) in [(0.18,". "),(0.52,"  ")] {
+            let (board,doc,defaults,suite)=try rig(period:true)
+            defer{defaults.removePersistentDomain(forName:suite)}
+            board.waitForTestEngine()
+            try swipeScreen(board)
+            let space=try key("space"),canvas=board.testCanvas
+            let r=space.rect(in:canvas.bounds),point=CGPoint(x:r.midX,y:r.midY)
+            // Main actor cannot finish the async decoder before these two
+            // separately timed physical actions enter its pending queue.
+            canvas.deliver(space,at:point,contactMs:50,startedAt:10)
+            canvas.deliver(space,at:point,contactMs:50,startedAt:10+interval)
+            XCTAssertTrue(doc.text.isEmpty)
+            for _ in 0..<80 {
+                if doc.text.hasSuffix(suffix) {break}
+                try await Task.sleep(nanoseconds:25_000_000)
+            }
+            XCTAssertTrue(doc.text.hasSuffix(suffix))
+            XCTAssertTrue(doc.text.dropLast(suffix.count).last?.isLetter==true)
+        }
+    }
+
+    @MainActor func testQuickPeriodPreservesAcknowledgedContractionAndExplicitDot() throws {
+        let (board,doc,defaults,suite)=try rig(period:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        doc.text="he "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let space=try key("space"),canvas=board.testCanvas
+        let r=space.rect(in:canvas.bounds),point=CGPoint(x:r.midX,y:r.midY)
+        canvas.deliver(space,at:point,contactMs:50,startedAt:20)
+        XCTAssertEqual(doc.text,"he hasn't ")
+        canvas.deliver(space,at:point,contactMs:50,startedAt:20.18)
+        XCTAssertEqual(doc.text,"he hasn't. ")
+        for c in "rom" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        board.canvasDidTapKey(try key("punct_period"))
+        for c in "files" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        canvas.deliver(space,at:point,contactMs:50,startedAt:22)
+        XCTAssertTrue(doc.text.hasSuffix("rom.files "),"Explicit filename punctuation is never converted to a space")
     }
 
     @MainActor func testOrderedReleaseRevalidatesAfterSynchronousUnannouncedSwitch() throws {

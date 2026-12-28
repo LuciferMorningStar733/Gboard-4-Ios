@@ -58,6 +58,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var options = Options() { didSet { setNeedsLayout() } }
     // Ephemeral position for this delivery only. Independent of opt-in heatmaps.
     private(set) var contact:CGPoint?
+    // Ephemeral physical timing, never added to diagnostics or learning.
+    private(set) var spaceContact:(startedAt:CFTimeInterval,durationMs:Double?)?
     var lastTap:TapPoint?
     var canClick=false
     public var enableInputClicksWhenVisible:Bool { canClick && options.click }
@@ -71,17 +73,19 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
     func calibrated(_ point:CGPoint) -> KeySpec? {
         guard let key=keyAt(point:point) else {return nil}
-        guard page == .letters, options.adapt, key.kind=="char" else {return key}
+        guard page == .letters, options.adapt, key.id.hasPrefix("char_") else {return key}
         let r=key.rect(in:bounds)
-        // Never redirect a solid hit, or turn a visible spacebar hit into
-        // a letter. Restrict adaptation to the edge of a letter key.
-        if key.id=="space" || r.insetBy(dx:r.width*0.14,dy:r.height*0.14).contains(point) {return key}
+        // Restrict adjustment to letter-to-letter edge hits. Punctuation
+        // uses kind "char" for rendering, but must never become the
+        // unintended target of a learned thumb offset.
+        if r.insetBy(dx:r.width*0.14,dy:r.height*0.14).contains(point) {return key}
         let d=learnedBias(key)
         guard d != .zero, let candidate=keyAt(point:CGPoint(x:point.x-d.x*r.width,y:point.y-d.y*r.height)),
-              candidate.kind=="char" else { return key }
+              candidate.id.hasPrefix("char_") else { return key }
         return candidate
     }
-    func deliver(_ key:KeySpec,at point:CGPoint,contactMs:Double?=nil) {
+    func deliver(_ key:KeySpec,at point:CGPoint,contactMs:Double?=nil,startedAt:CFTimeInterval?=nil) {
+        if key.id=="space" {spaceContact=(startedAt ?? CACurrentMediaTime(),contactMs)}
         let r=key.rect(in:bounds)
         if options.adapt && page == .letters {
             lastTap=TapPoint(id:key.id,x:(point.x-r.midX)/max(1,r.width),y:(point.y-r.midY)/max(1,r.height))
@@ -94,6 +98,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         }
         delegate?.canvasDidTapKey(key)
         contact=nil
+        spaceContact=nil
         lastTap=nil
         if options.diagnostics, key.kind=="char",let contactMs {
             Metrics.shared.recordLatency(.contactDuration,ms:contactMs)
@@ -419,7 +424,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         guard prepareContactScope() else {return}
         beginContact(id,key:key,at:point,timestamp:timestamp)
     }
-    func simulateContactUp(_ id:ObjectIdentifier) {
+    func simulateContactUp(_ id:ObjectIdentifier,durationMs:Double=50) {
         guard let entry=activeTouches.removeValue(forKey:id) else {return}
         let multi=rollover.finish(id)
         if entry.key.id=="backspace" {
@@ -427,7 +432,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         } else if entry.key.id=="space",endSpace(id) {
             sequence.finish(id)
         } else {
-            finishLiteral(id,key:entry.key,point:entry.start,durationMs:50,releasedAt:nil)
+            finishLiteral(id,key:entry.key,point:entry.start,durationMs:durationMs,startedAt:entry.startTime,releasedAt:nil)
         }
     }
     func simulateContactCancellation(_ id:ObjectIdentifier) {_=cancelContact(id)}
@@ -643,7 +648,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                 // Rollover arbitration or the existing minimum gesture
                 // durations exclude swipe, flick and hold. Deliver the original key on release
                 // in the same touch-down order, with no path copying.
-                finishLiteral(id,key:entry.key,point:entry.start,durationMs:durationMs,releasedAt:releasedAt)
+                finishLiteral(id,key:entry.key,point:entry.start,durationMs:durationMs,startedAt:entry.startTime,releasedAt:releasedAt)
                 continue
             }
             let endPt = touch.location(in: self)
@@ -688,8 +693,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
                     } else if let choices=Self.accentMap[entry.key.label] {
                         let index=min(choices.count-1,Int((durationMs-canvas.options.hold*1000)/280))
                         canvas.delegate?.canvasDidLongPressKey(entry.key,accent:choices[index])
-                    } else { canvas.deliver(entry.key,at:entry.start,contactMs:durationMs) }
-                } else { canvas.deliver(entry.key,at:entry.start,contactMs:durationMs) }
+                    } else { canvas.deliver(entry.key,at:entry.start,contactMs:durationMs,startedAt:entry.startTime) }
+                } else { canvas.deliver(entry.key,at:entry.start,contactMs:durationMs,startedAt:entry.startTime) }
             }
         }
         swipeTrail.removeAll()
@@ -697,12 +702,12 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         refreshFeedback()
     }
 
-    private func finishLiteral(_ id:ObjectIdentifier,key:KeySpec,point:CGPoint,durationMs:Double,releasedAt:CFTimeInterval?) {
+    private func finishLiteral(_ id:ObjectIdentifier,key:KeySpec,point:CGPoint,durationMs:Double,startedAt:CFTimeInterval,releasedAt:CFTimeInterval?) {
         finishOrdered(id) { canvas in
             if let releasedAt {
                 Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
             }
-            canvas.deliver(key,at:point,contactMs:durationMs)
+            canvas.deliver(key,at:point,contactMs:durationMs,startedAt:startedAt)
         }
     }
 
