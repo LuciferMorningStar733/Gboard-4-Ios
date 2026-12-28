@@ -4383,7 +4383,13 @@ extension Integration {
         let (board,doc,defaults,suite)=try seamRig()
         defer{defaults.removePersistentDomain(forName:suite)}
         let c=board.testCanvas
-        try swipeScreen(board)
+        // Use this test rig's own key lookup; swipeScreen is private to
+        // ContactScopeTests, so reproduce its normalised path in this scope.
+        let points=try "screen".map{ ch -> CGPoint in
+            let k=try seamKey("char_"+String(ch))
+            return CGPoint(x:k.cx,y:k.cy)
+        }
+        board.canvasDidCommitSwipe(points:points,durationMs:500)
         // All letters are queued behind the still-pending swipe; the raw
         // gap evidence must remain attached to the original b contact.
         for (i,ch) in "howbare".enumerated() {
