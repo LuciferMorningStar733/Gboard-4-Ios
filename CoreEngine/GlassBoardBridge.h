@@ -47,6 +47,8 @@ void gb_engine_add_seed_word(GBEngineHandle* engine, const char* word, bool inde
 void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word);
 void gb_engine_clear_personal_words(GBEngineHandle* engine);
 void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction);
+// Complete folded rejection group, NUL-delimited UTF-8. Zero bytes clears.
+void gb_engine_replace_rejections(GBEngineHandle* engine, const char* typed,const char* packed,size_t bytes);
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word);
 
 size_t gb_engine_suggest_taps(GBEngineHandle*, const char*, const char*, const GBPoint*, size_t, GBCandidate*, size_t);

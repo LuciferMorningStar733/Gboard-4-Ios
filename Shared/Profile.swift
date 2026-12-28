@@ -16,15 +16,17 @@ struct Profile: Codable, Equatable {
     var amount: Double { glassStrength ?? 0.86 }
     var glass = true, correct = true, swipe = true, learn = true
     var pendingChoices:[String:String]?
-    mutating func confirmChoice(_ literal:String,_ chosen:String){
-        guard learn,Self.validFix(literal,chosen),rejected[literal]==nil else {return}
+    @discardableResult
+    mutating func confirmChoice(_ literal:String,_ chosen:String)->String? {
+        guard learn,Self.validFix(literal,chosen),!hasFoldedRejection(literal) else {return nil}
         if pendingChoices?[literal]==chosen {
-            rememberFix(literal,chosen)
+            let removed=rememberFix(literal,chosen)
             pendingChoices?[literal]=nil
-        } else {
-            if pendingChoices==nil || (pendingChoices?.count ?? 0)>=128 {pendingChoices=[:]}
-            pendingChoices?[literal]=chosen
+            return removed
         }
+        if pendingChoices==nil || (pendingChoices?.count ?? 0)>=128 {pendingChoices=[:]}
+        pendingChoices?[literal]=chosen
+        return nil
     }
     var approvedFixes:[String:String]?
     static func validFix(_ typed:String,_ chosen:String) -> Bool {
@@ -32,14 +34,15 @@ struct Profile: Codable, Equatable {
         return allowed(from) && allowed(chosen) && from != chosen && from == from.lowercased()
             && chosen == chosen.lowercased() && from.range(of:"(.)\\1\\1",options:.regularExpression) == nil
     }
-    mutating func rememberFix(_ typed:String,_ chosen:String) {
-        guard Self.validFix(typed,chosen) else { return }
+    @discardableResult
+    mutating func rememberFix(_ typed:String,_ chosen:String)->String? {
+        guard Self.validFix(typed,chosen) else { return nil }
         let literal = typed.trimmingCharacters(in:.whitespaces)
         var saved = approvedFixes ?? [:]
-        guard saved.count < 128 || saved[literal] != nil else { return }
+        guard saved.count < 128 || saved[literal] != nil else { return nil }
         saved[literal] = chosen
         approvedFixes = saved
-        rejected[literal] = nil
+        return rejected.removeValue(forKey:literal) != nil ? literal:nil
     }
     struct Override: Codable,Equatable {
         var replacement:String
@@ -62,12 +65,38 @@ struct Profile: Codable, Equatable {
     func overrideForSwipe(_ raw:String)->String? {
         guard learn,!pins.contains(raw),!pins.contains(raw.lowercased()),
               let pick=swipeChoices?[raw.lowercased()],pick.count>=2,
-              rejected[raw.lowercased()] != pick.replacement else {return nil}
+              !rejectionCorrections(for:raw).contains(where:{$0.lowercased()==pick.replacement}) else {return nil}
         return pick.replacement
     }
     var words: [String:Int] = [:]
     var pins = Set<String>()
     var rejected: [String:String] = [:]
+
+    // The stored dictionary retains exact typed spelling (including case).
+    // Native ranking folds ASCII keys; all surviving variants form one group.
+    func rejectionCorrections(for word:String)->[String] {
+        guard Self.allowed(word) else{return []}
+        let folded=word.lowercased()
+        return rejected.compactMap { key,value in
+            Self.allowed(key) && key.lowercased()==folded ? value:nil
+        }.sorted()
+    }
+    func hasFoldedRejection(_ word:String)->Bool {
+        guard Self.allowed(word) else{return false}
+        if rejected.isEmpty{return false}
+        let folded=word.lowercased()
+        if rejected[word] != nil || rejected[folded] != nil{return true}
+        return rejected.keys.contains{Self.allowed($0) && $0.lowercased()==folded}
+    }
+    // Updating an existing explicit choice remains possible at capacity.
+    @discardableResult
+    mutating func recordRejectedCorrection(_ word:String,_ correction:String)->Bool {
+        guard learn,Self.allowed(word),correction.count<=32,!correction.utf8.contains(0),
+              rejected.count<512 || rejected[word] != nil,
+              rejected[word] != correction else{return false}
+        rejected[word]=correction
+        return true
+    }
     var pairs: [String:Int] = [:]
 
     // Native personal entries are casefolded. Select one deterministic
@@ -237,8 +266,15 @@ final class LocalProfile: ObservableObject {
         }
         if next != value { value=next }
     }
+    private var foldedRejectedKeys=Set<String>()
+    func hasRejection(_ word:String)->Bool {
+        !foldedRejectedKeys.isEmpty && foldedRejectedKeys.contains(word.lowercased())
+    }
     @Published var value: Profile {
         didSet {
+            if oldValue.rejected != value.rejected {
+                foldedRejectedKeys=Set(value.rejected.keys.filter(Profile.allowed).map{$0.lowercased()})
+            }
             if !reloading, oldValue.preset != value.preset || oldValue.fine != value.fine,
                let data=try? JSONEncoder().encode(SavedSize(preset:value.preset,fine:value.fine)) {
                 store.set(data,forKey:Self.sizeKey)
@@ -266,6 +302,7 @@ final class LocalProfile: ObservableObject {
         file = snapshot ?? (store === UserDefaults.standard ? folder?.appendingPathComponent("Appearance-v1.json") : nil)
         self.store = store
         value = store.data(forKey:Self.key).flatMap { try? JSONDecoder().decode(Profile.self,from:$0) } ?? Profile()
+        foldedRejectedKeys=Set(value.rejected.keys.filter(Profile.allowed).map{$0.lowercased()})
         reload()
     }
     func encoded() -> String {

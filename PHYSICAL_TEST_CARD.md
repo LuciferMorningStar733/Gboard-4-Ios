@@ -41,3 +41,5 @@ Beta 65+: If Quick period is enabled, try it in Notes, a genuine shell-prompt st
 
 
 Beta 66+: Pin a made-up spelling and use it repeatedly in ordinary prose. Reopen the keyboard, change appearance, import a settings-only style, and confirm the pinned spelling and explicitly reviewed word/swipe choices remain unchanged. Compare the same suggestions before/after reopening. Full Profile Import is intentionally a replacement, not a settings-only merge. Try rapid Space after an ordinary typo with two preceding words; the completed suggestion should agree with a slow visible suggestion, while deliberate cross-space joins remain manual. These are physical sign-off checks, not automatic test claims.
+
+Beta 67+: With an existing learned profile, review or undo a correction and compare the suggestion strip before and after reopening the keyboard. Different stored casing variants should remain consistent; an explicit keep remains honoured during fast Space and after reopening. Try several learned/pinned prefixes at rapid typing speed. These are physical diagnostic steps, not claims of measured device performance or final Gboard parity.

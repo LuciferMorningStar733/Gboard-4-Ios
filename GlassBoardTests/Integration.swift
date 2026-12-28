@@ -3518,3 +3518,121 @@ extension Integration {
         }
     }
 }
+
+extension Integration {
+    func testFoldedRejectionsReplaceAtCapacityAndRestoreExactly() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.options.mixed=false
+        local.value.rejected=["sta":"stan","Sta":"start"]
+        for i in 0..<510 {
+            let suffix=[i/676,(i/26)%26,i%26].map{String(UnicodeScalar(97+$0)!)}.joined()
+            local.value.rejected["zzq"+suffix]="other"
+        }
+        XCTAssertEqual(local.value.rejected.count,512)
+        XCTAssertTrue(local.hasRejection("STA"))
+        XCTAssertFalse(local.hasRejection("unlisted"))
+        let live=OfflineEngineWrapper()
+        live.configure(local.value)
+        func snapshot(_ worker:OfflineEngineWrapper,_ raw:String)->[String] {
+            worker.suggestSync(token:raw,maxOut:8).map{"\($0.word)|\($0.score.bitPattern)|\($0.autoApply)"}
+        }
+        XCTAssertFalse(live.suggestSync(token:"sta",maxOut:8).contains{$0.word=="stan" || $0.word=="start"})
+        XCTAssertTrue(local.value.recordRejectedCorrection("sta","stay"))
+        XCTAssertFalse(local.value.recordRejectedCorrection("sta","stay"))
+        XCTAssertFalse(local.value.recordRejectedCorrection("newword","another"))
+        XCTAssertEqual(local.value.rejected.count,512)
+        XCTAssertEqual(local.value.rejectionCorrections(for:"STA"),["start","stay"])
+        live.replaceRejections(typed:"sta",corrections:local.value.rejectionCorrections(for:"sta"))
+        let restored=OfflineEngineWrapper()
+        restored.configure(LocalProfile(defaults).value)
+        for raw in ["sta","Sta","start","he","hasnt"] {
+            XCTAssertEqual(snapshot(live,raw),snapshot(restored,raw),raw)
+        }
+        let choices=live.suggestSync(token:"sta",maxOut:8)
+        XCTAssertTrue(choices.contains{$0.word=="stan"})
+        XCTAssertFalse(choices.contains{$0.word=="stay" || $0.word=="start"})
+        // Explicit reviewed fix removes only its stored spelling; remaining
+        // case variants survive and must still suppress the native candidate.
+        XCTAssertEqual(local.value.rememberFix("sta ","station"),"sta")
+        live.replaceRejections(typed:"sta",corrections:local.value.rejectionCorrections(for:"sta"))
+        XCTAssertEqual(local.value.rejectionCorrections(for:"STA"),["start"])
+        XCTAssertTrue(local.hasRejection("sta"))
+        restored.configure(LocalProfile(defaults).value)
+        XCTAssertEqual(snapshot(live,"sta"),snapshot(restored,"sta"))
+        XCTAssertFalse(live.suggestSync(token:"sta",maxOut:8).contains{$0.word=="start"})
+        local.value.learn=false
+        live.setFlags(autocorrect:true,swipe:true,learning:false)
+        local.value.rejected["Sta"]=nil
+        live.replaceRejections(typed:"sta",corrections:local.value.rejectionCorrections(for:"sta"))
+        restored.configure(LocalProfile(defaults).value)
+        XCTAssertFalse(local.hasRejection("STA"))
+        XCTAssertEqual(snapshot(live,"sta"),snapshot(restored,"sta"))
+        XCTAssertTrue(live.suggestSync(token:"sta",maxOut:8).contains{$0.word=="start"})
+        // Rejected swipe overrides are also casefolded; alternate target
+        // choices remain available, rather than unconditionally disabling learning.
+        var p=Profile()
+        p.swipeChoices=["sta":Profile.Override(replacement:"stay",count:3)]
+        p.rejected["Sta"]="STAY"
+        XCTAssertNil(p.overrideForSwipe("sta"))
+        p.rejected["Sta"]="start"
+        XCTAssertEqual(p.overrideForSwipe("sta"),"stay")
+    }
+
+    @MainActor func testReviewedFixClearsLiveRejectionWithoutRestart() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.options.mixed=false
+        local.value.rejected=["defaukt":"default","sta":"start"]
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        board.waitForTestEngine()
+        XCTAssertFalse(board.testNativeSuggestions("defaukt").contains{$0.autoApply})
+        doc.text="my defaukt "
+        let opening=CursorStamp(id:doc.documentIdentifier,before:doc.text,after:"")
+        let review=GeminiFixPreview(original:"defaukt ",suggested:"default",modelUsed:"stub",contextFingerprint:"stub")
+        XCTAssertTrue(board.applyReviewedFix(review,opening:opening,remember:true))
+        XCTAssertEqual(doc.text,"my default ")
+        let stored=LocalProfile(defaults).value
+        XCTAssertNil(stored.rejected["defaukt"])
+        XCTAssertEqual(stored.rejected["sta"],"start")
+        let fresh=OfflineEngineWrapper()
+        fresh.setLetterCenters(stored.layout(LayoutSpec.loadBundled()).keys(for:.letters))
+        fresh.configure(stored)
+        func digest(_ items:[SuggestionItem])->[String] {
+            items.map{"\($0.word)|\($0.score.bitPattern)|\($0.autoApply)"}
+        }
+        for raw in ["defaukt","sta"]{
+            XCTAssertEqual(digest(board.testNativeSuggestions(raw)),digest(fresh.suggestSync(token:raw)),raw)
+        }
+        XCTAssertEqual(board.testNativeSuggestions("defaukt").first?.word,"default")
+    }
+
+    @MainActor func testFoldedRejectionProtectsColdAndWarmContractions() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.options.capitalize=false
+        local.value.options.mixed=false
+        local.value.rejected=["Hasnt":"hasn't","WASNT":"wasn't","IsNt":"isn't"]
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws{
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            board.textDidChange(nil)
+        }
+        for warm in [false,true] {
+            if warm {board.waitForTestEngine()}
+            for (raw,target) in [("hasnt","hasnt"),("wasnt","wasnt"),("isnt","isnt"),("didnt","didn't")] {
+                doc.documentIdentifier=UUID();doc.text="it really "
+                board.textDidChange(nil)
+                for c in raw {try tap("char_"+String(c))}
+                try tap("space")
+                XCTAssertEqual(doc.text,"it really "+target+" ",raw)
+            }
+        }
+    }
+}

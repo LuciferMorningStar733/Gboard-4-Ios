@@ -685,7 +685,13 @@ void Engine::add_personal_word(const std::string& word, bool pinned) {
     personal_words_.insert(lower);
     seeded_words_.erase(lower);
     if (pinned) pinned_words_.insert(lower);
-    custom_[lower]=word;
+    auto inserted=custom_.insert_or_assign(lower,word);
+    if(inserted.second){
+        const auto initial=static_cast<unsigned char>(lower.front());
+        auto pos=std::upper_bound(customByInitial_.begin(),customByInitial_.end(),initial,
+            [](unsigned char byte,const CustomEntry* entry){return byte<static_cast<unsigned char>(entry->first.front());});
+        customByInitial_.insert(pos,&*inserted.first);
+    }
     if (!pinned) pinned_words_.erase(lower);
 }
 
@@ -714,7 +720,12 @@ void Engine::add_seed_word(const std::string& word, bool independentCorrection) 
 
 void Engine::remove_personal_word(const std::string& word) {
     std::string lower = to_lower_ascii(word);
-    custom_.erase(lower);
+    auto found=custom_.find(lower);
+    if(found!=custom_.end()){
+        auto pos=std::find(customByInitial_.begin(),customByInitial_.end(),&*found);
+        if(pos!=customByInitial_.end())customByInitial_.erase(pos);
+        custom_.erase(found);
+    }
     personal_words_.erase(lower);
     seeded_words_.erase(lower);
     pinned_words_.erase(lower);
@@ -725,6 +736,7 @@ void Engine::remove_personal_word(const std::string& word) {
 }
 
 void Engine::clear_personal_words() {
+    customByInitial_.clear();
     custom_.clear();
     personal_words_.clear();
     seeded_words_.clear();
@@ -736,6 +748,20 @@ void Engine::clear_personal_words() {
 void Engine::record_rejection(const std::string& typed, const std::string& rejected_correction) {
     if (!learning_enabled_) return;
     rejected_pairs_[to_lower_ascii(typed)].insert(to_lower_ascii(rejected_correction));
+}
+
+// Replace exactly one folded group with the currently persisted variants.
+// This is an explicit profile state sync, not observation/learning; it also
+// works when implicit learning is disabled. Build first, then publish once.
+void Engine::replace_rejections(const std::string& typed, const std::vector<std::string>& corrections) {
+    auto key=to_lower_ascii(typed);
+    if(corrections.empty()) {
+        rejected_pairs_.erase(key);
+        return;
+    }
+    std::unordered_set<std::string> next;
+    for(const auto& correction:corrections)next.insert(to_lower_ascii(correction));
+    rejected_pairs_.insert_or_assign(std::move(key),std::move(next));
 }
 
 void Engine::record_acceptance(const std::string& word) {
@@ -789,26 +815,27 @@ float Engine::weighted_edit_distance(const std::string& a, const std::string& b)
     return rows[n%3][m];
 }
 
-// Candidate scoring only compares against a <=1.75 edit budget.
-// Every insertion/deletion costs at least 0.48; a path 4 diagonal cells
-// away already costs >=1.92 and cannot enter the accepted budget. Keep
-// precisely the same recurrence and floating-point operations in-band.
-float Engine::bounded_candidate_distance(const std::string& a,const std::string& b) const {
+// Candidate callers only use distances inside their explicit <=1.75
+// budget. Every insertion/deletion costs >=0.48, so more diagonal cells
+// than the conservative radius cannot enter that budget. Preserve the
+// original recurrence, arithmetic and transposition order in-band.
+float Engine::bounded_candidate_distance(const std::string& a,const std::string& b,float budget) const {
     const size_t n=a.size(),m=b.size();
-    if(n==0||m==0||n<5||m<5)return weighted_edit_distance(a,b);
-    if(m>64 || n>m+3 || m>n+3)return 100.f;
+    if(n==0||m==0||n<5||m<5||budget>1.75f)return weighted_edit_distance(a,b);
+    const size_t radius=budget>=1.4f?3:budget>=0.95f?2:1;
+    if(m>64 || n>m+radius || m>n+radius)return 100.f;
     constexpr float inf=100.f;
     float rows[3][65];
     std::fill_n(rows[0],m+1,inf);
     std::fill_n(rows[1],m+1,inf);
     std::fill_n(rows[2],m+1,inf);
-    for(size_t j=0;j<=std::min<size_t>(3,m);++j)rows[0][j]=float(j)*0.85f;
+    for(size_t j=0;j<=std::min(radius,m);++j)rows[0][j]=float(j)*0.85f;
     float previousMin=0.f;
     for(size_t i=1;i<=n;++i){
         auto cur=rows[i%3],prev=rows[(i+2)%3],older=rows[(i+1)%3];
         std::fill_n(cur,m+1,inf);
-        if(i<=3)cur[0]=float(i)*0.85f;
-        const size_t first=i>3?i-3:1,last=std::min(m,i+3);
+        if(i<=radius)cur[0]=float(i)*0.85f;
+        const size_t first=i>radius?i-radius:1,last=std::min(m,i+radius);
         const float del=(i>1 && a[i-1]==a[i-2])?0.48f:0.85f;
         float rowMin=cur[0];
         for(size_t j=first;j<=last;++j){
@@ -821,7 +848,7 @@ float Engine::bounded_candidate_distance(const std::string& a,const std::string&
         }
         // A transposition can jump two rows, so require both preceding
         // reachable row minima above budget before pruning.
-        if(rowMin>1.75f && previousMin>1.75f)return inf;
+        if(rowMin>budget && previousMin>budget)return inf;
         previousMin=rowMin;
     }
     return rows[n%3][m];
@@ -1066,7 +1093,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             for(auto& item:options){
                 auto w=to_lower_ascii(item.word);
                 if(w.size()!=joined.size() || w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos)continue;
-                if(w!=joined && (!item.auto_apply || weighted_edit_distance(joined,w)>0.65f))continue;
+                if(w!=joined && (!item.auto_apply || bounded_candidate_distance(joined,w,0.65f)>0.65f))continue;
                 if(w.compare(0,left.size(),left)!=0 && w.compare(left.size(),right.size(),right)!=0)continue;
                 results.push_back({item.word,item.score,false});
                 break;
@@ -1130,7 +1157,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             for(auto& pair:bi->second){
                 auto w=pair.first;w.erase(std::remove(w.begin(),w.end(),char(39)),w.end());
                 if(pair.second<2.5f || w==lower || w.front()!=lower.front())continue;
-                float d=weighted_edit_distance(lower,w);
+                float d=bounded_candidate_distance(lower,w,1.f);
                 if(d<=1.f && pair.second-d>best){winner=pair.first;best=pair.second-d;}
             }
             if(!winner.empty()){
@@ -1146,7 +1173,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                 auto& w=pair.first;
                 if(w.size()<4 || w.substr(w.size()-2)!="nt" || lower.size()>w.size() || lower.size()+1<w.size())continue;
                 if(lower.back()!='t' && lower[lower.size()-2]!='n')continue;
-                if(weighted_edit_distance(lower,w)<=1.35f && lower.substr(1,2)==w.substr(1,2)){
+                if(bounded_candidate_distance(lower,w,1.35f)<=1.35f && lower.substr(1,2)==w.substr(1,2)){
                     offer(pair.second);return results;
                 }
             }
@@ -1187,7 +1214,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             for(const std::string stem:{"should","could","would","might","must","need","does","did","was","were"}) {
                 if(left.front()!=stem.front() || std::abs(int(stem.size()+2)-int(left.size()))>1) continue;
                 const auto form=stem+"nt";
-                if (!contractions_.count(form) || weighted_edit_distance(left,form)>0.86f) continue;
+                if (!contractions_.count(form) || bounded_candidate_distance(left,form,0.86f)>0.86f) continue;
                 results.push_back({contractions_.at(form)+" "+suffix,10,autocorrect_enabled_});
                 if(max_out>1) results.push_back({token,2,false});
                 return results;
@@ -1423,7 +1450,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             auto& plain=form.first;
             if(plain.size()<4 || std::abs(int(plain.size())-int(lower.size()))>1)continue;
             if(plain.front()!=lower.front() && plain.back()!=lower.back())continue;
-            float d=weighted_edit_distance(lower,plain);
+            float d=bounded_candidate_distance(lower,plain,0.86f);
             bool negative=plain.size()>=4 && plain.compare(plain.size()-2,2,"nt")==0;
             bool omission=negative && plain.size()==lower.size()+1 &&
                           lower.compare(lower.size()-2,2,"nt")==0 && plain.front()==lower.front();
@@ -1433,10 +1460,17 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                               (safe?4.8f:3.4f)-d*2.85f+contextual(plain)});
         }
     }
-    for (const auto& pair:custom_) {
+    // Prefix and same-length custom candidates both require the same
+    // initial byte. Only walk that exact contiguous node range; no change
+    // to the scoring/seed checks or dictionary candidates.
+    const auto initial=static_cast<unsigned char>(lower.front());
+    auto customStart=std::lower_bound(customByInitial_.begin(),customByInitial_.end(),initial,
+        [](const CustomEntry* entry,unsigned char byte){return static_cast<unsigned char>(entry->first.front())<byte;});
+    for(auto it=customStart;it!=customByInitial_.end()&&static_cast<unsigned char>((*it)->first.front())==initial;++it){
+        const auto& pair=**it;
         bool prefix=pair.first.find(lower)==0;
-        if(!prefix && (pair.first.size()!=lower.size() || pair.first.front()!=lower.front())) continue;
-        float d=prefix ? 0 : weighted_edit_distance(lower,pair.first);
+        if(!prefix && pair.first.size()!=lower.size())continue;
+        float d=prefix ? 0 : bounded_candidate_distance(lower,pair.first,1.f);
         // Mark a redundant built-in manual candidate when the dictionary
         // independently supplies exactly the same ordinary spelling with
         // one-edit evidence. Do not change personal/pinned/accepted entries.
@@ -1502,7 +1536,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                (lower.compare(0,a.size(),a)!=0 && lower.compare(a.size(),b.size(),b)!=0))continue;
             auto joined=a+b;
             if(joined==lower)continue;
-            float d=weighted_edit_distance(lower,joined);
+            float d=bounded_candidate_distance(lower,joined,0.65f);
             if(d<=0.65f){
                 auto phrase=a+" "+b;
                 scored.push_back({phrase,phrase,0.85f,3.3f-1.6f*d+contextual(a)});
@@ -2829,6 +2863,27 @@ void gb_engine_clear_personal_words(GBEngineHandle* engine) {
 void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction) {
     if(bridge_text(typed)&&bridge_text(rejected_correction))
         bridge_mutate(engine,[&](auto& e){e.record_rejection(typed,rejected_correction);});
+}
+// NUL-delimited UTF-8 corrections, explicit byte count. Validate the whole
+// bounded group before replacing any state. A zero-byte group removes it.
+void gb_engine_replace_rejections(GBEngineHandle* engine,const char* typed,
+                                  const char* packed,size_t bytes) {
+    if(!bridge_text(typed)||bytes>512u*4097u||(bytes&&!packed))return;
+    bridge_mutate(engine,[&](auto& e){
+        std::vector<std::string> corrections;
+        size_t offset=0;
+        while(offset<bytes){
+            if(corrections.size()>=512)return;
+            const auto remaining=std::min(bytes-offset,size_t(4097));
+            const auto* end=static_cast<const char*>(std::memchr(packed+offset,0,remaining));
+            if(!end)return;
+            std::string_view value(packed+offset,size_t(end-(packed+offset)));
+            if(!bridge_utf8(value))return;
+            corrections.emplace_back(value);
+            offset+=value.size()+1;
+        }
+        e.replace_rejections(typed,corrections);
+    });
 }
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word) {
     if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.record_acceptance(word);});

@@ -53,6 +53,7 @@ public:
     void remove_personal_word(const std::string& word);
     void clear_personal_words();
     void record_rejection(const std::string& typed, const std::string& rejected_correction);
+    void replace_rejections(const std::string& typed, const std::vector<std::string>& corrections);
     void record_acceptance(const std::string& word);
 
     std::vector<Candidate> suggest(const std::string& token, const std::string& prev_word = "", size_t max_out = 3, const std::vector<Point2D>& taps = {}) const;
@@ -66,6 +67,7 @@ public:
     static std::string to_lower_ascii(const std::string& s);
 
 private:
+    friend struct PersonalPerformanceTests;
     std::vector<Candidate> suggest_internal(const std::string&, const std::string&, size_t, const std::vector<Point2D>&) const;
     std::vector<Candidate> suggest_impl(const std::string&, const std::string&, size_t, const std::vector<Point2D>&, bool includeManual) const;
     std::string modelPath_;
@@ -149,7 +151,11 @@ private:
     bool map_index(const std::string& path);
     uint64_t vocabulary_tag() const;
     std::vector<uint64_t> delete_index_;
+    using CustomEntry=std::pair<const std::string,std::string>;
     std::unordered_map<std::string,std::string> custom_;
+    // Stable unordered_map node addresses; one bounded pointer vector sorted
+    // by initial byte. No duplicate strings or per-bucket retained capacity.
+    std::vector<const CustomEntry*> customByInitial_;
     std::vector<uint32_t> alphabetical_;
     std::vector<uint64_t> second_deletes_;
     // Exact same frequent IDs, partitioned by first letter.
@@ -175,7 +181,7 @@ private:
     void index_word_deletes(uint32_t idx, const std::string& lower);
     float key_sub_cost(char a, char b) const;
     float weighted_edit_distance(const std::string& a, const std::string& b) const;
-    float bounded_candidate_distance(const std::string& a,const std::string& b) const;
+    float bounded_candidate_distance(const std::string& a,const std::string& b,float budget=1.75f) const;
     bool build_swipe_template(const std::string& lower, std::array<Point2D, 24>& loc) const;
     static std::array<Point2D, 24> resample_path(const std::vector<Point2D>& pts);
     static std::array<Point2D, 24> normalize_shape(const std::array<Point2D, 24>& pts);

@@ -85,6 +85,24 @@ int main(){
         gb_engine_destroy(e);
     }
     assert(stateHits>=3);
+    unsigned rejectionHits=0;
+    for(long cut=0;cut<18;++cut){
+        auto* h=gb_engine_create(nullptr);assert(h);
+        gb_engine_record_rejection(h,"test","old");
+        const char replacements[]="newcorrectionwithoutshortstring\0anotherreplacementwithoutshortstring";
+        arm(cut);
+        gb_engine_replace_rejections(h,unique.c_str(),replacements,sizeof(replacements));
+        if(disarm()){
+            ++rejectionHits;
+            assert(gb_engine_suggest(h,"the","",rows,3)==0);
+            gb_engine_replace_rejections(h,"test",nullptr,0);
+            gb_engine_set_flags(h,true,true,true);
+            assert(gb_engine_suggest(h,"the","",rows,3)==0);
+        }
+        gb_engine_destroy(h);
+    }
+    assert(rejectionHits>=3);
+
     auto* e=gb_engine_create(nullptr);assert(e);
     GBPoint taps[3]{{.1f,.2f},{.2f,.3f},{.3f,.4f}};
     arm(0);const auto n=gb_engine_suggest_taps(e,"teh","on",taps,3,rows,3);
@@ -96,6 +114,6 @@ int main(){
     gb_engine_destroy(e);
     arm(0);bool protect=gb_engine_is_protected_token(unique.c_str());assert(disarm()&&protect);
     arm(0);bool attested=gb_engine_is_attested_literal(unique.c_str());assert(disarm()&&attested);
-    std::cout<<"Bridge bounds: 8 invalid/overlong strings, exact 63-byte UTF-8, width cap; "<<hits<<" original + "<<stateHits<<" persisted-state"
+    std::cout<<"Bridge bounds: 8 invalid/overlong strings, exact 63-byte UTF-8, width cap; "<<hits<<" original + "<<stateHits<<" persisted-state + "<<rejectionHits<<" rejection-state"
              <<" partial-or-early mutator allocation failures; create/read/swipe/protection failures contained.\n";
 }

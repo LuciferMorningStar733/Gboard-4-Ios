@@ -11,7 +11,7 @@ enum SwipeReview {
               previous == previous.lowercased(), next == next.lowercased(),
               !profile.pins.contains(previous), profile.words[previous] == nil,
               profile.overrideForSwipe(previous) == nil,
-              profile.rejected[previous] == nil, profile.approvedFixes?[previous] == nil,
+              !profile.hasFoldedRejection(previous), profile.approvedFixes?[previous] == nil,
               profile.shortcuts?[previous] == nil else {return nil}
         let base=score(previous+" "+next)
         guard base<0.18 else {return nil}

@@ -691,10 +691,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             engine.updateLearnedWord(entry)
         }
     }
+    private func syncRejection(_ literal:String) {
+        engine.replaceRejections(typed:literal,corrections:profile.value.rejectionCorrections(for:literal))
+    }
     private func reject(_ literal:String, _ change:String) {
-        guard canLearn, Profile.allowed(literal), profile.value.rejected.count < 512 else { return }
-        profile.value.rejected[literal] = change
-        engine.recordRejection(typed:literal,rejectedCorrection:change)
+        guard canLearn else{return}
+        var updated=profile.value
+        guard updated.recordRejectedCorrection(literal,change) else{return}
+        profile.value=updated
+        syncRejection(literal)
     }
     private lazy var translateService = TranslateService(gemini: gemini)
 
@@ -965,7 +970,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard cursor() == opening else { return false }
         guard replaceSuffix(preview.original,with:text,at:opening) else {return false}
         if remember,safeProse,acknowledgedCursor(replacing(preview.original,with:text,at:opening),suffix:text,epoch:epoch) != nil {
-            profile.value.rememberFix(preview.original,preview.suggested)
+            if let removed=profile.value.rememberFix(preview.original,preview.suggested) {
+                syncRejection(removed)
+            }
         }
         canvasView.pulse()
         return true
@@ -1965,7 +1972,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func permitsCorrection(_ typed:String,_ lookup:String)->Bool {
         let p=profile.value
-        guard p.rejected[lookup]==nil,p.rejected[typed]==nil,
+        guard !profile.hasRejection(lookup),!profile.hasRejection(typed),
               !p.pins.contains(typed),!p.pins.contains(lookup) else {return false}
         // Explicitly reviewed user fixes still win. Independently attested
         // literals must be protected even during the cold/native-busy path;
@@ -2138,7 +2145,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let word=word.isEmpty ? prior : word
         let history=expected.before.split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ")
         let learned=profile.value.next(word).filter {
-            Self.coldCorrection($0)==nil || profile.value.pins.contains($0) || profile.value.rejected[$0] != nil
+            Self.coldCorrection($0)==nil || profile.value.pins.contains($0) || profile.hasRejection($0)
         }
         let mixed=profile.value.options.mixed != false ? MixedWords.candidates(word,"") : []
         let previous=history.lowercased().split(separator:" ").dropLast().last.map(String.init) ?? ""
@@ -2294,7 +2301,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             (leftContext.isEmpty || leftContext.last?.isWhitespace==true) &&
             span.allSatisfy { $0==" " || ($0.isASCII && $0.isLowercase) } &&
             !MixedWords.preserves(prev,after:"") && !profile.value.pins.contains(prev) &&
-            !profile.value.pins.contains(lookup) && profile.value.rejected[lookup]==nil
+            !profile.value.pins.contains(lookup) && !profile.hasRejection(lookup)
         engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,joinLeft:mayJoin ? prev : nil) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.filter{$0.replacesSuffix==nil}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
@@ -2342,7 +2349,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                     }
                 }
             }
-            if self.profile.value.rejected[lookup] != nil {ranked.removeAll{$0.autoApply}}
+            if self.profile.hasRejection(lookup) {ranked.removeAll{$0.autoApply}}
             if manualCase {
                 ranked=ranked.map{SuggestionItem(word:$0.word,score:$0.score,autoApply:false)}
             }
@@ -2416,8 +2423,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard replaceSuffix(suffix,with:value,at:expected) else {return}
                 if canLearn && chosen==undo.appliedWord,
                    acknowledgedCursor(replacing(suffix,with:value,at:expected),suffix:value,epoch:epoch) != nil {
-                    profile.value.rejected[undo.originalTyped.lowercased()]=nil
-                    engine.configure(profile.value)
+                    let literal=undo.originalTyped.lowercased()
+                    if profile.value.rejected.removeValue(forKey:literal) != nil {
+                        syncRejection(literal)
+                    }
                 }
             }
             return
@@ -2437,7 +2446,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         var confirmedLiteral:String?
         if canLearn, !wasSwipe, let first=automatic, first.word==chosen,
            first.score>0, original.count>=3, !chosen.hasPrefix(original),
-           !engine.isProtectedToken(original), profile.value.rejected[original]==nil,
+           !engine.isProtectedToken(original), !profile.hasRejection(original),
            !profile.value.pins.contains(original), Profile.validFix(original,chosen) {
             confirmedLiteral=original
         }
@@ -2455,7 +2464,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let confirmed=acknowledgedCursor(intended,suffix:committed,epoch:epoch)
         if canLearn,confirmed != nil {
             if let pair=rejectedChoice {reject(pair.0,pair.1)}
-            if let literal=confirmedLiteral {profile.value.confirmChoice(literal,chosen)}
+            if let literal=confirmedLiteral, let removed=profile.value.confirmChoice(literal,chosen) {
+                syncRejection(removed)
+            }
             if wasSwipe, chosen != original {profile.value.choseSwipe(original,chosen)}
             learn(chosen,prev:prev,explicit:true)
         }

@@ -203,6 +203,28 @@ public final class OfflineEngineWrapper {
         }
     }
 
+    // Serialize the complete persisted folded group in a single native
+    // mutation. No rank read can observe an intermediate clear/reinsert.
+    func replaceRejections(typed:String,corrections:[String]) {
+        guard Profile.allowed(typed), Self.bridgeSafe(typed), corrections.count<=512 else{return}
+        var packed=[UInt8]()
+        for value in corrections where Self.bridgeSafe(value) {
+            packed.append(contentsOf:value.utf8)
+            packed.append(0)
+        }
+        invalidateRanking()
+        queue.async(group:preparation) { [weak self, packed] in
+            guard let self,let h=self.handle else{return}
+            self.mutationGate.lock()
+            defer {self.mutationGate.unlock()}
+            typed.withCString { key in
+                packed.withUnsafeBytes { bytes in
+                    gb_engine_replace_rejections(h,key,bytes.baseAddress?.assumingMemoryBound(to:CChar.self),bytes.count)
+                }
+            }
+        }
+    }
+
     public func recordRejection(typed: String, rejectedCorrection: String) {
         guard Self.bridgeSafe(typed),Self.bridgeSafe(rejectedCorrection) else{return}
         invalidateRanking()
