@@ -3999,3 +3999,228 @@ extension ContactScopeTests {
         XCTAssertEqual(doc.text,"unrelated I ")
     }
 }
+
+// Reproducible, synthetic two-thumb event stress, calibrated to the
+// published development corpus' coarse dwell envelope but deliberately
+// oversampling long holds. This is an ordered-delivery test, not physical
+// UIKit event synthesis or a human WPM benchmark.
+extension ContactScopeTests {
+    @MainActor func testSeededTwoThumbEventStress() throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas
+        let fingers=[NSObject(),NSObject()]
+        let ids=fingers.map { ObjectIdentifier($0) }
+        let letters=Array("qwertyuiopasdfghjklzxcvbnm")
+        let letterKeys=try letters.map { c in try key("char_"+String(c)) }
+        let gaps=[90,100,110,120,130,145,150]
+        let holds=[25,38,48,60,104,140,180,220,300,423]
+        var rng:UInt64=0x79a4ca5d
+        func next(_ count:Int)->Int {
+            rng=rng &* 6364136223846793005 &+ 1442695040888963407
+            return Int((rng >> 32) % UInt64(count))
+        }
+        struct Contact {
+            let start:Int, end:Int, finger:Int, letter:Int
+            let cancelled:Bool
+        }
+        struct Event {
+            let time:Int, order:Int, index:Int
+        }
+        var total=0, overlaps=0, reverse=0, cancelled=0, events=0
+        for trial in 0..<40 {
+            doc.documentIdentifier=UUID()
+            doc.text=""
+            // Literal field and ordinary prose both exercise the real
+            // ordered callback; rig disables autocorrect/learning/capitalisation.
+            doc.keyboardType=(trial % 2 == 0) ? .URL : .default
+            board.textDidChange(nil)
+            var busy=[0,0], time=0, contacts=[Contact]()
+            for _ in 0..<64 {
+                time += gaps[next(gaps.count)]
+                let finger=busy[0]<=busy[1] ? 0 : 1
+                time=max(time,busy[finger]+1)
+                let hold=holds[next(holds.count)],letter=next(letters.count),cancellation=next(13)==0
+                for old in contacts where old.end>time {
+                    overlaps+=1
+                    if old.end>time+hold {reverse+=1}
+                }
+                contacts.append(Contact(start:time,end:time+hold,finger:finger,letter:letter,cancelled:cancellation))
+                busy[finger]=time+hold
+                if cancellation {cancelled+=1}
+            }
+            total+=contacts.count
+            var schedule=[Event]()
+            for (i,c) in contacts.enumerated() {
+                schedule.append(Event(time:c.start,order:1,index:i))
+                schedule.append(Event(time:c.end,order:0,index:i))
+            }
+            schedule.sort { a,b in
+                if a.time != b.time {return a.time<b.time}
+                if a.order != b.order {return a.order<b.order}
+                return a.index<b.index
+            }
+            var finished=Set<Int>(),active=Set<Int>(),prefix=0,expected=""
+            for e in schedule {
+                let c=contacts[e.index],id=ids[c.finger]
+                if e.order==1 {
+                    XCTAssertTrue(active.insert(c.finger).inserted)
+                    down(canvas,id,letterKeys[c.letter],Double(trial)*30+1+Double(c.start)/1000)
+                } else {
+                    XCTAssertNotNil(active.remove(c.finger))
+                    if c.cancelled {canvas.simulateContactCancellation(id)}
+                    else {canvas.simulateContactUp(id,durationMs:Double(c.end-c.start))}
+                    // Immediately duplicated late up/cancel events are inert;
+                    // never fabricate an old callback after a touch ID is reused.
+                    canvas.simulateContactUp(id,durationMs:Double(c.end-c.start))
+                    canvas.simulateContactCancellation(id)
+                    finished.insert(e.index)
+                    while finished.contains(prefix) {
+                        let closed=contacts[prefix]
+                        if !closed.cancelled {expected.append(letters[closed.letter])}
+                        prefix+=1
+                    }
+                }
+                events+=1
+                XCTAssertLessThanOrEqual(active.count,2)
+                XCTAssertEqual(doc.text,expected,"Trial \(trial) | contact \(e.index) | phase \(e.order)")
+            }
+            XCTAssertEqual(prefix,contacts.count)
+            XCTAssertTrue(active.isEmpty)
+        }
+        // The independent schedule generator locks stress cardinalities.
+        XCTAssertEqual(total,2560)
+        XCTAssertEqual(events,5120)
+        XCTAssertEqual(overlaps,1486)
+        XCTAssertEqual(reverse,646)
+        XCTAssertEqual(cancelled,176)
+    }
+}
+
+// The final character may remain a known UIKit echo when an explicit
+// comma, exclamation, question mark or semicolon is entered. B69 only
+// attempted this guarded acknowledgement on Space. Do not generalize Dot.
+extension Integration {
+    @MainActor private func exercisePunctuationEcho(raw:String,fixed:String,separator:String,accent:Bool=false) async throws {
+        let spec=LayoutSpec.loadBundled(),letters=spec.keys(for:.letters)
+        let punctuation=try XCTUnwrap(KeyboardPage.allCases.flatMap{spec.keys(for:$0)}.first{$0.label==separator})
+        for scenario in 0..<7 {
+            let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer {defaults.removePersistentDomain(forName:suite)}
+            let local=LocalProfile(defaults)
+            local.value.correct=true;local.value.learn=false;local.value.options.capitalize=false
+            local.value.options.undo=true
+            let board=KeyboardViewController(),doc=Document()
+            board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+            doc.limit=24;doc.text="a deliberately long chat message it "
+            let prefix=doc.text
+            func tap(_ id:String)throws {
+                board.canvasDidTapKey(try XCTUnwrap(letters.first{$0.id==id}))
+            }
+            for c in raw.dropLast() {try tap("char_"+String(c))}
+            doc.reportsLater=true
+            try tap("char_"+String(try XCTUnwrap(raw.last)))
+            if scenario==0 || scenario==6 {
+                // Punctuation acknowledges the final letter within this
+                // insertion, before any subsequent rapid key can arrive.
+                doc.onInsert={ [weak doc] value in
+                    if value==separator {doc?.acknowledge();doc?.reportsLater=false}
+                }
+            }
+            if accent {board.canvasDidLongPressKey(try XCTUnwrap(letters.first{$0.id=="char_a"}),accent:separator)}
+            else {board.canvasDidTapKey(punctuation)}
+            if scenario==0 || scenario==6 {
+                XCTAssertEqual(doc.text,prefix+fixed+separator,"Immediate acknowledgement on \(separator)")
+                if scenario==6 {
+                    try tap("backspace")
+                    XCTAssertEqual(doc.text,prefix+raw+separator,"Undo must keep the explicit punctuation")
+                } else {
+                    try tap("char_x")
+                    XCTAssertEqual(doc.text,prefix+fixed+separator+"x","Fast following key stays ordered")
+                }
+            } else {
+                XCTAssertEqual(doc.text,prefix+raw+separator,"Literal separator first, no unacknowledged deletion")
+                doc.acknowledge();doc.reportsLater=false
+                switch scenario {
+                case 2: doc.text="unrelated visible prefix "+raw+separator
+                case 3: doc.documentIdentifier=UUID()
+                case 4: try tap("char_x")
+                case 5: doc.isSecureTextEntry=true
+                default: break
+                }
+                await Task.yield()
+                try await Task.sleep(nanoseconds:40_000_000)
+                let expected:String
+                switch scenario {
+                case 1: expected=prefix+fixed+separator
+                case 2: expected="unrelated visible prefix "+raw+separator
+                case 4: expected=prefix+raw+separator+"x"
+                default: expected=prefix+raw+separator
+                }
+                XCTAssertEqual(doc.text,expected,"Punctuation \(separator) scenario \(scenario) must not edit a changed host")
+            }
+        }
+    }
+    @MainActor func testCommaBeforeFinalLetterEcho() async throws {
+        try await exercisePunctuationEcho(raw:"hasnt",fixed:"hasn't",separator:",")
+    }
+    @MainActor func testExclamationBeforeFinalLetterEcho() async throws {
+        try await exercisePunctuationEcho(raw:"wasnt",fixed:"wasn't",separator:"!")
+    }
+    @MainActor func testQuestionBeforeFinalLetterEcho() async throws {
+        try await exercisePunctuationEcho(raw:"isnt",fixed:"isn't",separator:"?")
+    }
+    @MainActor func testSemicolonBeforeFinalLetterEcho() async throws {
+        try await exercisePunctuationEcho(raw:"dont",fixed:"don't",separator:";")
+    }
+    @MainActor func testAccentPunctuationBeforeFinalLetterEcho() async throws {
+        try await exercisePunctuationEcho(raw:"couldnt",fixed:"couldn't",separator:"!",accent:true)
+    }
+    @MainActor func testDelayedDotStillPreservesFilenameLiteral() async throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.correct=true;local.value.options.capitalize=false
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws {board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))}
+        for c in "hasn" {try tap("char_"+String(c))}
+        doc.reportsLater=true;try tap("char_t");try tap("punct_period")
+        XCTAssertEqual(doc.text,"hasnt.")
+        doc.acknowledge();doc.reportsLater=false
+        for c in "com" {try tap("char_"+String(c))}
+        try tap("space")
+        try await Task.sleep(nanoseconds:40_000_000)
+        XCTAssertEqual(doc.text,"hasnt.com ","Dot can start a literal domain; never run the punctuation echo path on it")
+    }
+}
+
+extension Integration {
+    @MainActor func testPunctuationEchoPreservesLiteralAndExplicitKeep() async throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for scenario in 0..<5 {
+            let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer {defaults.removePersistentDomain(forName:suite)}
+            let local=LocalProfile(defaults)
+            local.value.correct=scenario != 4;local.value.learn=false;local.value.options.capitalize=false
+            if scenario==1 {local.value.pins.insert("hasnt")}
+            if scenario==2 {local.value.rejected["hasnt"]="hasn't"}
+            let board=KeyboardViewController(),doc=Document()
+            if scenario==3 {doc.keyboardType = .URL}
+            board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+            let prefix=scenario==0 ? "sudo " : "it "
+            doc.text=prefix
+            func tap(_ id:String)throws {board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))}
+            for c in "hasn" {try tap("char_"+String(c))}
+            doc.reportsLater=true;try tap("char_t")
+            doc.onInsert={ [weak doc] value in
+                if value=="," {doc?.acknowledge();doc?.reportsLater=false}
+            }
+            try tap("punct_comma")
+            await Task.yield()
+            try await Task.sleep(nanoseconds:40_000_000)
+            XCTAssertEqual(doc.text,prefix+"hasnt,","Protection scenario \(scenario) must remain literal")
+        }
+    }
+}

@@ -17,6 +17,13 @@ if [[ "$(uname -s)" == Darwin ]]; then flags+=(-framework Accelerate); fi
 printf 'Synapse index placeholder\n' > Shared/deletes.gbidx
 "$cxx" "${flags[@]}" Tests/build_index.cpp "$tmp/engine.a" -o "$tmp/index"
 "$tmp/index"
+# Full RGI and mixed Unicode ABI controls are generated from the pinned
+# product catalogue. No external corpus or generated fixture is checked in.
+python3 Tests/unicode_boundary.py "$tmp/unicode.tsv"
+for source in Tests/unicode_boundary.cpp Tests/unicode_interleave.cpp; do
+  "$cxx" "${flags[@]}" "$source" "$tmp/engine.a" -o "$tmp/unicode-test"
+  "$tmp/unicode-test" "$tmp/unicode.tsv"
+done
 for src in CoreEngine/benchmark_and_tests.cpp Tests/check.cpp Tests/blind.cpp Tests/validation.cpp Tests/glide.cpp Tests/bursts.cpp Tests/network.cpp Tests/signature.cpp Tests/length_rescue.cpp Tests/length_concurrency.cpp Tests/seed_correction.cpp Tests/gif_media_safety.cpp Tests/bridge_safety.cpp Tests/contractions.cpp Tests/constrained_ctc.cpp Tests/learning_eviction.cpp Tests/personal_performance.cpp Tests/rejection_state.cpp; do
   "$cxx" "${flags[@]}" "$src" "$tmp/engine.a" -o "$tmp/test"
   python3 - "$tmp/test" <<'PY'

@@ -1495,34 +1495,42 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if offset != 0 { inputProxy.adjustTextPosition(byCharacterOffset:offset) }
     }
 
-    // Some proxies acknowledge the last letter only after Space. Insert the
-    // space immediately and allow one main-loop turn for that exact echo.
-    private func boundaryDuringEcho()->Bool {
-        guard languageFieldAllowed,let expected=stamp, let previous=pendingEcho,
+    // Some proxies acknowledge the last letter only after an explicit
+    // boundary. Insert that exact separator immediately and permit one
+    // bounded acknowledgement. Dot is intentionally excluded: it can begin
+    // a domain or filename, and its existing deferred-space gate is separate.
+    private static func echoBoundary(_ separator:String)->Bool {
+        switch separator {
+        case " ",",","!","?",";":return true
+        default:return false
+        }
+    }
+    private func boundaryDuringEcho(separator:String)->Bool {
+        guard Self.echoBoundary(separator),languageFieldAllowed,let expected=stamp, let previous=pendingEcho,
               expected != previous, cursor()==previous, expected.permits(currentToken),
               let replacement=correction(for:currentToken,previous:previousWordBeforeCurrentToken()) else {return false}
         let typed=currentToken
-        let spaced=expected.appending(" ")
-        let suffix=typed+" "
+        let terminated=expected.appending(separator)
+        let suffix=typed+separator
         let epoch=appearanceEpoch
         resetEditing()
         let ticket=generation
-        inputProxy.insertText(" ")
+        inputProxy.insertText(separator)
         func finish(_ controller:KeyboardViewController)->Bool {
             guard controller.generation==ticket,controller.appearanceEpoch==epoch,
                   controller.profile.value.correct,controller.languageFieldAllowed,controller.activeDrawer == .none,
                   controller.floating==nil,controller.pendingEcho==nil,
-                  let live=controller.acknowledgedCursor(spaced,suffix:suffix,epoch:epoch) else {return false}
-            let intended=controller.replacing(suffix,with:replacement+" ",at:live)
+                  let live=controller.acknowledgedCursor(terminated,suffix:suffix,epoch:epoch) else {return false}
+            let intended=controller.replacing(suffix,with:replacement+separator,at:live)
             controller.resetEditing()
-            guard controller.replaceSuffix(suffix,with:replacement+" ",at:live) else {return true}
-            controller.undoStamp=controller.verifiedResult(intended,suffix:replacement+" ")
-            controller.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:" ",contextFingerprint:controller.currentContextFingerprint())
+            guard controller.replaceSuffix(suffix,with:replacement+separator,at:live) else {return true}
+            controller.undoStamp=controller.verifiedResult(intended,suffix:replacement+separator)
+            controller.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:controller.currentContextFingerprint())
             controller.count{$0.words+=1;$0.corrections+=1;$0.taps+=1}
-            controller.predictNext(replacement)
+            if separator==" " {controller.predictNext(replacement)}
             return true
         }
-        // If Space already made the exact text visible, commit before the
+        // If the separator already made the exact text visible, commit before the
         // next fast tap can invalidate this revision. A shortened rolling
         // window is accepted only with the existing complete-suffix check.
         if !finish(self) {
@@ -1579,9 +1587,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             rebuildToolbar()
             return
         }
-        if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){
-            blockQuickPeriod(spaceScope)
-            return
+        if pendingEcho != nil {
+            let echoSeparator=key.id=="space" ? " " : key.label
+            if boundaryDuringEcho(separator:echoSeparator) {
+                if echoSeparator==" " {blockQuickPeriod(spaceScope)}
+                return
+            }
         }
         var outstanding: CursorStamp?
         var verifiedLiteralContext:CursorStamp?
@@ -1816,6 +1827,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
         if [",","!","?",";"].contains(accent) {
+            if pendingEcho != nil,boundaryDuringEcho(separator:accent) {return}
             commitBoundary(separator:accent)
             return
         }
