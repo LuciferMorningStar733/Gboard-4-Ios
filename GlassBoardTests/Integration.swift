@@ -13,8 +13,10 @@ private final class Document: NSObject, UITextDocumentProxy {
     var unavailable=false
     var limit:Int?
     var contextReads=0
+    var onContextRead:(()->Void)?
     var documentContextBeforeInput:String? {
         contextReads+=1
+        onContextRead?()
         if unavailable {return nil}
         let value=buffered ?? text
         if let limit {return String(value.suffix(limit))}
@@ -27,6 +29,7 @@ private final class Document: NSObject, UITextDocumentProxy {
     var returnKeyType:UIReturnKeyType = .search
     var keyboardType:UIKeyboardType = .default
     var isSecureTextEntry=false
+    var textContentType:UITextContentType! = nil
     func insertText(_ value:String) {
         if reportsLater { buffered = text }
         text += value
@@ -3634,5 +3637,365 @@ extension Integration {
                 XCTAssertEqual(doc.text,"it really "+target+" ",raw)
             }
         }
+    }
+}
+
+// UIKit traits may change while a host reuses its document UUID and cursor.
+// Keep the new field literal without disabling explicit keys or normal typing.
+extension ContactScopeTests {
+    @MainActor func testSameDocumentSensitiveTraitsCancelAutoCorrectionAndShortcuts() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,period:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.shortcuts=["omw":"on my way"]
+        board.useTestDefaults(defaults)
+        let id=doc.documentIdentifier
+        func type(_ word:String)throws {
+            for c in word {board.canvasDidTapKey(try key("char_"+String(c)))}
+        }
+        for (type,secure) in [(UITextContentType.oneTimeCode,false),(.password,false),
+                              (.newPassword,false),(.creditCardNumber,false),(.creditCardSecurityCode,false),
+                              (.creditCardExpiration,false),(.creditCardExpirationMonth,false),(.creditCardExpirationYear,false),(.username,false),
+                              (.emailAddress,false),(.telephoneNumber,false),(.URL,false),
+                              (.oneTimeCode,true)] {
+            doc.textContentType=nil;doc.isSecureTextEntry=false;doc.text="it "
+            board.textDidChange(nil)
+            try type("hasnt")
+            XCTAssertEqual(doc.text,"it hasnt")
+            // No text/selection callback and no UUID change.
+            doc.textContentType=type;doc.isSecureTextEntry=secure
+            board.canvasDidTapKey(try key("space"))
+            XCTAssertEqual(doc.documentIdentifier,id)
+            XCTAssertEqual(doc.text,"it hasnt ","Sensitive trait \(type.rawValue)")
+            XCTAssertTrue(board.testSuggestions.isEmpty)
+            XCTAssertFalse(board.testCanvas.swipeEnabled)
+            doc.contextReads=0
+            try type("omw")
+            board.canvasDidTapKey(try key("space"))
+            XCTAssertEqual(doc.text,"it hasnt omw ")
+            XCTAssertEqual(doc.contextReads,0,"Protected literal taps do not inspect surrounding text")
+            XCTAssertTrue(board.testSuggestions.isEmpty)
+            XCTAssertNil(LocalProfile(defaults).value.words["hasnt"])
+            XCTAssertNil(LocalProfile(defaults).value.words["omw"])
+        }
+        // Returning to ordinary prose restores normal behaviour, not the
+        // previously protected token or an old ranking revision.
+        doc.text="it ";doc.textContentType=nil;doc.isSecureTextEntry=false
+        board.textDidChange(nil)
+        try type("hasnt")
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it hasn't ")
+        XCTAssertTrue(board.testCanvas.swipeEnabled)
+    }
+
+    @MainActor func testSensitiveTraitDuringDelayedPeriodAndUndoKeepsLiteral() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,period:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        func tap(_ id:String)throws{board.canvasDidTapKey(try key(id))}
+        func type(_ word:String)throws {for c in word {try tap("char_"+String(c))}}
+        doc.text="it "
+        try type("hasnt")
+        board.canvasDidTapKey(try key("punct_period"))
+        XCTAssertEqual(doc.text,"it hasnt.")
+        doc.textContentType = .oneTimeCode
+        try tap("space")
+        XCTAssertEqual(doc.text,"it hasnt. ")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        // Explicit backspace is still literal, not an automatic restore.
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"it hasnt.")
+        doc.text="it ";doc.textContentType=nil
+        board.textDidChange(nil)
+        try type("hasnt");try tap("space")
+        XCTAssertEqual(doc.text,"it hasn't ")
+        doc.isSecureTextEntry=true
+        try tap("backspace")
+        XCTAssertEqual(doc.text,"it hasn't")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+    }
+
+    @MainActor func testSameDocumentSensitiveTraitDropsOldSwipeQueueButKeepsFreshKeys() async throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        let gate=DispatchSemaphore(value:0)
+        board.holdTestEngine(gate)
+        defer{gate.signal()} // Release even if a test fixture throws.
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("char_a"))
+        XCTAssertEqual(doc.text,"","Old key should still be queued")
+        let id=doc.documentIdentifier
+        doc.textContentType = .oneTimeCode
+        board.canvasDidTapKey(try key("char_b")) // fresh key in new policy
+        XCTAssertEqual(doc.text,"b")
+        XCTAssertEqual(doc.documentIdentifier,id)
+        XCTAssertFalse(board.testCanvas.swipeEnabled)
+        gate.signal()
+        try await Task.sleep(nanoseconds:300_000_000)
+        board.waitForTestEngine()
+        try await Task.sleep(nanoseconds:50_000_000)
+        XCTAssertEqual(doc.text,"b","Late swipe must never cross the same-UUID trait change")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        XCTAssertNil(LocalProfile(defaults).value.words["screen"])
+        board.canvasDidTapKey(try key("char_c"))
+        XCTAssertEqual(doc.text,"bc")
+    }
+
+    @MainActor func testSensitiveTraitDuringAutoDeleteStopsReplacementInNewPolicy() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        var deletes=0,inserts=[String]()
+        doc.onDelete={ [weak doc] in
+            deletes+=1
+            if deletes==1 {doc?.textContentType = .password}
+        }
+        doc.onInsert={inserts.append($0)}
+        board.canvasDidTapKey(try key("space"))
+        // The host already acknowledged the first deletion before the
+        // policy changed; never finish a reconstructed word in that field.
+        XCTAssertEqual(deletes,1)
+        XCTAssertTrue(inserts.isEmpty)
+        XCTAssertEqual(doc.text,"it hasn")
+        doc.onDelete=nil;doc.onInsert=nil
+        board.canvasDidTapKey(try key("char_x"))
+        XCTAssertEqual(doc.text,"it hasnx")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+    }
+}
+
+
+extension ContactScopeTests {
+    @MainActor func testHeldTouchDoesNotCrossSameDocumentTraitTransition() throws {
+        let (board,doc,defaults,suite)=try rig(correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas
+        let a=NSObject(),b=NSObject(),c=NSObject(),d=NSObject()
+        let ida=ObjectIdentifier(a),idb=ObjectIdentifier(b),idc=ObjectIdentifier(c),idd=ObjectIdentifier(d)
+        let original=doc.documentIdentifier
+        down(canvas,ida,try key("char_a"),1.0)
+        doc.textContentType = .oneTimeCode
+        canvas.simulateContactUp(ida)
+        XCTAssertEqual(doc.text,"")
+        XCTAssertEqual(doc.documentIdentifier,original)
+        down(canvas,idb,try key("char_b"),2.0)
+        canvas.simulateContactUp(idb)
+        XCTAssertEqual(doc.text,"b")
+        down(canvas,idc,try key("char_c"),3.0)
+        doc.textContentType=nil
+        canvas.simulateContactUp(idc)
+        XCTAssertEqual(doc.text,"b")
+        down(canvas,idd,try key("char_d"),4.0)
+        canvas.simulateContactUp(idd)
+        XCTAssertEqual(doc.text,"bd")
+        let e=NSObject(),f=NSObject()
+        let ide=ObjectIdentifier(e),idf=ObjectIdentifier(f)
+        doc.keyboardType = .URL
+        down(canvas,ide,try key("char_e"),5.0)
+        doc.textContentType = .oneTimeCode
+        canvas.simulateContactUp(ide)
+        XCTAssertEqual(doc.text,"bd","Literal URL and sensitive OTP scopes are also distinct")
+        down(canvas,idf,try key("char_f"),6.0)
+        canvas.simulateContactUp(idf)
+        XCTAssertEqual(doc.text,"bdf")
+    }
+}
+
+extension ContactScopeTests {
+    @MainActor func testStaleSuggestionButtonCannotInsertIntoNewSensitiveTrait() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let old=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        doc.textContentType = .oneTimeCode
+        old.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        XCTAssertNil(LocalProfile(defaults).value.words["hasnt"])
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it hasnt ")
+    }
+}
+
+extension ContactScopeTests {
+    @MainActor func testSensitiveLiteralBackspaceAccentAndTrackpadDoNotReadContext() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,period:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="sample"
+        doc.textContentType = .creditCardSecurityCode
+        doc.contextReads=0
+        board.textDidChange(nil)
+        board.canvasDidTapKey(try key("space"))
+        board.canvasDidTapKey(try key("backspace"))
+        board.canvasDidRequestRepeatBackspace()
+        board.canvasDidLongPressKey(try key("char_e"),accent:"é")
+        board.canvasCursorBegan()
+        board.canvasCursorMoved(columns:0,lines:1)
+        XCTAssertEqual(doc.text,"samplé")
+        XCTAssertEqual(doc.contextReads,0)
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        XCTAssertTrue(LocalProfile(defaults).value.words.isEmpty)
+    }
+
+    @MainActor func testTraitTransitionCancelsUnattachedWritingDraftBeforeFreshProtectedTap() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let model=WritingDraft()
+        model.edit("old draft")
+        board.useWritingDraftForTest(model)
+        XCTAssertTrue(board.testHasDraft)
+        doc.text="safe "
+        doc.textContentType = .oneTimeCode
+        board.canvasDidTapKey(try key("char_x"))
+        XCTAssertFalse(board.testHasDraft)
+        XCTAssertEqual(model.input,"old draft")
+        XCTAssertEqual(doc.text,"safe x")
+        board.canvasDidLongPressKey(try key("char_e"),accent:"é")
+        XCTAssertEqual(doc.text,"safe xé")
+    }
+
+    @MainActor func testSensitiveTransitionInvalidatesOldDrawerCallbackAndAllowsFreshExplicitEmoji() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.selectForTest(.emoji)
+        let ticket=board.testDrawerTicket
+        let id=doc.documentIdentifier
+        doc.textContentType = .oneTimeCode
+        board.testInsertDrawerText("😂",document:id,ticket:ticket)
+        XCTAssertEqual(doc.text,"")
+        XCTAssertEqual(board.testDrawer,.none)
+        board.selectForTest(.emoji)
+        XCTAssertEqual(board.testDrawer,.emojiAndGif)
+        XCTAssertNotEqual(ticket,board.testDrawerTicket)
+        board.testInsertDrawerText("😂",document:id,ticket:ticket)
+        XCTAssertEqual(doc.text,"")
+        board.testInsertDrawerText("😀",document:id)
+        XCTAssertEqual(doc.text,"😀")
+        XCTAssertTrue(LocalProfile(defaults).value.words.isEmpty)
+    }
+
+    @MainActor func testProtectedSelectionAndWritingSnapshotsNeverReadContext() throws {
+        let doc=Document()
+        doc.text="private"; doc.selectedText="private"
+        for type in [UITextContentType.oneTimeCode,.password,.creditCardSecurityCode,.emailAddress] {
+            doc.textContentType=type
+            doc.contextReads=0
+            XCTAssertNil(SelectionSnapshot(doc,revision:0))
+            XCTAssertNil(WritingOrigin(doc,revision:0))
+            XCTAssertEqual(doc.contextReads,0)
+        }
+        doc.textContentType=nil
+        XCTAssertNotNil(SelectionSnapshot(doc,revision:0))
+        doc.selectedText=nil
+        XCTAssertNotNil(WritingOrigin(doc,revision:0))
+    }
+
+    @MainActor func testTraitChangesDuringOldKeyContextReadDoNotCommitOldBoundary() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        doc.onContextRead={ [weak doc] in doc?.textContentType = .oneTimeCode }
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it hasnt")
+        doc.onContextRead=nil
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it hasnt ")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        XCTAssertNil(LocalProfile(defaults).value.words["hasnt"])
+    }
+}
+
+extension ContactScopeTests {
+    @MainActor func testCandidateTouchLatchRejectsReusedButtonWithNewMeaning() throws {
+        let (board,doc,defaults,suite)=try rig(correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let old=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        old.sendActions(for:.touchDown)
+        board.testInstallCandidateSuggestions([
+            SuggestionItem(word:"wasn't",score:9,autoApply:false),
+            SuggestionItem(word:"hasnt",score:0,autoApply:false)
+        ])
+        XCTAssertTrue(board.testStrip.contains(where:{$0 === old}))
+        XCTAssertEqual(old.currentTitle,"wasn't","The same UIKit button was repurposed by ranking")
+        old.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt","Held old target cannot insert the replacement label")
+        old.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt","A late duplicate release is inert")
+        old.sendActions(for:.touchDown)
+        old.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it wasn't ","A new deliberate tap selects the current item")
+    }
+
+    @MainActor func testCandidateTouchLatchAcceptsSameMeaningAfterScoreOnlyRefresh() throws {
+        let (board,doc,defaults,suite)=try rig(correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let button=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        button.sendActions(for:.touchDown)
+        board.testInstallCandidateSuggestions([
+            SuggestionItem(word:"hasn't",score:1,autoApply:false),
+            SuggestionItem(word:"hasnt",score:0,autoApply:false)
+        ])
+        XCTAssertEqual(button.currentTitle,"hasn't")
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasn't ","Different score/UUID is not a different explicit target")
+    }
+
+    @MainActor func testCandidateTouchLatchRejectsSameTitleChangedReplacementScope() throws {
+        let (board,doc,defaults,suite)=try rig(correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let button=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        button.sendActions(for:.touchDown)
+        board.testInstallCandidateSuggestions([
+            SuggestionItem(word:"hasn't",score:1,autoApply:false,replacesSuffix:"it hasnt"),
+            SuggestionItem(word:"hasnt",score:0,autoApply:false)
+        ])
+        XCTAssertEqual(button.currentTitle,"hasn't")
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt","An identical title must not broaden the replacement span")
+    }
+
+    @MainActor func testCandidateTouchLatchCancelledOrProtectedReleaseIsInert() throws {
+        let (board,doc,defaults,suite)=try rig(correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        doc.text="it "
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let button=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        button.sendActions(for:.touchDown)
+        button.sendActions(for:.touchCancel)
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt")
+        button.sendActions(for:.touchDown)
+        doc.textContentType = .oneTimeCode
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt")
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+    }
+
+    @MainActor func testRestingCandidateTouchDoesNotFollowSilentCursorChange() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.options.showBar=false
+        local.value.options.quiet=false
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let button=try XCTUnwrap(board.testAllCandidateControls.first{$0.currentTitle=="I"})
+        XCTAssertTrue(board.testSuggestions.isEmpty)
+        button.sendActions(for:.touchDown)
+        doc.text="unrelated " // same UUID, no delegate notification
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"unrelated ")
+        button.sendActions(for:.touchDown)
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"unrelated I ")
     }
 }

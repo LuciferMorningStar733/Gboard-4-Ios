@@ -25,6 +25,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testThermalState: ProcessInfo.ThermalState?
     var testIdentity:UUID? { documentID }
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
+    func holdTestEngine(_ gate:DispatchSemaphore) {engine.holdWorkerForTest(gate)}
     func testNativeSuggestions(_ token:String)->[SuggestionItem] {engine.suggestSync(token:token)}
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
     var testStrip:[UIButton] { candidateButtons }
@@ -34,7 +35,25 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     func useWritingDraftForTest(_ model:WritingDraft) {draft=model}
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
-    func testInsertDrawerText(_ text:String,document:UUID?) {insertDrawerText(text,document:document)}
+    // Simulate a ranking callback replacing the semantic items while
+    // preserving the existing UIKit buttons and generation.
+    func testInstallCandidateSuggestions(_ items:[SuggestionItem]) {
+        suggestions=items
+        rebuildToolbar()
+    }
+    var testAllCandidateControls:[UIButton] {
+        func walk(_ root:UIView)->[UIButton] {
+            let own=(root as? CandidateTouchButton).map{[$0 as UIButton]} ?? []
+            return own+root.subviews.flatMap(walk)
+        }
+        return walk(toolbarContainer)
+    }
+    func testInsertDrawerText(_ text:String,document:UUID?,ticket:UInt64?=nil) {
+        insertDrawerText(text,document:document,ticket:ticket ?? drawerTicket)
+    }
+    var testDrawerTicket:UInt64 {drawerTicket}
+    var testDrawer:KeyboardDrawerMode {activeDrawer}
+    var testHasDraft:Bool {draft != nil}
     #endif
     static func safeID(_ proxy: AnyObject?) -> UUID? {
         guard !(proxy is DetachedProxy) else {return nil}
@@ -126,7 +145,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // A proxy may lag by several keystrokes. Preserve only an outstanding
     // literal sequence in the same field. This never authorizes deletion.
     private func awaitingEcho(_ live:CursorStamp?, expected:CursorStamp) -> Bool {
-        guard !isSwipeResult, !currentToken.isEmpty, proseField,
+        guard !isSwipeResult, !currentToken.isEmpty, languageFieldAllowed,
               documentID == expected.id,
               inputProxy.selectedText?.isEmpty != false else { return false }
         if let live { return live == pendingEcho }
@@ -165,6 +184,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private var pendingHostConfirmation:PendingHostConfirmation?
     private func isConfirmationEcho(_ live:CursorStamp?,echoes:[CursorStamp],document:UUID)->Bool {
+        guard languageFieldAllowed else {return false}
         if let live {return echoes.contains{Self.matchesCommit(live,$0,suffix:"")}}
         guard documentID==document,inputProxy.selectedText?.isEmpty != false,
               inputProxy.documentContextBeforeInput==nil else {return false}
@@ -173,14 +193,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func settleHostConfirmation(final:Bool) {
         guard let task=pendingHostConfirmation else {return}
-        guard connected,appearanceEpoch==task.epoch,generation==task.ticket,
+        guard languageFieldAllowed,connected,appearanceEpoch==task.epoch,generation==task.ticket,
               CACurrentMediaTime()<=task.deadline,documentID==task.target.id else {
             pendingHostConfirmation=nil
             return
         }
         let live=cursor()
         if let live,Self.matchesCommit(live,task.target,suffix:task.suffix),
-           appearanceEpoch==task.epoch,generation==task.ticket {
+           appearanceEpoch==task.epoch,generation==task.ticket,languageFieldAllowed {
             pendingHostConfirmation=nil
             task.finish(live)
         } else if final || !isConfirmationEcho(live,echoes:task.echoes,document:task.target.id) {
@@ -189,8 +209,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func confirmHostEdit(_ target:CursorStamp,suffix:String,epoch:UInt64,echoes:[CursorStamp],
                                  finish:@escaping (CursorStamp)->Void) {
-        guard connected,appearanceEpoch==epoch,documentID==target.id else {return}
-        if let live=acknowledgedCursor(target,suffix:suffix,epoch:epoch) {finish(live);return}
+        guard languageFieldAllowed,connected,appearanceEpoch==epoch,documentID==target.id else {return}
+        if let live=acknowledgedCursor(target,suffix:suffix,epoch:epoch),languageFieldAllowed {finish(live);return}
         guard isConfirmationEcho(cursor(),echoes:echoes,document:target.id) else {return}
         let ticket=generation
         pendingHostConfirmation=PendingHostConfirmation(epoch:epoch,ticket:ticket,target:target,suffix:suffix,
@@ -227,7 +247,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var drainingInputDepth=0
     private func interruptInput() {interruptedInputSerial &+= 1}
     private func glideContextValid(_ task:PendingGlide)->Bool {
-        guard task.document==documentID,inputProxy.selectedText?.isEmpty != false,floating==nil else {return false}
+        guard languageFieldAllowed,task.document==documentID,inputProxy.selectedText?.isEmpty != false,floating==nil else {return false}
         let live=cursor()
         if live==task.anchor {return true}
         guard let intended=task.acknowledgement else {return false}
@@ -248,11 +268,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func resumeInput(_ batch:[FollowingInput]) {
         guard let origin=documentID else {return}
-        let epoch=appearanceEpoch,serial=interruptedInputSerial
+        let epoch=appearanceEpoch,serial=interruptedInputSerial,mode=fieldMode
         drainingInputDepth+=1
         defer{drainingInputDepth-=1}
         for event in batch {
             guard connected, appearanceEpoch==epoch, interruptedInputSerial==serial,documentID==origin else {break}
+            reconcileLanguageField()
+            guard fieldMode==mode,interruptedInputSerial==serial else {break}
             if enqueue(event) {continue}
             switch event {
             case let .tap(key,contact,tap,queuedAt,spaceTapAt):
@@ -272,8 +294,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private func cursor() -> CursorStamp? {
         let proxy = inputProxy
-        guard let id=Self.safeID(proxy), proxy.selectedText?.isEmpty != false,
-              let before=proxy.documentContextBeforeInput else {return nil}
+        guard let id=Self.safeID(proxy) else {return nil}
+        let mode=Self.fieldMode(proxy)
+        guard mode != .sensitive,proxy.selectedText?.isEmpty != false,
+              let before=proxy.documentContextBeforeInput,Self.fieldMode(proxy)==mode else {return nil}
         let after=String((proxy.documentContextAfterInput ?? "").prefix(32))
         guard connected, Self.safeID(proxy)==id else {return nil}
         return CursorStamp(id:id,before:String(before.suffix(96)),after:after)
@@ -290,7 +314,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private var blockedQuickPeriod:QuickPeriodScope?
     private func quickPeriodScope()->QuickPeriodScope? {
-        guard connected,let document=documentID else {return nil}
+        guard languageFieldAllowed,connected,let document=documentID else {return nil}
         return QuickPeriodScope(epoch:appearanceEpoch,document:document)
     }
     private func endQuickPeriodChain() {
@@ -314,7 +338,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private let metrics=Metrics.shared
     private var monitor:Timer?
     private func count(_ change:(inout LocalCounts)->Void) {
-        guard profile.value.options.stats else { return }
+        guard profile.value.options.stats,fieldMode != .sensitive else { return }
         change(&metrics.value)
         metrics.schedule()
     }
@@ -366,6 +390,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let epoch=appearanceEpoch
         let proxy=inputProxy
         guard !(proxy is DetachedProxy) else {return nil}
+        // Take the policy before the existing single identity read; the
+        // same capture is repeated on ordered release, so no text or extra
+        // document lookup is required on every fast contact.
+        let mode=Self.fieldMode(proxy)
         let document=Self.safeID(proxy)
         guard connected,epoch==appearanceEpoch else {return nil}
         // A touch can precede the asynchronous presentation refresh. Seed
@@ -373,16 +401,20 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // for a handoff and allowed to cancel this fresh finger.
         if visible,feedbackDocument==nil,let document {feedbackDocument=document}
         return CanvasInputScope(appearance:epoch,document:document,
-                                unknownRevision:document==nil ? contextRevision:nil)
+                                unknownRevision:document==nil ? contextRevision:nil,
+                                fieldMode:mode)
     }
 
     private func invalidateCanvasScope(syncIdentity:Bool=false) {
         guard readyForChanges else {return}
         if syncIdentity,visible {feedbackDocument=documentID}
         deletionStart=nil
+        deletionMode=nil
         preferredColumn=nil
         toastLabel.alpha=0
-        resetEditing()
+        let prior=priorFieldMode
+        reconcileLanguageField()
+        if prior==nil || prior==priorFieldMode {resetEditing()}
     }
 
     public override func viewWillAppear(_ animated:Bool){
@@ -402,7 +434,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func captureNewCopy(){
         guard visible,connected, !pressureFallback,
-              UserDefaults.standard.bool(forKey:"captureVisible"),hasFullAccess,
+              UserDefaults.standard.bool(forKey:"captureVisible"),hasFullAccess,fieldMode != .sensitive,
               activeDrawer == .none || activeDrawer == .clipboard,
               floating == nil else {return}
         // Headroom can shrink while the asynchronous engine and keyboard
@@ -429,7 +461,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private func selectionState(){
         guard canvasView != nil, floating==nil, activeDrawer == .none else {return}
-        if showingSelection != (inputProxy.selectedText?.isEmpty == false) {rebuildToolbar()}
+        if showingSelection != (languageFieldAllowed && inputProxy.selectedText?.isEmpty == false) {rebuildToolbar()}
     }
 
     private func mount<V:View>(_ content:V,inside container:UIView){
@@ -448,23 +480,28 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         host.didMove(toParent:self)
     }
     private func dismissFloating(){
-        guard let host=floating else {return}
+        guard let host=floating else {
+            // Test-injected or interrupted drafts must also be invalidated.
+            draft?.cancel()
+            draft=nil
+            return
+        }
         draft?.cancel()
         draft=nil
         floating=nil
         host.willMove(toParent:nil)
         host.view.removeFromSuperview()
         host.removeFromParent()
-        canvasView.swipeEnabled=profile.value.swipe
+        canvasView.swipeEnabled=profile.value.swipe && languageFieldAllowed
         canvasView.options=profile.value.options
         resetEditing()
     }
     @objc private func rewrite(_ sender:UIButton){
-        guard let snap=SelectionSnapshot(inputProxy,revision:contextRevision) else {
+        guard reconcileLanguageField(),let snap=SelectionSnapshot(inputProxy,revision:contextRevision) else {
             showToast("Select up to 6,000 characters");return
         }
         let valid:()->Bool = { [weak self] in
-            guard let self,self.hasFullAccess,self.floating != nil else {return false}
+            guard let self,self.hasFullAccess,self.languageFieldAllowed,self.floating != nil else {return false}
             return snap == SelectionSnapshot(self.inputProxy,revision:self.contextRevision)
         }
         let tones=["Enhance","Professional","Geeky"]
@@ -479,13 +516,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         mount(panel,inside:view)
     }
     private func startWriting() {
+        guard reconcileLanguageField() else {return}
         guard hasFullAccess,gemini.loadAPIKeyFromKeychain() != nil else {
             if activeDrawer != .fix {openDrawer(.fix)}
             showToast(hasFullAccess ? "Connect Gemini in AI edits" : "Write needs Full Access")
             return
         }
-        guard proseField,inputProxy.selectedText?.isEmpty != false,
-              inputProxy.isSecureTextEntry != true,
+        guard languageFieldAllowed,inputProxy.selectedText?.isEmpty != false,
               let origin=WritingOrigin(inputProxy,revision:contextRevision) else {
             showToast("Place the cursor in a message first")
             return
@@ -496,13 +533,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let session=WritingDraft()
         session.valid = { [weak self, weak session] in
             guard let self,let session,self.draft === session,self.hasFullAccess,
-                  self.proseField,self.inputProxy.isSecureTextEntry != true else {return false}
+                  self.languageFieldAllowed else {return false}
             return origin == WritingOrigin(self.inputProxy,revision:self.contextRevision)
         }
         session.insert = { [weak self,weak session] text in
             guard let self,let session,session.valid() else {return}
             self.dismissFloating()
-            guard origin == WritingOrigin(self.inputProxy,revision:self.contextRevision) else {
+            guard self.languageFieldAllowed,origin == WritingOrigin(self.inputProxy,revision:self.contextRevision) else {
                 self.showToast("Cursor changed. Nothing inserted.")
                 return
             }
@@ -516,14 +553,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         mount(WritingStrip(model:session,close:{[weak self] in self?.dismissFloating()}),inside:toolbarContainer)
     }
     private func startLive(_ language:TranslateTargetLanguage){
-        guard hasFullAccess,inputProxy.selectedText?.isEmpty != false else {showToast("Deselect text first");return}
+        guard reconcileLanguageField(),hasFullAccess,inputProxy.selectedText?.isEmpty != false else {showToast("Use Translate in a message first");return}
         closeDrawer()
+        guard languageFieldAllowed else {return}
         guard let id=documentID else {return}
         let rev=contextRevision
         let start=cursor()
         let after=inputProxy.documentContextAfterInput
         let valid:()->Bool = { [weak self] in
-            guard let self,self.draft != nil,self.hasFullAccess,self.contextRevision==rev,
+            guard let self,self.draft != nil,self.hasFullAccess,self.languageFieldAllowed,self.contextRevision==rev,
                   self.documentID==id,self.inputProxy.selectedText?.isEmpty != false else {return false}
             return self.cursor()==start && self.inputProxy.documentContextAfterInput==after
         }
@@ -533,9 +571,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasView.options.trackpad=false
         toolbarContainer.subviews.forEach{$0.removeFromSuperview()}
         mount(TranslationStrip(draft:session,insert:{[weak self] in
-            guard let self,valid(),!session.output.isEmpty else {self?.showToast("Cursor changed");return}
+            guard let self,self.draft === session,valid(),!session.output.isEmpty else {self?.showToast("Cursor changed");return}
             let text=session.output
             self.dismissFloating()
+            guard self.languageFieldAllowed,self.documentID==id,self.contextRevision==rev else {return}
             self.inputProxy.insertText(text)
         },close:{[weak self] in self?.dismissFloating()}),inside:toolbarContainer)
     }
@@ -575,6 +614,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             self.feedbackDocument=self.documentID
             guard self.visible, self.appearanceEpoch==epoch else {return}
             self.canvasView.returnKeyType=self.inputProxy.returnKeyType ?? .default
+            self.reconcileLanguageField()
             self.selectionState()
             self.resumeSuggestions()
             self.canvasView.canClick=self.profile.value.options.click && self.hasFullAccess
@@ -654,7 +694,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         applied = p
         canvasView.hapticStrength = CGFloat(p.hapticStrength ?? 0.6)
-        canvasView.swipeEnabled = p.swipe
+        let allowed=reconcileLanguageField()
+        canvasView.swipeEnabled = p.swipe && allowed && floating==nil
         canvasView.options=p.options
         if visible {canvasView.canClick=p.options.click && hasFullAccess}
         if view.window != nil { startMonitor() }
@@ -663,11 +704,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         resetEditing()
     }
     private var canLearn:Bool { profile.value.learn && safeProse }
-    private var safeProse:Bool {
-        guard proseField,documentID != nil,inputProxy.isSecureTextEntry != true else {return false}
-        let type:UITextContentType?=inputProxy.textContentType ?? nil
-        return type != .password && type != .newPassword && type != .oneTimeCode && type != .creditCardNumber
-    }
+    private var safeProse:Bool { languageFieldAllowed && documentID != nil }
     private func learn(_ word:String, prev:String, explicit:Bool = false) {
         guard canLearn, Profile.allowed(word) else { return }
         let previousCount=profile.value.words[word]
@@ -711,11 +748,56 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private var autoInitial=false
     private var pendingPeriod:(stamp:CursorStamp,typed:String,replacement:String)?
-    private var proseField:Bool {
-        switch inputProxy.keyboardType ?? .default {
-        case .URL,.emailAddress,.numberPad,.decimalPad,.phonePad,.asciiCapableNumberPad,.namePhonePad:return false
-        default:return true
+    // A host can keep its document UUID and text while changing input
+    // traits. No correction, learned choice, prediction, shortcut or swipe
+    // may cross into a literal/sensitive field on the strength of that UUID.
+    static func fieldMode(_ proxy:UITextDocumentProxy)->CanvasFieldMode {
+        if proxy.isSecureTextEntry==true {return .sensitive}
+        let type:UITextContentType?=proxy.textContentType ?? nil
+        if type == .password || type == .newPassword || type == .oneTimeCode ||
+            type == .creditCardNumber || type == .creditCardSecurityCode ||
+            type == .creditCardExpiration || type == .creditCardExpirationMonth ||
+            type == .creditCardExpirationYear || type == .username {return .sensitive}
+        if type == .emailAddress || type == .telephoneNumber || type == .URL {return .literal}
+        switch proxy.keyboardType ?? .default {
+        case .URL,.emailAddress,.numberPad,.decimalPad,.phonePad,.asciiCapableNumberPad,.namePhonePad:return .literal
+        default:return .prose
         }
+    }
+    private var fieldMode:CanvasFieldMode { Self.fieldMode(inputProxy) }
+    private var languageFieldAllowed:Bool { fieldMode == .prose }
+    private var priorFieldMode:CanvasFieldMode?
+    @discardableResult private func reconcileLanguageField()->Bool {
+        let mode=fieldMode
+        let allowed=mode == .prose
+        if priorFieldMode != mode {
+            let changed=priorFieldMode != nil
+            priorFieldMode=mode
+            if readyForChanges {
+                canvasView.swipeEnabled=allowed && profile.value.swipe && floating==nil
+                if changed || !allowed {
+                    // Cancel the old field's released/swipe queue as a unit.
+                    // A newly received literal key is still handled below.
+                    interruptInput()
+                    engine.cancelPendingRanking()
+                    if changed {
+                        // A silent trait transition is also a new context for
+                        // delayed AI/manual drawer callbacks, not only typing.
+                        contextRevision &+= 1
+                        gemini.cancelInFlight()
+                        if floating != nil || draft != nil {dismissFloating()}
+                        if activeDrawer != .none {closeDrawer()}
+                        cachedToolPage=nil
+                    }
+                    deletionStart=nil
+                    deletionMode=nil
+                    preferredColumn=nil
+                    endQuickPeriodChain()
+                    resetEditing()
+                }
+            }
+        }
+        return allowed
     }
     private var currentToken: String = ""
     private var lastAutoUndo: UndoRecord?
@@ -809,9 +891,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         defer {handlingChange=false}
         if draft != nil {dismissFloating()}
         resetOnDocumentChange()
+        let allowed=reconcileLanguageField()
         selectionState()
 
         canvasView.returnKeyType = inputProxy.returnKeyType ?? .default
+        if !allowed {gemini.cancelInFlight();return}
         observeContext()
         if visible { resumeSuggestions() }
         gemini.cancelInFlight()
@@ -825,7 +909,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         defer {handlingChange=false}
         if draft != nil {dismissFloating()}
         resetOnDocumentChange()
+        let allowed=reconcileLanguageField()
         selectionState()
+        if !allowed {gemini.cancelInFlight();return}
         if let p=pendingPeriod,p.stamp != cursor(){pendingPeriod=nil}
         if canvasView != nil { observeContext(); if visible { resumeSuggestions() } }
     }
@@ -896,15 +982,24 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         case .emoji: openDrawer(.emojiAndGif)
         }
     }
-    private func insertDrawerText(_ text:String,document:UUID?) {
+    private var drawerTicket:UInt64=0
+    private var drawerModeAtOpen:CanvasFieldMode?
+    private func insertDrawerText(_ text:String,document:UUID?,ticket:UInt64) {
+        reconcileLanguageField()
         settleHostConfirmation(final:true)
         // User-selected emoji/snippets are direct insertions, never learned
         // or autocorrected. Repeated taps stay in the same live document.
-        guard let document,connected,activeDrawer != .none,documentID==document else{return}
+        guard let document,connected,activeDrawer != .none,drawerTicket==ticket,
+              drawerModeAtOpen==fieldMode,documentID==document else{return}
         endQuickPeriodChain()
         inputProxy.insertText(text)
     }
     private func openDrawer(_ mode: KeyboardDrawerMode) {
+        let allowed=reconcileLanguageField()
+        if (mode == .fix || mode == .translate) && !allowed {
+            showToast("Use AI edits in a message first")
+            return
+        }
         dismissFloating()
         if activeDrawer == mode {
             closeDrawer()
@@ -913,8 +1008,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         closeDrawer()
         resetEditing()
         activeDrawer = mode
+        drawerModeAtOpen=fieldMode
+        let ticket=drawerTicket
         rebuildToolbar()
-        let opening = cursor()
+        let opening = (mode == .fix || mode == .translate) ? cursor():nil
         let openingDocument=documentID
         let revision = contextRevision
         if mode == .clipboard {captureNewCopy()}
@@ -937,7 +1034,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             },
             translateService: translateService,
             onInsertText: { [weak self] text in
-                self?.insertDrawerText(text,document:openingDocument)
+                self?.insertDrawerText(text,document:openingDocument,ticket:ticket)
             },
             onToast: { [weak self] msg in
                 self?.showToast(msg)
@@ -963,7 +1060,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     func applyReviewedFix(_ preview:GeminiFixPreview,opening:CursorStamp,remember:Bool) -> Bool {
-        guard let text = FixExcerpt.replacement(preview,stamp:opening,live:cursor()),
+        guard languageFieldAllowed,let text = FixExcerpt.replacement(preview,stamp:opening,live:cursor()),
               text != preview.original else { return false }
         resetEditing()
         let epoch=appearanceEpoch
@@ -980,6 +1077,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private func closeDrawer() {
         gemini.cancelInFlight()
+        drawerTicket &+= 1
+        drawerModeAtOpen=nil
         activeDrawer = .none
         if let host = drawerHost {
             drawerHost=nil
@@ -992,13 +1091,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     private func currentContextFingerprint() -> String {
+        guard languageFieldAllowed else {return ""}
         let before = inputProxy.documentContextBeforeInput ?? ""
         let after = inputProxy.documentContextAfterInput ?? ""
         return "\(before.suffix(48))|\(after.prefix(16))"
     }
 
     private func previousWordBeforeCurrentToken() -> String {
-        guard let context = inputProxy.documentContextBeforeInput else { return "" }
+        guard languageFieldAllowed,let context = inputProxy.documentContextBeforeInput else { return "" }
         let before = context.suffix(96)
         let trimmed = before.dropLast(currentToken.count).trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
@@ -1007,6 +1107,97 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var cachedToolPage: KeyboardPage?
     private var swipeStrip=false
     private var candidateButtons=[UIButton]()
+    // The same three UIKit buttons deliberately survive ranking callbacks.
+    // Their labels/tags may change while a finger is down. A physical tap
+    // must select the semantic target seen at touch-down, never the label
+    // occupying that reused slot when the finger finally lifts.
+    private struct CandidateMeaning:Equatable {
+        let word:String
+        let suffix:String?
+        let token:String
+        let resting:Bool
+        let swipe:Bool
+        let restored:UndoRecord?
+    }
+    private struct CandidatePress {
+        let scope:CanvasInputScope
+        let generation:Int
+        let stamp:CursorStamp?
+        let meaning:CandidateMeaning
+        let restingCursor:CursorStamp?
+        let restingEmpty:Bool
+    }
+    private enum CandidatePressState {
+        case idle, invalid, armed(CandidatePress)
+    }
+    private final class CandidateTouchButton:UIButton {
+        var press:CandidatePressState = .idle
+        var isRestingChoice=false
+        override func accessibilityActivate()->Bool {
+            // Accessibility selects the current spoken target directly.
+            press = .idle
+            return super.accessibilityActivate()
+        }
+    }
+    private func candidateMeaning(_ button:UIButton)->CandidateMeaning? {
+        guard button.isDescendant(of:toolbarContainer),button.isEnabled else {return nil}
+        if (button as? CandidateTouchButton)?.isRestingChoice==true,
+           suggestions.isEmpty,currentToken.isEmpty,!profile.value.options.showBar,
+           let word=button.currentTitle,!word.isEmpty {
+            return CandidateMeaning(word:word,suffix:nil,token:"",resting:true,swipe:false,restored:nil)
+        }
+        guard candidateButtons.contains(where:{$0 === button}),suggestions.indices.contains(button.tag) else {return nil}
+        let item=suggestions[button.tag]
+        guard button.currentTitle==item.word else {return nil}
+        return CandidateMeaning(word:item.word,suffix:item.replacesSuffix,token:currentToken,
+                                resting:false,swipe:isSwipeResult,restored:restoredChoice)
+    }
+    @objc private func beginCandidatePress(_ sender:UIButton) {
+        canvasView.pulse()
+        guard let button=sender as? CandidateTouchButton else {return}
+        button.press = .invalid
+        guard let scope=captureCanvasScope(),scope.fieldMode == .prose,let document=scope.document,
+              !editingHost,let meaning=candidateMeaning(button) else {return}
+        var restingCursor:CursorStamp?
+        var restingEmpty=false
+        if meaning.resting {
+            restingCursor=cursor()
+            if restingCursor==nil {
+                // The empty host can legitimately return nil context. A
+                // non-empty field with unavailable text is not equivalent.
+                restingEmpty = !inputProxy.hasText && inputProxy.selectedText?.isEmpty != false
+                guard restingEmpty else {return}
+            }
+        } else {
+            guard let stamp,stamp.id==document else {return}
+        }
+        button.press = .armed(CandidatePress(scope:scope,generation:generation,stamp:stamp,
+                                             meaning:meaning,restingCursor:restingCursor,restingEmpty:restingEmpty))
+    }
+    @objc private func cancelCandidatePress(_ sender:UIButton) {
+        // Keep a cancelled marker until a new touch-down/explicit accessibility
+        // activation; a stray late release cannot become a programmatic tap.
+        (sender as? CandidateTouchButton)?.press = .invalid
+    }
+    private func acceptsCandidateRelease(_ sender:UIButton)->Bool {
+        guard let button=sender as? CandidateTouchButton else {return false}
+        switch button.press {
+        case .idle:return candidateMeaning(button) != nil // direct accessibility or test action
+        case .invalid:return false
+        case .armed(let held):
+            // Consume a physical press exactly once, including rejected
+            // releases. Only a new touch-down can arm another one.
+            button.press = .invalid
+            guard held.generation==generation,held.stamp==stamp,let current=candidateMeaning(button),
+                  held.meaning==current,captureCanvasScope()==held.scope else {return false}
+            if held.meaning.resting {
+                if let expected=held.restingCursor {return cursor()==expected}
+                return held.restingEmpty && cursor()==nil && !inputProxy.hasText &&
+                    inputProxy.selectedText?.isEmpty != false
+            }
+            return true // the main explicit edit path checks the live CursorStamp.
+        }
+    }
     private struct CandidateStyle:Equatable {
         let theme:KeyboardTheme
         let size:Double
@@ -1064,17 +1255,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard readyForChanges, !updatingToolbar, floating==nil, resizeBar==nil else {return}
         updatingToolbar=true
         defer {updatingToolbar=false}
-        showingSelection=activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
+        let allowed=languageFieldAllowed
+        showingSelection=allowed && activeDrawer == .none && inputProxy.selectedText?.isEmpty == false
         let o=profile.value.options
         let resting=o.quiet != true && suggestions.isEmpty && !o.showBar && currentToken.isEmpty
         let pad=canvasView.page == .numpad && activeDrawer == .none
         // Never expose an empty strip or stale tap target during a refresh.
         if suggestions.isEmpty && !currentToken.isEmpty && o.suggestions && !pad &&
-            !showingSelection && proseField && inputProxy.isSecureTextEntry != true &&
+            !showingSelection && allowed &&
             activeDrawer == .none && stamp != nil {
             suggestions=[SuggestionItem(word:currentToken,score:0,autoApply:false)]
         }
-        let typing = !pad && !showingSelection && o.suggestions && (!suggestions.isEmpty || resting) && activeDrawer == .none
+        let typing = !pad && !showingSelection && o.suggestions && allowed &&
+            (!suggestions.isEmpty || resting) && activeDrawer == .none
         // Repeated host notifications and non-letter keys should not tear
         // down the idle stack while a second finger is already touching it.
         let idle = !typing && !showingSelection && activeDrawer == .none
@@ -1161,9 +1354,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             else if o.alwaysAI { icon("sparkles",#selector(openFix),"AI edits",0.092) }
             for i in 0..<3 {
                 // System title fades continually restart at normal typing speed.
-                let button = UIButton(type:resting ? .system : .custom)
+                let button = CandidateTouchButton(type:resting ? .system : .custom)
+                button.isRestingChoice=resting
                 button.tag = i
-                button.addTarget(self,action:#selector(feelControl),for:.touchDown)
+                button.addTarget(self,action:#selector(beginCandidatePress(_:)),for:.touchDown)
+                button.addTarget(self,action:#selector(cancelCandidatePress(_:)),for:[.touchUpOutside,.touchCancel])
                 button.layer.cornerRadius=stack.layer.cornerRadius
                 button.layer.cornerCurve = .continuous
                 if resting {
@@ -1206,27 +1401,31 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     // MARK: - KeyboardCanvasDelegate
     @objc private func openMath(){
-        guard floating==nil,let snap=cursor() else {showToast("Place the cursor first");return}
+        guard fieldMode != .sensitive,floating==nil,let snap=cursor() else {showToast("Place the cursor first");return}
         let revision=contextRevision
         mount(PocketPad(insert:{[weak self] text in
             guard let self else {return}
             self.dismissFloating()
-            guard self.contextRevision==revision,self.cursor()==snap else {self.showToast("Cursor moved");return}
+            guard self.fieldMode != .sensitive,self.contextRevision==revision,self.cursor()==snap else {self.showToast("Cursor moved");return}
             self.inputProxy.insertText(text)
         },close:{[weak self] in self?.dismissFloating()}),inside:view)
     }
 
     private var deletionStart:CursorStamp?
+    private var deletionMode:CanvasFieldMode?
     private var deletionRevision=0
     public func canvasDeleteDrag(_ count:Int,commit:Bool) {
         if commit {settleHostConfirmation(final:true)}
         if count<0 && !commit {
+            reconcileLanguageField()
+            guard fieldMode != .sensitive else {deletionStart=nil;return}
             deletionStart=cursor()
+            deletionMode=fieldMode
             deletionRevision=contextRevision
             return
         }
-        defer {if commit {deletionStart=nil;toastLabel.alpha=0}}
-        guard let start=deletionStart, deletionRevision==contextRevision,
+        defer {if commit {deletionStart=nil;deletionMode=nil;toastLabel.alpha=0}}
+        guard fieldMode != .sensitive,deletionMode==fieldMode,let start=deletionStart, deletionRevision==contextRevision,
               start==cursor(),draft==nil,floating==nil else {return}
         let removed=WordDrag.suffix(start.before,count:count)
         if !commit {
@@ -1236,7 +1435,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         } else if !removed.isEmpty {
             endQuickPeriodChain()
             resetEditing()
-            _=replaceSuffix(removed,with:"",at:start)
+            _=replaceSuffix(removed,with:"",at:start,manualDeletion:true)
         }
     }
 
@@ -1253,7 +1452,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasCursorMoved(columns:Int,lines:Int) {
         guard draft==nil else {return}
         var offset=columns
-        if lines == 0 { preferredColumn=nil }
+        if lines == 0 || fieldMode == .sensitive { preferredColumn=nil }
         else {
             let left=Array((inputProxy.documentContextBeforeInput ?? "").suffix(768))
             let right=Array((inputProxy.documentContextAfterInput ?? "").prefix(768))
@@ -1299,7 +1498,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // Some proxies acknowledge the last letter only after Space. Insert the
     // space immediately and allow one main-loop turn for that exact echo.
     private func boundaryDuringEcho()->Bool {
-        guard let expected=stamp, let previous=pendingEcho,
+        guard languageFieldAllowed,let expected=stamp, let previous=pendingEcho,
               expected != previous, cursor()==previous, expected.permits(currentToken),
               let replacement=correction(for:currentToken,previous:previousWordBeforeCurrentToken()) else {return false}
         let typed=currentToken
@@ -1311,7 +1510,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         inputProxy.insertText(" ")
         func finish(_ controller:KeyboardViewController)->Bool {
             guard controller.generation==ticket,controller.appearanceEpoch==epoch,
-                  controller.profile.value.correct,controller.proseField,controller.activeDrawer == .none,
+                  controller.profile.value.correct,controller.languageFieldAllowed,controller.activeDrawer == .none,
                   controller.floating==nil,controller.pendingEcho==nil,
                   let live=controller.acknowledgedCursor(spaced,suffix:suffix,epoch:epoch) else {return false}
             let intended=controller.replacing(suffix,with:replacement+" ",at:live)
@@ -1336,6 +1535,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     public func canvasDidTapKey(_ key: KeySpec) {
         guard readyForChanges,connected,!editingHost else {return}
+        // A fresh tap normally checks traits once in applyKey. Only the
+        // pending-swipe barrier needs to invalidate before enqueueing.
+        if pendingGlide != nil {reconcileLanguageField()}
         let point=canvasView.contact, tap=canvasView.lastTap
         let queuedAt=pendingGlide != nil && profile.value.options.diagnostics ? CACurrentMediaTime():nil
         // Capture at physical touch-down, not when an ordered release or
@@ -1356,13 +1558,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?,spaceTapAt:CFTimeInterval?) {
         // A new action first acknowledges any exact completed undo, or
         // cancels it if its text is still unverified.
+        let allowed=reconcileLanguageField()
+        let actionMode=priorFieldMode ?? fieldMode
         settleHostConfirmation(final:true)
         if key.id != "space" {endQuickPeriodChain()}
-        let spaceScope=key.id=="space" && profile.value.options.period && proseField && inputProxy.isSecureTextEntry != true ? quickPeriodScope():nil
+        let spaceScope=key.id=="space" && profile.value.options.period && allowed ? quickPeriodScope():nil
         if let scope=spaceScope,let blockedQuickPeriod,blockedQuickPeriod != scope {
             endQuickPeriodChain()
         }
-        let measure=profile.value.options.diagnostics && key.kind=="char" && key.label.first?.isLetter==true
+        let measure=allowed && profile.value.options.diagnostics && key.kind=="char" && key.label.first?.isLetter==true
         let began=measure ? CACurrentMediaTime():nil
         if resizeBar != nil {return}
         if let draft {liveKey(key,draft);return}
@@ -1401,7 +1605,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         if let period=pendingPeriod {
             pendingPeriod=nil
-            if key.id=="space",profile.value.correct,cursor()==period.stamp,
+            if key.id=="space",languageFieldAllowed,profile.value.correct,cursor()==period.stamp,
                period.stamp.before.hasSuffix(period.typed+".") {
                 blockQuickPeriod(spaceScope)
                 let prefix=String(period.stamp.before.dropLast(period.typed.count+1))
@@ -1424,7 +1628,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard let opening=cursor(),opening==stamp else {interruptInput();resetEditing();return}
                 let gap=opening.appending(" ")
                 inputProxy.insertText(" ")
-                guard connected,appearanceEpoch==epoch,documentID==opening.id else {
+                guard connected,appearanceEpoch==epoch,documentID==opening.id,languageFieldAllowed else {
                     interruptInput()
                     resetEditing()
                     return
@@ -1441,6 +1645,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }
             resetEditing()
         }
+        guard fieldMode==actionMode else {interruptInput();reconcileLanguageField();return}
         switch key.id {
         case "shift":
             let now = CACurrentMediaTime()
@@ -1514,11 +1719,21 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
 
         let wantsCap=key.kind=="char" && profile.value.options.capitalize && canvasView.shiftState==0 &&
-            currentToken.isEmpty && proseField && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none
+            currentToken.isEmpty && allowed && inputProxy.autocapitalizationType != UITextAutocapitalizationType.none
         // Capitalization needs the context only at the start of a token.
         let before=wantsCap ? (inputProxy.documentContextBeforeInput ?? "") : ""
         let cap=wantsCap && (before.isEmpty || before.hasSuffix("\n") || [". ","! ","? "].contains(where:before.hasSuffix))
         let ch = (key.kind == "char" && (canvasView.shiftState > 0 || cap)) ? key.label.uppercased() : key.label
+        // Literal fields do not need a cursor snapshot, contacts or a
+        // language token. Preserve only an explicit Shift state.
+        guard fieldMode==actionMode else {interruptInput();reconcileLanguageField();return}
+        if !allowed {
+            let literal=key.kind=="char" && canvasView.shiftState>0 ? key.label.uppercased():key.label
+            inputProxy.insertText(literal)
+            if key.kind=="char",canvasView.shiftState==1 {canvasView.shiftState=0}
+            reconcileLanguageField()
+            return
+        }
         // A dot can start a domain. Delay correction until a following space.
         if ch==".",let expected=stamp,expected==cursor(),expected.permits(currentToken),
            let replacement=correction(for:currentToken,previous:previousWordBeforeCurrentToken()),cursor()==expected {
@@ -1536,6 +1751,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             // Empty fields can return nil until their first edit is reflected.
             prior = CursorStamp(id:id,before:"",after:String((inputProxy.documentContextAfterInput ?? "").prefix(32)))
         }
+        guard fieldMode==actionMode else {interruptInput();reconcileLanguageField();return}
         let insertingAt=began.map { _ in CACurrentMediaTime() }
         sendingLiteral = true
         inputProxy.insertText(ch)
@@ -1547,6 +1763,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         lastAutoUndo = nil
         undoStamp = nil
+        let allowedAfter=languageFieldAllowed
+        guard allowed && allowedAfter else {
+            if key.kind=="char",canvasView.shiftState==1 {canvasView.shiftState=0}
+            if allowed != allowedAfter {reconcileLanguageField()}
+            return
+        }
         if key.kind == "char" && ch.first?.isLetter == true {
             if currentToken.isEmpty { contacts.removeAll() }
             if let point=contact, contacts.count==currentToken.count, contacts.count<28 {
@@ -1587,6 +1809,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
         guard readyForChanges,connected,!editingHost else {return}
+        reconcileLanguageField()
         if enqueue(.accent(key,accent)) {return}
         endQuickPeriodChain()
         settleHostConfirmation(final:true)
@@ -1602,6 +1825,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     public func canvasDidRequestRepeatBackspace() {
         guard readyForChanges,connected,!editingHost else {return}
+        reconcileLanguageField()
         if enqueue(.repeatDelete) {return}
         endQuickPeriodChain()
         settleHostConfirmation(final:true)
@@ -1613,7 +1837,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     @objc private func reviewSwipe() {
         let token=currentToken
         let revision=contextRevision
-        guard isSwipeResult, let opening=stamp, opening==cursor(), opening.permits(token),
+        guard languageFieldAllowed,isSwipeResult, let opening=stamp, opening==cursor(), opening.permits(token),
               inputProxy.selectedText?.isEmpty != false, floating==nil else {
             showToast("Swipe again to review"); return
         }
@@ -1645,7 +1869,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasDidCommitSwipe(points:points,durationMs:durationMs,times:[],aspect:0)
     }
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float) {
-        guard readyForChanges,connected,!editingHost,floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
+        guard readyForChanges,connected,!editingHost,profile.value.swipe else { return }
+        guard reconcileLanguageField(),floating==nil,inputProxy.selectedText?.isEmpty != false else{return}
         if enqueue(.glide(points,durationMs,times,aspect)) {return}
         endQuickPeriodChain()
         settleHostConfirmation(final:true)
@@ -1656,7 +1881,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let learned = canLearn ? profile.value.next(words.last.map(String.init) ?? "") : []
         guard let document = documentID else {return}
         let shift = canvasView.shiftState
-        let sentenceStart = profile.value.options.capitalize && proseField &&
+        let sentenceStart = profile.value.options.capitalize && languageFieldAllowed &&
             inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
             (start?.before.isEmpty != false || [". ","? ","! ","\n"].contains{start?.before.hasSuffix($0)==true})
         generation += 1
@@ -1680,7 +1905,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }.sorted { $0.score > $1.score }
             let candidates = Array(ranked.prefix(8))
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.pendingGlide?.ticket==ticket else {return}
+                guard let self, self.pendingGlide?.ticket==ticket,self.reconcileLanguageField() else {return}
                 let batch=self.following
                 self.cancelGlide()
                 guard ticket==self.generation, self.appearanceEpoch==epoch, start==self.cursor(), self.floating==nil,
@@ -1737,7 +1962,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                     }
                     self.inputProxy.insertText(insertion)
                 }
-                guard self.connected,self.appearanceEpoch==epoch,self.documentID==document,let intended else {
+                guard self.connected,self.appearanceEpoch==epoch,self.documentID==document,
+                      self.languageFieldAllowed,let intended else {
                     self.resetEditing()
                     return
                 }
@@ -1760,7 +1986,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                         guard let self,self.pendingGlide?.ticket==ackTicket,self.pendingGlide?.acknowledgement != nil else {return}
                         let queued=self.following
                         self.cancelGlide()
-                        guard self.generation==ackTicket,let live=self.acknowledgedCursor(intended,suffix:insertion,epoch:epoch) else {
+                        guard self.generation==ackTicket,self.languageFieldAllowed,
+                              let live=self.acknowledgedCursor(intended,suffix:insertion,epoch:epoch) else {
                             self.resetEditing()
                             return
                         }
@@ -1775,7 +2002,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     private func publishSwipe(word:String,insertion:String,revision:(original:String,replacement:String)?,
                               results:[SuggestionItem],live:CursorStamp,batch:[FollowingInput]) {
-        guard connected,documentID==live.id else {return}
+        guard languageFieldAllowed,connected,documentID==live.id else {return}
         swipeRevision=revision
         currentToken=word
         stamp=live
@@ -1807,8 +2034,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     // A proxy may synchronously change the active app or selection inside
     // deleteBackward(). Never finish the replacement in a different field.
-    private func replaceSuffix(_ old:String, with new:String, at anchor:CursorStamp) -> Bool {
-        guard !editingHost,connected,old.count<=96,anchor.before.hasSuffix(old),cursor()==anchor else {return false}
+    private func replaceSuffix(_ old:String, with new:String, at anchor:CursorStamp,
+                               manualDeletion:Bool=false) -> Bool {
+        let mode=fieldMode
+        // Word-drag remains a deliberate operation in e.g. a URL, but
+        // cannot display or traverse a sensitive field or change policy.
+        guard (mode == .prose || (manualDeletion && new.isEmpty && mode == .literal)),
+              !editingHost,connected,old.count<=96,anchor.before.hasSuffix(old),cursor()==anchor else {return false}
         let epoch=appearanceEpoch
         editingHost=true
         defer {editingHost=false}
@@ -1826,15 +2058,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         func current() -> UITextDocumentProxy? {
             let p=inputProxy
-            guard Self.safeID(p)==anchor.id,epoch==appearanceEpoch,connected else {return nil}
+            guard Self.safeID(p)==anchor.id,epoch==appearanceEpoch,connected,
+                  Self.fieldMode(p)==mode else {return nil}
             let before=p.documentContextBeforeInput
+            guard Self.fieldMode(p)==mode else {return nil}
             // UIKit legitimately reports nil once the last character before
             // the cursor was removed. Only that known-empty state qualifies.
             guard before != nil || shrinking.isEmpty else {return nil}
             let left=String((before ?? "").suffix(96))
             let right=String((p.documentContextAfterInput ?? "").prefix(32))
             guard right==anchor.after,knownEcho(left),p.selectedText?.isEmpty != false,Self.safeID(p)==anchor.id,
-               epoch==appearanceEpoch,connected else {return nil}
+               epoch==appearanceEpoch,connected,Self.fieldMode(p)==mode else {return nil}
             return p
         }
         for _ in old {
@@ -1846,9 +2080,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard let proxy=current() else {interruptInput();return false}
         if new.isEmpty {return true}
         proxy.insertText(new)
-        guard connected,epoch==appearanceEpoch,documentID==anchor.id else {interruptInput();return false}
+        guard connected,epoch==appearanceEpoch,documentID==anchor.id,
+              fieldMode==mode else {interruptInput();return false}
         let intended=replacing(old,with:new,at:anchor)
         let live=cursor()
+        guard fieldMode==mode else {interruptInput();return false}
         if Self.matchesCommit(live,intended,suffix:new) {return true}
         // The final insert can itself navigate within the same UUID. A
         // known older delete echo is not authorization to learn/undo, but
@@ -1857,7 +2093,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if live==nil,shrinking.isEmpty,proxy.selectedText?.isEmpty != false,
            proxy.documentContextBeforeInput==nil,
            String((proxy.documentContextAfterInput ?? "").prefix(32))==anchor.after,
-           connected,epoch==appearanceEpoch,documentID==anchor.id {return true}
+           connected,epoch==appearanceEpoch,documentID==anchor.id,fieldMode==mode {return true}
         interruptInput()
         return false
     }
@@ -1867,6 +2103,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return replaceSuffix(old,with:new,at:anchor)
     }
     private func handleBackspace() {
+        guard languageFieldAllowed else {
+            // Explicit deletion is literal in URL/OTP fields. No cursor,
+            // undo, context recovery or suggestion query is needed.
+            inputProxy.deleteBackward()
+            reconcileLanguageField()
+            return
+        }
         if let pair=swipeRevision,let expected=stamp,expected==cursor(),
            expected.permits(pair.replacement+swipeInsertion) {
             let inserted=swipeInsertion
@@ -1972,7 +2215,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func permitsCorrection(_ typed:String,_ lookup:String)->Bool {
         let p=profile.value
-        guard !profile.hasRejection(lookup),!profile.hasRejection(typed),
+        guard languageFieldAllowed,!profile.hasRejection(lookup),!profile.hasRejection(typed),
               !p.pins.contains(typed),!p.pins.contains(lookup) else {return false}
         // Explicitly reviewed user fixes still win. Independently attested
         // literals must be protected even during the cold/native-busy path;
@@ -2081,7 +2324,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p=profile.value
         let sentenceCapital=isSentenceCapital(token)
         let lookup=sentenceCapital ? token.lowercased() : token
-        guard !manualOnly,p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
+        guard !manualOnly,p.correct,languageFieldAllowed,!isSwipeResult,!token.isEmpty,token.count<=28,
               permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
         if !sentenceCapital && token.contains(where:{$0.isUppercase}) {return nil}
@@ -2109,7 +2352,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard connected,!sendingLiteral, currentToken.isEmpty, suggestions.isEmpty,
               pendingGlide==nil,pendingHostConfirmation==nil,pendingPeriod==nil,undoStamp==nil,
               floating==nil, resizeBar==nil, activeDrawer == .none,
-              profile.value.options.suggestions, proseField, inputProxy.isSecureTextEntry != true,
+              profile.value.options.suggestions, languageFieldAllowed,
               let live=cursor(), live.after?.isEmpty != false || live.after?.first?.isWhitespace == true else {return}
         if live.before.hasSuffix(" ") {
             predictNext("")
@@ -2123,7 +2366,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     private func predictNext(_ word:String, retry:Bool=true) {
-        guard profile.value.options.suggestions,proseField,inputProxy.isSecureTextEntry != true,
+        guard profile.value.options.suggestions,languageFieldAllowed,
               inputProxy.selectedText?.isEmpty != false, currentToken.isEmpty else {return}
         guard let expected=cursor(),expected.before.hasSuffix(" ") else {
             // Some hosts report the old text until after insertText returns.
@@ -2158,7 +2401,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         suggestions=fallback.prefix(3).map{SuggestionItem(word:$0,score:0,autoApply:false)}
         rebuildToolbar()
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
-            guard let self,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
+            guard let self,self.languageFieldAllowed,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
             var seen=Set<String>()
             let general=items.map{$0.word}
             let choices=learned+(localFirst ? mixed+general : general+mixed)+fallback
@@ -2172,11 +2415,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     @discardableResult
     private func commitBoundary(separator:String,armQuickPeriod:Bool=false) -> CursorStamp? {
+        guard languageFieldAllowed else {
+            // No preceding-word/context inspection in a protected field.
+            // This is the user's literal separator, not a correction.
+            inputProxy.insertText(separator)
+            reconcileLanguageField()
+            return nil
+        }
         let token = currentToken
         let prev = previousWordBeforeCurrentToken()
         let expected = stamp
         let shellLiteral=shellLiteralContext(token)
-        let safe = !manualOnly && proseField && expected != nil && expected == cursor() && expected?.permits(token) == true
+        let safe = !manualOnly && languageFieldAllowed && expected != nil && expected == cursor() && expected?.permits(token) == true
         let keepStrip=safe && separator==" " && profile.value.options.suggestions && profile.value.shortcuts?[token]==nil
         if safe && !isSwipeResult && !token.isEmpty { count { $0.words+=1 } }
         let shortcut=isSwipeResult ? nil : profile.value.shortcuts?[token]
@@ -2212,9 +2462,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             acceptedTaps=taps
             if separator==" ",let point=canvasView.lastTap {acceptedTaps.append(point)}
         }
+        guard languageFieldAllowed else {interruptInput();reconcileLanguageField();return nil}
         inputProxy.insertText(separator)
         resetEditing(keepStrip:keepStrip)
         guard connected,appearanceEpoch==epoch,documentID==origin else {interruptInput();return nil}
+        if !languageFieldAllowed {reconcileLanguageField();return nil}
         if let queuedAnchor {
             let observed=cursor()
             if observed != queuedAnchor && !Self.matchesCommit(observed,queuedAnchor.appending(separator),suffix:separator) {
@@ -2258,7 +2510,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // valid learning acknowledgement.
         let same=live==intended || (min(live.before.count,intended.before.count)>=suffix.count+4 &&
             (live.before.hasSuffix(intended.before) || intended.before.hasSuffix(live.before)))
-        guard same else {return false}
+        guard same,canLearn else {return false}
         if !points.isEmpty,profile.value.options.adapt {
             metrics.value.accept(points)
             metrics.schedule()
@@ -2275,7 +2527,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let titleCase=token.first?.isUppercase==true && token.dropFirst().allSatisfy({$0.isLowercase})
         let manualCase=token.contains(where:{$0.isUppercase}) && !isSentenceCapital(token)
         let lookup=titleCase ? token.lowercased() : token
-        guard proseField,inputProxy.isSecureTextEntry != true,token.count <= 28, let expected else {resetEditing();return}
+        guard languageFieldAllowed,token.count <= 28, let expected else {resetEditing();return}
         if !expected.permits(token) {
             guard expected.compoundTail(token) else {resetEditing();return}
             manualOnly=true
@@ -2303,7 +2555,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             !MixedWords.preserves(prev,after:"") && !profile.value.pins.contains(prev) &&
             !profile.value.pins.contains(lookup) && !profile.hasRejection(lookup)
         engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,joinLeft:mayJoin ? prev : nil) { [weak self] items in
-            guard let self, self.generation == ticket, self.stamp == expected else { return }
+            guard let self,self.languageFieldAllowed, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.filter{$0.replacesSuffix==nil}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
             if titleCase && manualCase {
                 ranked=ranked.map { SuggestionItem(word:String($0.word.prefix(1)).uppercased()+String($0.word.dropFirst()),score:$0.score,autoApply:false) }
@@ -2390,10 +2642,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     @objc private func didTapSuggestion(_ sender:UIButton) {
-        guard sender.isDescendant(of:toolbarContainer) else {return}
+        guard sender.isDescendant(of:toolbarContainer),reconcileLanguageField() else {return}
         settleHostConfirmation(final:true)
+        guard acceptsCandidateRelease(sender) else {return}
         endQuickPeriodChain()
         if suggestions.isEmpty && currentToken.isEmpty && !profile.value.options.showBar, let word=sender.currentTitle {
+            guard documentID != nil,inputProxy.selectedText?.isEmpty != false,languageFieldAllowed else {return}
             inputProxy.insertText(word+" "); resetEditing(); predictNext(word); return
         }
         guard suggestions.indices.contains(sender.tag), let expected = stamp, expected == cursor(),
@@ -2403,7 +2657,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let selection=suggestions[sender.tag]
         let chosen=selection.word
         if let suffix=selection.replacesSuffix {
-            guard !isSwipeResult, !manualOnly, !currentToken.isEmpty, proseField,
+            guard !isSwipeResult, !manualOnly, !currentToken.isEmpty, languageFieldAllowed,
                   suffix.hasSuffix(" "+currentToken), expected.before.hasSuffix(suffix),
                   expected==cursor(), inputProxy.selectedText?.isEmpty != false else {resetEditing();return}
             let prior=String(expected.before.dropLast(suffix.count))

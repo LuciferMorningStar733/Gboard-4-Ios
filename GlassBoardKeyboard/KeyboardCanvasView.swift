@@ -46,10 +46,16 @@ public extension KeyboardCanvasDelegate {
 // Bind deferred touch actions to the host observed on touch-down. The
 // appearance epoch catches an old keyboard presentation, while a nil UIKit
 // document identifier is conservatively scoped to its current context revision.
+enum CanvasFieldMode:Equatable {
+    case prose, literal, sensitive
+}
 struct CanvasInputScope: Equatable {
     let appearance: UInt64
     let document: UUID?
     let unknownRevision: Int?
+    // The same UIKit document identity can change input traits without
+    // changing its cursor. Old released actions must not follow that scope.
+    let fieldMode:CanvasFieldMode
 }
 
 /// Raw multi-touch rollover UIView canvas for low-latency two-thumb bursts,
@@ -73,7 +79,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
     func calibrated(_ point:CGPoint) -> KeySpec? {
         guard let key=keyAt(point:point) else {return nil}
-        guard page == .letters, options.adapt, key.id.hasPrefix("char_") else {return key}
+        guard languageActionsAllowedForContact,page == .letters, options.adapt, key.id.hasPrefix("char_") else {return key}
         let r=key.rect(in:bounds)
         // Restrict adjustment to letter-to-letter edge hits. Punctuation
         // uses kind "char" for rendering, but must never become the
@@ -87,20 +93,21 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     func deliver(_ key:KeySpec,at point:CGPoint,contactMs:Double?=nil,startedAt:CFTimeInterval?=nil) {
         if key.id=="space" {spaceContact=(startedAt ?? CACurrentMediaTime(),contactMs)}
         let r=key.rect(in:bounds)
-        if options.adapt && page == .letters {
+        if languageActionsAllowedForContact && options.adapt && page == .letters {
             lastTap=TapPoint(id:key.id,x:(point.x-r.midX)/max(1,r.width),y:(point.y-r.midY)/max(1,r.height))
         }
-        if page == .letters && key.kind == "char" {
+        if languageActionsAllowedForContact && page == .letters && key.kind == "char" {
             let bias=learnedBias(key)
             let x=(point.x-r.width*bias.x)/max(1,bounds.width)
             let y=(point.y-r.height*bias.y)/max(1,bounds.height)
             contact=CGPoint(x:min(1,max(0,x)),y:min(1,max(0,y)))
         }
+        let mayRecord=diagnosticsAllowedForContact
         delegate?.canvasDidTapKey(key)
         contact=nil
         spaceContact=nil
         lastTap=nil
-        if options.diagnostics, key.kind=="char",let contactMs {
+        if mayRecord,diagnosticsAllowedForContact,options.diagnostics, key.kind=="char",let contactMs {
             Metrics.shared.recordLatency(.contactDuration,ms:contactMs)
         }
     }
@@ -110,6 +117,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var inputScope: (() -> CanvasInputScope?)?
     var inputScopeInvalidated: (() -> Void)?
     private var contactScope: CanvasInputScope?
+    private var languageActionsAllowedForContact:Bool {
+        contactScope.map{$0.fieldMode == .prose} ?? true
+    }
+    private var diagnosticsAllowedForContact:Bool {contactScope?.fieldMode != .sensitive}
     private var contactSerial: UInt64 = 0
 
     private func prepareContactScope() -> Bool {
@@ -256,7 +267,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     // rollover always belongs to its original key. No timer delays tap-up.
     func isSwipe(_ points:[CGPoint], durationMs:Double, multi:Bool, key:KeySpec,
                  burst:Bool=false) -> Bool {
-        guard swipeEnabled, page == .letters, key.id.hasPrefix("char_"), !multi,
+        guard languageActionsAllowedForContact,swipeEnabled, page == .letters, key.id.hasPrefix("char_"), !multi,
               durationMs >= 65, points.count >= 3,
               let origin=points.first else {return false}
         func distance(_ a:CGPoint,_ b:CGPoint) -> CGFloat {
@@ -521,7 +532,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         if activeTouches.count > 1 {
             let glideStart=rollover.establishedGlide.flatMap { activeTouches[$0]?.startTime }
             if rollover.beginOverlap(activeTouches.keys,establishedStart:glideStart,at:timestamp),
-               options.diagnostics {
+               options.diagnostics,diagnosticsAllowedForContact {
                 let metrics=Metrics.shared
                 metrics.value.guardedRollovers=min(999_999,max(0,metrics.value.guardedRollovers ?? 0))+1
                 metrics.schedule()
@@ -561,7 +572,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             beginContact(ObjectIdentifier(touch),key:key,at:pt,timestamp:touch.timestamp)
         }
         refreshFeedback()
-        if let began {
+        if let began,diagnosticsAllowedForContact {
             Metrics.shared.recordLatency(.feedback,ms:(CACurrentMediaTime()-began)*1000)
         }
     }
@@ -578,7 +589,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             }
             if entry.key.id=="backspace" {
                 let dx=entry.start.x-touch.location(in:self).x
-                if options.deleteDrag != false,!repeatedDelete.contains(id),!rollover.contains(id),
+                if contactScope?.fieldMode != .sensitive,options.deleteDrag != false,!repeatedDelete.contains(id),!rollover.contains(id),
                    dx>=28 || draggedDelete==id {
                     guard validateContactScope(contactSerial) else {continue}
                     draggedDelete=id
@@ -590,7 +601,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             // An overlapping tap can never become a glide, even if the
             // other finger lifts first. Avoid allocating/retaining its unused
             // coalesced path. Digits and symbols never go through swipe decode.
-            guard !rollover.contains(id), swipeEnabled, page == .letters,
+            guard languageActionsAllowedForContact,!rollover.contains(id), swipeEnabled, page == .letters,
                   entry.key.id.hasPrefix("char_") else { continue }
             let samples = event?.coalescedTouches(for:touch) ?? [touch]
             for sample in samples {
@@ -672,7 +683,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let aspect=Float(bounds.height/max(1,bounds.width))
             let path=samples
             finishOrdered(id) { canvas in
-                if let releasedAt {
+                if let releasedAt,canvas.diagnosticsAllowedForContact {
                     Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
                 }
                 if canvas.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
@@ -704,7 +715,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     private func finishLiteral(_ id:ObjectIdentifier,key:KeySpec,point:CGPoint,durationMs:Double,startedAt:CFTimeInterval,releasedAt:CFTimeInterval?) {
         finishOrdered(id) { canvas in
-            if let releasedAt {
+            if let releasedAt,canvas.diagnosticsAllowedForContact {
                 Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
             }
             canvas.deliver(key,at:point,contactMs:durationMs,startedAt:startedAt)

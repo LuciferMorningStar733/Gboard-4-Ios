@@ -35,6 +35,9 @@ public final class OfflineEngineWrapper {
         latest &+= 1
         revisionLock.unlock()
     }
+    // Host policy/identity invalidation is not a model mutation, but its
+    // pending automatic/visible result must never survive the old field.
+    func cancelPendingRanking() { invalidateRanking() }
     // The native suggest/decode methods are const. Let a completed token
     // read the engine concurrently with a gesture, but never with a mutation.
     // A pending profile or layout change invalidates any previous ranking.
