@@ -48,6 +48,7 @@ public:
     void set_flags(bool autocorrect, bool swipe, bool learning);
     void set_mixed_swipe(bool enabled) { mixed_swipe_enabled_=enabled; }
     void add_personal_word(const std::string& word, bool pinned = false);
+    void add_seed_word(const std::string& word, bool independentCorrection);
     void remove_personal_word(const std::string& word);
     void clear_personal_words();
     void record_rejection(const std::string& typed, const std::string& rejected_correction);
@@ -158,6 +159,7 @@ private:
     std::unordered_map<std::string, std::string> split_phrases_;
     std::unordered_map<std::string, std::unordered_map<std::string, float>> bigrams_;
     std::unordered_set<std::string> personal_words_;
+    std::unordered_set<std::string> seeded_words_;
     std::unordered_set<std::string> pinned_words_;
     std::unordered_map<std::string, std::unordered_set<std::string>> rejected_pairs_;
     std::unordered_map<std::string, int> accepted_counts_;

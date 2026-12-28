@@ -1963,24 +1963,33 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func present(_ word:String)->String {
         autoInitial ? String(word.prefix(1)).uppercased()+String(word.dropFirst()) : word
     }
+    // An automatic sentence capital is not permission to rewrite later
+    // explicit Shift/caps-lock letters or manually capitalized titles.
+    private func isSentenceCapital(_ token:String)->Bool {
+        autoInitial && token.first?.isUppercase==true && token.dropFirst().allSatisfy({$0.isLowercase})
+    }
     private func correction(for token:String,previous:String) -> String? {
         let p=profile.value
-        let lookup=autoInitial ? token.lowercased() : token
+        let sentenceCapital=isSentenceCapital(token)
+        let lookup=sentenceCapital ? token.lowercased() : token
         guard !manualOnly,p.correct,proseField,!isSwipeResult,!token.isEmpty,token.count<=28,
               permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
-        if token.first?.isUppercase==true,token.dropFirst().allSatisfy({$0.isLowercase}),
-           permitsCorrection(token,token.lowercased()), token.count>=8,
-           let top=engine.boundaryCandidate(token:token.lowercased(),previous:previous),top.autoApply {
-            return top.word.prefix(1).uppercased()+String(top.word.dropFirst())
-        }
-        if !autoInitial && token.contains(where:{$0.isUppercase}) {return nil}
+        if !sentenceCapital && token.contains(where:{$0.isUppercase}) {return nil}
+        // Same sanitized previous words as the strip. Do not run a separate
+        // title-case text-only lookup that ignores actual contacts, a warm
+        // leader, or full contextual evidence.
+        let history=stamp.map { $0.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).map(String.init) }
+        let context=history?.joined(separator:" ") ?? previous
+        let prior=history.map{$0.last ?? ""} ?? previous
         if p.options.mixed != false,let place=MixedWords.extraLetterPlace(lookup) {return place}
-        if p.options.mixed != false && MixedWords.preserves(lookup,after:previous) {return nil}
+        if p.options.mixed != false && MixedWords.preserves(lookup,after:prior) {return nil}
         if let saved=Self.instant(lookup) {return present(saved)}
-        let context=stamp?.before.dropLast(token.count).split(whereSeparator:{!$0.isLetter}).suffix(2).joined(separator:" ") ?? previous
         let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context,points:contacts)
         guard let top,top.autoApply,present(top.word) != token else {return nil}
+        // Fuzzy place guesses are manual in both immediate and warm paths.
+        if p.options.mixed != false,let nearby=MixedWords.nearbyPlace(lookup),
+           nearby.lowercased()==top.word.lowercased() {return nil}
         return present(top.word)
     }
 
@@ -2145,7 +2154,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let ticket = generation
         let token = currentToken
         let titleCase=token.first?.isUppercase==true && token.dropFirst().allSatisfy({$0.isLowercase})
-        let lookup=(autoInitial || titleCase) ? token.lowercased() : token
+        let manualCase=token.contains(where:{$0.isUppercase}) && !isSentenceCapital(token)
+        let lookup=titleCase ? token.lowercased() : token
         guard proseField,inputProxy.isSecureTextEntry != true,token.count <= 28, let expected else {resetEditing();return}
         if !expected.permits(token) {
             guard expected.compoundTail(token) else {resetEditing();return}
@@ -2153,17 +2163,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         stamp = expected
         let shellLiteral=shellLiteralContext(token)
+        let history = expected.before.dropLast(token.count).split(whereSeparator:{ !$0.isLetter }).suffix(2)
+        let prev = history.last.map(String.init) ?? ""
         // Keep the strip in place during asynchronous ranking. Invalidate every
         // old target synchronously, so a fast tap never inserts a stale word.
         suggestions=[SuggestionItem(word:token,score:0,autoApply:false)]
-        if let fixed=profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),permitsCorrection(token,lookup) {
+        if !manualCase,let fixed=profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),permitsCorrection(token,lookup),
+           (profile.value.options.mixed == false || profile.value.approvedFixes?[lookup] != nil || !MixedWords.preserves(lookup,after:prev)) {
             let immediate=SuggestionItem(word:present(fixed),score:12,autoApply:profile.value.correct && !manualOnly)
             suggestions.insert(immediate,at:0)
             automatic=immediate
         }
         rebuildToolbar()
-        let history = expected.before.dropLast(token.count).split(whereSeparator:{ !$0.isLetter }).suffix(2)
-        let prev = history.last.map(String.init) ?? ""
         let span=prev+" "+token
         let leftContext=expected.before.dropLast(span.count)
         let mayJoin = !shellLiteral && !manualOnly && !autoInitial && token.count>=2 && prev.count>=2 &&
@@ -2175,14 +2186,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,joinLeft:mayJoin ? prev : nil) { [weak self] items in
             guard let self, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.filter{$0.replacesSuffix==nil}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
-            if titleCase && !self.autoInitial {
+            if titleCase && manualCase {
                 ranked=ranked.map { SuggestionItem(word:String($0.word.prefix(1)).uppercased()+String($0.word.dropFirst()),score:$0.score,autoApply:false) }
             }
             if let raw = self.profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),
                self.permitsCorrection(token,lookup) {
-                let known=self.present(raw)
+                let known=titleCase && manualCase ? String(raw.prefix(1)).uppercased()+String(raw.dropFirst()) : self.present(raw)
                 ranked.removeAll { $0.word == known }
-                ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct),at:0)
+                ranked.insert(SuggestionItem(word:known,score:12,autoApply:self.profile.value.correct && !manualCase),at:0)
             }
             if self.profile.value.options.mixed != false && self.profile.value.approvedFixes?[lookup]==nil {
                 if MixedWords.preserves(lookup,after:prev) {
@@ -2203,13 +2214,26 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 if let place=MixedWords.extraLetterPlace(lookup),self.permitsCorrection(token,lookup) {
                     ranked.removeAll{$0.word==place}
                     ranked.insert(SuggestionItem(word:place,score:10,autoApply:self.profile.value.correct && !self.manualOnly),at:0)
-                } else if let extra=MixedWords.nearbyPlace(lookup) ?? mixedSuggestion {
-                    ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
-                    let slot=ranked.first?.autoApply==true ? 1 : (localContext || lookup.count>=6 ? 0 : min(1,ranked.count))
-                    ranked.insert(SuggestionItem(word:self.present(extra),score:2,autoApply:false),at:slot)
+                } else {
+                    let nearby=MixedWords.nearbyPlace(lookup)
+                    if let extra=nearby ?? mixedSuggestion {
+                        // A manual prefix completion must not downgrade an
+                        // identical, independently confident native leader.
+                        // A fuzzy place guess deliberately stays manual.
+                        let confirmed=nearby==nil && MixedWords.ordinarySeeds.contains(extra.lowercased()) && ranked.first?.autoApply==true &&
+                            ranked.first?.word.lowercased()==extra.lowercased()
+                        if !confirmed {
+                            ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
+                            let slot=ranked.first?.autoApply==true ? 1 : (localContext || lookup.count>=6 ? 0 : min(1,ranked.count))
+                            ranked.insert(SuggestionItem(word:self.present(extra),score:2,autoApply:false),at:slot)
+                        }
+                    }
                 }
             }
-            if self.profile.value.rejected[lookup] != nil || (!self.autoInitial && token.contains(where:{$0.isUppercase})) {ranked.removeAll{$0.autoApply}}
+            if self.profile.value.rejected[lookup] != nil {ranked.removeAll{$0.autoApply}}
+            if manualCase {
+                ranked=ranked.map{SuggestionItem(word:$0.word,score:$0.score,autoApply:false)}
+            }
             if shellLiteral && self.profile.value.approvedFixes?[lookup]==nil {
                 ranked=ranked.filter{$0.word != token}.map {
                     SuggestionItem(word:$0.word,score:$0.score,autoApply:false)

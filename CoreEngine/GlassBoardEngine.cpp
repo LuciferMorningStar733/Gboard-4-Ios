@@ -681,21 +681,37 @@ void Engine::add_personal_word(const std::string& word, bool pinned) {
     if (word.empty()) return;
     std::string lower = to_lower_ascii(word);
     personal_words_.insert(lower);
+    seeded_words_.erase(lower);
     if (pinned) pinned_words_.insert(lower);
     custom_[lower]=word;
     if (!pinned) pinned_words_.erase(lower);
+}
+
+// Built-in conversational words are not the user's learned/pinned words.
+// Keep their exact literal and swipe behavior. Only the ordinary English
+// lane opts into independent duplicate correction; Roman dialect seeds
+// remain conservative because multiple spellings are valid.
+void Engine::add_seed_word(const std::string& word, bool independentCorrection) {
+    if(word.empty())return;
+    auto lower=to_lower_ascii(word);
+    // Never downgrade an already learned/pinned spelling to a seed.
+    if(personal_words_.count(lower)&&!seeded_words_.count(lower))return;
+    add_personal_word(word,false);
+    if(independentCorrection)seeded_words_.insert(std::move(lower));
 }
 
 void Engine::remove_personal_word(const std::string& word) {
     std::string lower = to_lower_ascii(word);
     custom_.erase(lower);
     personal_words_.erase(lower);
+    seeded_words_.erase(lower);
     pinned_words_.erase(lower);
 }
 
 void Engine::clear_personal_words() {
     custom_.clear();
     personal_words_.clear();
+    seeded_words_.clear();
     pinned_words_.clear();
     rejected_pairs_.clear();
     accepted_counts_.clear();
@@ -1296,7 +1312,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             beam.swap(next);
         }
     }
-    struct Scored { std::string word; std::string lower; float dist; float score; };
+    struct Scored { std::string word; std::string lower; float dist; float score; bool seedDuplicate=false; };
     std::vector<Scored> scored;
     scored.reserve(cand_ids.size());
 
@@ -1392,8 +1408,21 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
         bool prefix=pair.first.find(lower)==0;
         if(!prefix && (pair.first.size()!=lower.size() || pair.first.front()!=lower.front())) continue;
         float d=prefix ? 0 : weighted_edit_distance(lower,pair.first);
+        // Mark a redundant built-in manual candidate when the dictionary
+        // independently supplies exactly the same ordinary spelling with
+        // one-edit evidence. Do not change personal/pinned/accepted entries.
+        bool redundant=false;
+        if(d<1 && !valid && lower.size()>=3 && seeded_words_.count(pair.first) &&
+           !pinned_words_.count(pair.first) && !accepted_counts_.count(pair.first) &&
+           pair.second==pair.first) {
+            auto id=lower_to_idx_.find(pair.first);
+            redundant=id!=lower_to_idx_.end()&&!lexicon_[id->second].is_proper &&
+                std::any_of(scored.begin(),scored.end(),[&](const Scored& c){
+                    return c.lower==pair.first && c.word==pair.second && c.dist<=0.88f;
+                });
+        }
         if(d<1) scored.push_back({pair.second,pair.first,2,
-            (lower.size()<=2 && !pinned_words_.count(pair.first) && !accepted_counts_.count(pair.first) ? 0.25f : 4.7f)-d+(pinned_words_.count(pair.first)?1.f:0.f)});
+            (lower.size()<=2 && !pinned_words_.count(pair.first) && !accepted_counts_.count(pair.first) ? 0.25f : 4.7f)-d+(pinned_words_.count(pair.first)?1.f:0.f),redundant});
     }
     // Let common completions compete even when outside the alphabetic scan cap.
     if(lower.size()<=5 && !lower.empty() && lower.front()>='a' && lower.front()<='z'){
@@ -1497,6 +1526,19 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
         }
     }
     std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score == b.score ? a.word < b.word : a.score > b.score; });
+    // An unrelated spelling must not win merely because a seed duplicate
+    // was removed. Suppress a leader's self-competition only if its
+    // unboosted dictionary evidence independently remains first against
+    // EVERY other candidate. Leave all other candidates and thresholds.
+    if(!scored.empty() && seeded_words_.count(scored.front().lower)) {
+        const auto leader=scored.front().word;
+        const auto redundant=[&](const Scored& c){return c.seedDuplicate&&c.word==leader;};
+        const auto independent=std::find_if(scored.begin(),scored.end(),[&](const Scored& c){return !redundant(c);});
+        if(independent!=scored.end() && independent->word==leader && independent->dist<=0.88f &&
+           std::any_of(scored.begin(),scored.end(),redundant)) {
+            scored.erase(std::remove_if(scored.begin(),scored.end(),redundant),scored.end());
+        }
+    }
 
     for (size_t i = 0; i < scored.size() && results.size() < max_out; ++i) {
         if (keep && (scored[i].lower.size() <= lower.size() ||
@@ -2686,6 +2728,10 @@ void gb_engine_set_mixed_swipe(GBEngineHandle* engine, bool enabled) {
 void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned) {
     if (engine && word) engine->impl.add_personal_word(word, pinned);
 }
+void gb_engine_add_seed_word(GBEngineHandle* engine, const char* word, bool independentCorrection) {
+    if(engine && word)engine->impl.add_seed_word(word,independentCorrection);
+}
+
 void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word) {
     if (engine && word) engine->impl.remove_personal_word(word);
 }

@@ -119,7 +119,7 @@ public final class OfflineEngineWrapper {
             gb_engine_set_mixed_swipe(h,profile.options.mixed != false)
             gb_engine_set_flags(h,true,true,true)
             if profile.options.mixed != false {
-                for word in MixedWords.words {gb_engine_add_personal_word(h,word,false)}
+                for word in MixedWords.words {gb_engine_add_seed_word(h,word,MixedWords.ordinarySeeds.contains(word))}
             }
             for (word,n) in profile.words where n >= 3 || profile.pins.contains(word) {
                 gb_engine_add_personal_word(h,word,profile.pins.contains(word))

@@ -11,6 +11,12 @@ enum MixedWords {
     // Fuzzy names stay manual. Only unique, single extra letters qualify for repair.
     private static let places=words.filter{$0.first?.isUppercase==true}
     static let regionalPlaces=Set(places.map{$0.lowercased()})
+    // The last group is place names plus ordinary English conversation.
+    // Its lowercase non-dialect entries may reuse native dictionary
+    // correction evidence. Roman Hindi/Telugu seed forms remain manual.
+    static let ordinarySeeds=Set(groups[2].split(separator:" ").map(String.init).filter{
+        $0==$0.lowercased() && !roman.contains($0) && !telugu.contains($0)
+    })
     static func extraLetterPlace(_ token:String)->String? {
         guard (9...22).contains(token.count), Profile.allowed(token) else {return nil}
         let key=token.lowercased()
