@@ -94,6 +94,7 @@ private:
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 
 namespace swipekb {
 
@@ -108,6 +109,20 @@ float halfToFloat(uint16_t h) {
     return sign ? -v : v;
 }
 
+// IEEE754 magnitude bits compare monotonically for finite positive floats.
+// OR-reduction avoids early exits, permits a vectorized validation pass,
+// and safely rejects NaNs/Infs even in an aligned mapped tensor.
+inline bool boundedFloats(const void* data,size_t n,float limit) {
+    static_assert(sizeof(float)==sizeof(uint32_t) && std::numeric_limits<float>::is_iec559,"IEEE754 float32 model required");
+    uint32_t maxBits;std::memcpy(&maxBits,&limit,sizeof(maxBits));
+    const auto* p=static_cast<const uint8_t*>(data);
+    uint32_t bad=0;
+    for(size_t i=0;i<n;++i){
+        uint32_t bits;std::memcpy(&bits,p+i*sizeof(float),sizeof(bits));
+        bad|=uint32_t((bits&0x7fffffffu)>maxBits);
+    }
+    return bad==0;
+}
 struct Reader {
     struct Bytes {
         const uint8_t* p;size_t n;
@@ -129,6 +144,11 @@ struct Reader {
         if (half) for (size_t i = 0; i < n; ++i) { uint16_t h; std::memcpy(&h, b.data() + pos + 2 * i, 2); out[i] = halfToFloat(h); }
         else std::memcpy(out.data(), b.data() + pos, n * 4);
         pos += bytes;
+        // Corrupt weights must never reach the approximate exp/tanh math,
+        // where NaN-to-integer conversion could be undefined.
+        if(!boundedFloats(out.data(),out.size(),1024.f)){
+            ok=false;return {};
+        }
         return out;
     }
 };
@@ -223,6 +243,21 @@ inline bool SwipeNet::parse(const uint8_t* ptr,size_t n,bool mapped) {
     std::vector<uint32_t> chans;
     for (uint32_t i = 0; i < nconv; ++i) { chans.push_back(r.u32()); if (chans.back() == 0 || chans.back() > 1024) return false; }
     if (!r.ok) return false;
+    // Conservative finite-arithmetic envelope, validated once on load.
+    // forward() bounds every input at 1e6 and each decoded weight/bias below
+    // 1024. Reject exotic shapes whose worst-case conv/input projection can
+    // overflow, rather than scanning every intermediate on every swipe.
+    // GRU states are bounded to [-1,1]; the pointer head uses those states
+    // and the same bounded input positions/keys.
+    double envelope=1.e6;
+    uint32_t envelopeChannels=fin;
+    for(uint32_t co:chans){
+        envelope=1024.0+envelope*1024.0*double(envelopeChannels)*double(kernel);
+        if(!std::isfinite(envelope)||envelope>1.e28)return false;
+        envelopeChannels=co;
+    }
+    const double firstProjection=1024.0+envelope*1024.0*double(envelopeChannels);
+    if(!std::isfinite(firstProjection)||firstProjection>1.e28)return false;
     size_t params = 0;
     uint32_t cin = fin;
     for (uint32_t i = 0; i < nconv; ++i) {
@@ -247,6 +282,9 @@ inline bool SwipeNet::parse(const uint8_t* ptr,size_t n,bool mapped) {
             const size_t count=3*H*(in+H);
             if(mapped && !r.half){
                 if(r.pos+count*sizeof(float)>n)return false;
+                // Verify the mapped tensors, too. Use memcpy while checking
+                // bytes; no assumptions about a partially corrupt resource.
+                if(!boundedFloats(ptr+r.pos,count,1024.f))return false;
                 dir.input=reinterpret_cast<const float*>(ptr+r.pos);
                 dir.recurrent=dir.input+3*H*in;
                 r.pos+=count*sizeof(float);
@@ -277,9 +315,20 @@ inline bool SwipeNet::parse(const uint8_t* ptr,size_t n,bool mapped) {
 }
 
 inline bool SwipeNet::buildInput(const std::vector<SwipePoint> &trace, const SwipeLayout &layout, float aspect, SwipeInput &out) const {
-    if (steps_ <= 0 || trace.empty() || layout.size() == 0) return false;
+    if (steps_ <= 0 || trace.empty() || trace.size()>2048 || layout.size() == 0 ||
+        !std::isfinite(aspect)||aspect<=0.f||aspect>4.f) return false;
     const double u = layout.unit();
     const size_t n = trace.size();
+    for(size_t i=0;i<n;++i){
+        const auto& q=trace[i];
+        if(!std::isfinite(q.x)||!std::isfinite(q.y)||!std::isfinite(q.t)||
+           std::abs(q.x)>32.f||std::abs(q.y)>32.f||
+           (i&&q.t<trace[i-1].t)||!std::isfinite(q.t-trace[0].t)||
+           q.t-trace[0].t>1.e7)return false;
+    }
+    for(const auto& k:layout.keys())
+        if(!std::isfinite(k.cx)||!std::isfinite(k.cy)||!std::isfinite(k.hw)||!std::isfinite(k.hh)||
+           std::abs(k.cx)>32.f||std::abs(k.cy)>32.f||k.hw<=0.f||k.hh<=0.f||k.hw>4.f||k.hh>4.f)return false;
     std::vector<double> X(n), Y(n), TT(n), s(n, 0.0);
     for (size_t i = 0; i < n; ++i) {
         X[i] = double(trace[i].x) * u; Y[i] = double(trace[i].y) * u * aspect; TT[i] = trace[i].t - trace[0].t;
@@ -326,8 +375,13 @@ inline bool SwipeNet::buildInput(const std::vector<SwipePoint> &trace, const Swi
 }
 
 inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs) const {
-    if (steps_ <= 0 || in.steps != steps_ || in.keyCount <= 0) return false;
+    logProbs.clear();
+    if (steps_ <= 0 || in.steps != steps_ || in.keyCount <= 0 || in.keyCount>64) return false;
     const int T = steps_, K = in.keyCount, H = hidden_, P = pointer_;
+    if(in.feats.size()!=size_t(T)*kInFeatures||in.pos.size()!=size_t(T)*2||
+       in.keys.size()!=size_t(K)*kKeyFeatures)return false;
+    auto bounded=[](const auto& a){return boundedFloats(a.data(),a.size(),1.e6f);};
+    if(!bounded(in.feats)||!bounded(in.pos)||!bounded(in.keys))return false;
     // ---- conv stack (same padding, ReLU), channels innermost
     std::vector<float> cur(in.feats), nxt;
     int ch = kInFeatures;
@@ -357,7 +411,10 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
         for(auto& v:nxt)v=std::max(0.f,v);
         cur.swap(nxt); ch = c.cout;
     }
+    // Convolution scratch is not needed by the GRU or pointer head.
+    std::vector<float>().swap(nxt);
     // ---- bidirectional GRU layers
+    {
     std::vector<float> gi(size_t(T) * 3 * H), gh(3 * H), h(H), out;
     for (int l = 0; l < layers_; ++l) {
         out.assign(size_t(T) * 2 * H, 0.f);
@@ -404,8 +461,10 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
                 }
             }
         }
-        cur = out; ch = 2 * H;
+        // Exact same values and matrix order, no per-layer full buffer copy.
+        cur.swap(out); ch = 2 * H;
     }
+    } // release gate and previous-layer buffers before the pointer head
     // ---- pointer head: every step scores every key from where the finger is relative to that key
     logProbs.assign(size_t(T) * (K + 1), 0.f);
     std::vector<float> a(P), ab(P);
@@ -448,7 +507,10 @@ inline bool SwipeNet::forward(const SwipeInput &in, std::vector<float> &logProbs
         double sum = 0;
         for (int k = 0; k <= K; ++k) sum += std::exp(double(row[k] - mx));
         const float lse = mx + float(std::log(sum));
-        for (int k = 0; k <= K; ++k) row[k] -= lse;
+        for (int k = 0; k <= K; ++k) {
+            row[k] -= lse;
+            if(!std::isfinite(row[k])){logProbs.clear();return false;}
+        }
     }
     return true;
 }

@@ -32,6 +32,7 @@ struct ContentView: View {
                 }
                 if query.isEmpty && index==0 { intro }
                 if !query.isEmpty {
+                    if matches("Local typing practice calibration benchmark accuracy WPM"){NavigationLink("Local typing practice and calibration"){PhysicalQAView()}}
                     if matches("My info email phone address shortcuts abbreviation") {
                         NavigationLink("Shortcuts and my info") { Form { PersonalTools(profile:profile,access:true) } }
                     }
@@ -111,6 +112,7 @@ struct ContentView: View {
                 Section("Playground") {
                     TextField("Type here", text:$sample,axis:.vertical).lineLimit(2...5)
                     TextField("Search field",text:$search).submitLabel(.search)
+                    NavigationLink("Local typing practice and calibration"){PhysicalQAView()}
                 }
     }
     @ViewBuilder private var dictionary:some View {
