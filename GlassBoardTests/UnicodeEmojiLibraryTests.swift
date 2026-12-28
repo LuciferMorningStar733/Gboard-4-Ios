@@ -66,6 +66,34 @@ final class UnicodeEmojiLibraryTests:XCTestCase {
         }
         print("Emoji exact search sample \(queries.count), linear/indexed simulator p95 µs \(p95(linear))/\(p95(indexed))")
     }
+    func testPackedIndexPayloadAndDeterministicReopen() {
+        let queries=["thumbs up","skin tone","shukria","thums up","salaam","angyr","chawal","pyaaaaar","goodmorning","xyzzy"]
+        var expected:[[String]]?
+        for _ in 0..<3 {
+            autoreleasepool {
+                let library=UnicodeEmojiLibrary(version:170)
+                let metrics=library.packedSearchMetrics()
+                XCTAssertGreaterThan(metrics.keys,3000)
+                XCTAssertGreaterThan(metrics.rows,39000)
+                XCTAssertGreaterThan(metrics.wordCount,3500)
+                // This is packed data payload, not extension RSS.
+                XCTAssertLessThan(metrics.payloadBytes,400_000)
+                print("Emoji packed index payload \(metrics.payloadBytes) bytes, keys \(metrics.keys), row IDs \(metrics.rows), fuzzy words \(metrics.wordCount)")
+                let found=queries.map(library.search)
+                if let expected {XCTAssertEqual(found,expected)}
+                else {expected=found}
+            }
+        }
+    }
+    func testPackedIndexOverflowFallsBackWithoutLosingResults() {
+        let indexed=UnicodeEmojiLibrary(version:170)
+        let fallback=UnicodeEmojiLibrary(version:170,indexPairLimit:32)
+        XCTAssertEqual(fallback.packedSearchMetrics().keys,0)
+        XCTAssertEqual(fallback.packedSearchMetrics().rows,0)
+        for query in ["thumbs up","heart-hands","skin tone","pyaaaaar","shukria","goodnight","thums up","xyzzy","👍🏽"] {
+            XCTAssertEqual(indexed.search(query),fallback.search(query),query)
+        }
+    }
     func testJoinedPunctuationAndCasualEmojiQueries() {
         let library=UnicodeEmojiLibrary(version:170)
         XCTAssertTrue(library.search("thumbs-up").contains("👍"))

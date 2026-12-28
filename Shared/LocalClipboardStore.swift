@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
+import CryptoKit
 
 public enum ClipboardItemKind: String, Codable {
     case text
@@ -12,6 +13,8 @@ public struct ClipboardSnippet: Codable, Identifiable, Equatable {
     public let kind: ClipboardItemKind
     public let text: String?
     public let imageFilename: String?
+    // Optional for records made by older versions. Digest is local only.
+    public let imageDigest: String?
     public var folder:String?
     public var pinned: Bool
     public let createdAt: Date
@@ -21,6 +24,7 @@ public struct ClipboardSnippet: Codable, Identifiable, Equatable {
         kind: ClipboardItemKind = .text,
         text: String? = nil,
         imageFilename: String? = nil,
+        imageDigest: String? = nil,
         pinned: Bool = false,
         createdAt: Date = Date()
     ) {
@@ -28,9 +32,11 @@ public struct ClipboardSnippet: Codable, Identifiable, Equatable {
         self.kind = kind
         self.text = text
         self.imageFilename = imageFilename
+        self.imageDigest = imageDigest
         self.pinned = pinned
         self.createdAt = createdAt
     }
+    var isGIF:Bool {kind == .image && imageFilename?.lowercased().hasSuffix(".gif")==true}
 }
 
 /// Free local clipboard history supporting BOTH text and images.
@@ -54,7 +60,7 @@ public final class LocalClipboardStore {
     }
     static func matches(_ item:ClipboardSnippet,_ folder:String,_ query:String)->Bool {
         let name=item.folder ?? "Inbox"
-        let kind=item.kind == .image ? "image photo" : "text"
+        let kind=item.isGIF ? "image photo gif animation" : item.kind == .image ? "image photo" : "text"
         let label=(item.text ?? "")+" "+name+" "+kind
         return (folder=="All" || folder==name || (folder=="Pinned" && item.pinned)) &&
             (query.isEmpty || label.localizedCaseInsensitiveContains(query))
@@ -169,11 +175,32 @@ public final class LocalClipboardStore {
               let meta=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
               let width=meta[kCGImagePropertyPixelWidth] as? Int,let height=meta[kCGImagePropertyPixelHeight] as? Int,
               width>0,height>0,width<=6_000_000/height else {return nil}
+        var list=loadSnippets()
+        // Re-capturing an identical local GIF must not make another file or
+        // displace a different saved item. New records have optional digests;
+        // no scan or eager migration of old images.
+        let digest=type == .gif ? SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined():nil
+        if let digest,let i=list.firstIndex(where:{$0.isGIF && $0.imageDigest==digest}),
+           let name=list[i].imageFilename,name.hasSuffix(".gif"),
+           UUID(uuidString:String(name.dropLast(4))) != nil {
+            let old=list[i],url=imageDir.appendingPathComponent(name)
+            // Filename is app-generated. Verify bytes instead of trusting
+            // stale metadata; if the local file was purged, restore the same
+            // explicit capture without losing its pin or folder.
+            let existing=try? Data(contentsOf:url,options:.mappedIfSafe)
+            if existing != data {
+                do {try data.write(to:url,options:[.atomic,.completeFileProtection])}
+                catch {return nil}
+            }
+            var refreshed=ClipboardSnippet(id:old.id,kind:.image,imageFilename:name,imageDigest:digest,pinned:old.pinned,createdAt:now())
+            refreshed.folder=old.folder
+            list.remove(at:i);list.insert(refreshed,at:0);trimAndPersist(&list)
+            return refreshed
+        }
         let name=UUID().uuidString+"."+ext
         do {try data.write(to:imageDir.appendingPathComponent(name),options:[.atomic,.completeFileProtection])}
         catch {return nil}
-        let item=ClipboardSnippet(kind:.image,imageFilename:name)
-        var list=loadSnippets()
+        let item=ClipboardSnippet(kind:.image,imageFilename:name,imageDigest:digest,createdAt:now())
         list.insert(item,at:0)
         trimAndPersist(&list)
         return item
@@ -182,16 +209,24 @@ public final class LocalClipboardStore {
     /// Manual capture or explicitly enabled foreground history.
     /// Returns captured item or nil if Full Access is OFF or pasteboard is empty.
     @discardableResult
-    public func captureSystemPasteboardOnTap(hasFullAccess: Bool) -> ClipboardSnippet? {
+    static func preferredCaptureType(_ available:Set<String>,allowGIF:Bool)->UTType? {
+        // A foreground auto-history capture cannot save a GIF (including a
+        // still representation advertised alongside it). GIF storage always
+        // requires an explicit capture action.
+        if !allowGIF && available.contains(UTType.gif.identifier){return nil}
+        let types:[UTType]=[.gif,.heic,.jpeg,.png,.webP]
+        return types.first(where:{available.contains($0.identifier)})
+    }
+    public func captureSystemPasteboardOnTap(hasFullAccess: Bool,allowGIF:Bool = true) -> ClipboardSnippet? {
         guard hasFullAccess else { return nil }
         let board=UIPasteboard.general
+        let available=Set(board.types)
+        if !allowGIF && available.contains(UTType.gif.identifier){return nil}
         // Ask only for an advertised encoded representation. Asking for
         // UIImage then jpegData can inflate a screenshot into multiple buffers.
-        if board.hasImages {
-            guard GBMemoryHeadroom() >= 12*1024*1024 else {return nil}
-            let available=Set(board.types)
-            let types:[UTType]=[.gif,.heic,.jpeg,.png,.webP]
-            guard let type=types.first(where:{available.contains($0.identifier)}),
+        if board.hasImages || available.contains(UTType.gif.identifier) {
+            guard GIFMediaValidation.hasHeadroom(12*1024*1024),
+                  let type=Self.preferredCaptureType(available,allowGIF:allowGIF),
                   let data=board.data(forPasteboardType:type.identifier) else {return nil}
             return saveEncodedImage(data)
         }

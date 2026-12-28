@@ -1,6 +1,7 @@
 import XCTest
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 @testable import GlassBoard
 
 private final class GIFMediaStub: URLProtocol {
@@ -15,6 +16,8 @@ private final class GIFMediaStub: URLProtocol {
         switch url.lastPathComponent {
         case "large": data=Data(repeating:0,count:4_000_001);headers["Content-Length"]="4000001"
         case "large-preview": data=Data(repeating:0,count:220_001);headers["Content-Length"]="220001"
+        case "chunked-preview": data=Data((0..<220_000).map{UInt8($0%251)});headers.removeValue(forKey:"Content-Length")
+        case "chunked-over-limit": data=Data(repeating:0,count:220_001);headers.removeValue(forKey:"Content-Length")
         case "wrong-version": data=Data("GIF8xx".utf8);headers["Content-Length"]=String(data.count)
         case "truncated": data=Data(Self.goodGIF.dropLast());headers["Content-Length"]=String(data.count)
         case "header-only": data=Data("GIF89a".utf8);headers["Content-Length"]=String(data.count)
@@ -55,11 +58,13 @@ final class GIFMediaGuards:XCTestCase {
         XCTAssertEqual(thumbnail,GIFMediaStub.goodGIF)
         let typed=try await service.gifThumbnailBytes(URL(string:"https://media.giphy.com/typed-image")!,access:true)
         XCTAssertEqual(typed,GIFMediaStub.goodGIF)
+        let chunked=try await service.gifThumbnailBytes(URL(string:"https://media.giphy.com/chunked-preview")!,access:true)
+        XCTAssertEqual(chunked,Data((0..<220_000).map{UInt8($0%251)}))
         for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large","https://media.giphy.com/wrong-magic","https://media.giphy.com/wrong-version","https://media.giphy.com/truncated","https://media.giphy.com/header-only","https://media.giphy.com/not-success"] {
             do {_=try await service.gifBytes(URL(string:invalid)!,access:true);XCTFail(invalid)}
             catch{XCTAssertEqual(error as? GeminiFixError,.invalidResponse,invalid)}
         }
-        for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large-preview","https://media.giphy.com/not-image","https://media.giphy.com/missing-type"] {
+        for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large-preview","https://media.giphy.com/not-image","https://media.giphy.com/missing-type","https://media.giphy.com/chunked-over-limit"] {
             do {_=try await service.gifThumbnailBytes(URL(string:invalid)!,access:true);XCTFail(invalid)}
             catch{XCTAssertEqual(error as? GeminiFixError,.invalidResponse,invalid)}
         }
@@ -123,6 +128,47 @@ final class GIFMediaGuards:XCTestCase {
         let saved=try XCTUnwrap(store.saveEncodedImage(valid))
         XCTAssertTrue(saved.imageFilename?.hasSuffix(".gif")==true)
         XCTAssertNotNil(store.thumbnail(saved))
+    }
+
+    @MainActor func testIdenticalGIFCapturePreservesLocalPinAndFolder()throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        var clock=Date(timeIntervalSince1970:100_000)
+        let store=LocalClipboardStore(defaults:defaults,now:{clock})
+        defer {store.loadSnippets().forEach {store.deleteItem(id:$0.id)}}
+        let bytes=GIFMediaStub.goodGIF
+        let first=try XCTUnwrap(store.saveEncodedImage(bytes))
+        XCTAssertEqual(first.imageDigest?.count,64)
+        XCTAssertTrue(first.isGIF)
+        store.move(first.id,to:"Personal")
+        store.togglePin(id:first.id)
+        clock=clock.addingTimeInterval(3600)
+        let second=try XCTUnwrap(store.saveEncodedImage(bytes))
+        XCTAssertEqual(first.id,second.id)
+        XCTAssertEqual(first.imageFilename,second.imageFilename)
+        XCTAssertEqual(first.imageDigest,second.imageDigest)
+        XCTAssertEqual(second.folder,"Personal")
+        XCTAssertTrue(second.pinned)
+        XCTAssertEqual(second.createdAt,clock)
+        XCTAssertEqual(store.loadSnippets().count,1)
+        XCTAssertNotNil(store.thumbnail(second))
+        // Older clipboard metadata remains readable without a digest key.
+        let legacy=ClipboardSnippet(kind:.image,imageFilename:UUID().uuidString+".gif")
+        let encoded=try JSONEncoder().encode(legacy)
+        var legacyJSON=try XCTUnwrap(JSONSerialization.jsonObject(with:encoded) as? [String:Any])
+        legacyJSON.removeValue(forKey:"imageDigest")
+        let decoded=try JSONDecoder().decode(ClipboardSnippet.self,from:JSONSerialization.data(withJSONObject:legacyJSON))
+        XCTAssertNil(decoded.imageDigest)
+        XCTAssertTrue(decoded.isGIF)
+        XCTAssertTrue(LocalClipboardStore.matches(second,"Pinned","gif"))
+    }
+    func testForegroundCaptureCannotSaveGIFOrItsStillRepresentation() {
+        let types:Set<String>=[UTType.gif.identifier,UTType.png.identifier,UTType.jpeg.identifier]
+        XCTAssertEqual(LocalClipboardStore.preferredCaptureType(types,allowGIF:true),UTType.gif)
+        XCTAssertNil(LocalClipboardStore.preferredCaptureType(types,allowGIF:false))
+        XCTAssertEqual(LocalClipboardStore.preferredCaptureType([UTType.png.identifier],allowGIF:false),UTType.png)
+        XCTAssertNil(LocalClipboardStore.preferredCaptureType([UTType.plainText.identifier],allowGIF:false))
     }
 
     @MainActor func testExplicitPagingAndAttributionAsset()throws {

@@ -76,6 +76,7 @@ struct KeyboardDrawerView: View {
     @State private var emojiQuery=""
     @State private var emojiSearching=false
     @State private var emojiLibrary:UnicodeEmojiLibrary?
+    @State private var savedGIFPinnedOnly=false
     @State private var emojiCounts = UserDefaults.standard.dictionary(forKey:"emojiCounts") as? [String:Int] ?? [:]
     private var frequent:[String] {
         Array(emojiCounts.keys.sorted{
@@ -177,7 +178,7 @@ struct KeyboardDrawerView: View {
                 } else if hasFullAccess {
                     Toggle(isOn:$autoSave) {
                         Text("Save new copies").font(.subheadline.bold())
-                        Text("While visible and on return • text and images. May include private items.").font(.caption2)
+                        Text("While visible and on return • text and still images. GIFs are manual. May include private items.").font(.caption2)
                     }.padding(.horizontal,12).onChange(of:autoSave){_,on in
                         if on {UserDefaults.standard.set(UIPasteboard.general.changeCount,forKey:"lastSeenCopy")}
                     }
@@ -414,23 +415,38 @@ struct KeyboardDrawerView: View {
             if hasFullAccess {
                 GIFSearch(access:hasFullAccess)
 
-                Text("Saved local GIFs").font(.caption.bold())
-                Text("Capture only GIFs you own or are authorised to store.").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Text("Saved local GIFs").font(.caption.bold())
+                    Spacer()
+                    Button(savedGIFPinnedOnly ? "Show all" : "Pinned only"){savedGIFPinnedOnly.toggle()}
+                        .accessibilityLabel(savedGIFPinnedOnly ? "Show all saved GIFs" : "Show pinned GIFs")
+                }
+                Text("Capture only GIFs you own or are authorised to store. Hold a saved tile to pin or remove it.").font(.caption2).foregroundStyle(.secondary)
                 Button("Capture GIF from clipboard") {
                     guard clipboard.captureGIFOnTap(hasFullAccess:hasFullAccess) != nil else {
                         onToast("No usable GIF, or keyboard memory is low"); return
                     }
                     snippets = clipboard.loadSnippets()
+                    savedGIFPinnedOnly=false
                 }
                 ScrollView(.horizontal) {
                     LazyHStack {
-                        ForEach(snippets.filter { $0.imageFilename?.hasSuffix(".gif") == true }) { item in
+                        ForEach(snippets.filter { $0.isGIF && (!savedGIFPinnedOnly || $0.pinned) }) { item in
                             Button {
                                 if clipboard.copyImageToPasteboard(item,hasFullAccess:hasFullAccess) {onToast("GIF copied — tap Paste")}
                                 else {onToast("Saved GIF unavailable or keyboard memory is low")}
                             } label: {
                                 LocalGIFPreviewTile(item:item,store:clipboard)
-                                    .frame(width:80,height:55).accessibilityLabel("Copy saved GIF")
+                                    .frame(width:80,height:55)
+                                    .overlay(alignment:.topTrailing){if item.pinned {Image(systemName:"pin.fill").padding(3)}}
+                                    .accessibilityLabel(item.pinned ? "Copy pinned GIF" : "Copy saved GIF")
+                            }.contextMenu {
+                                Button(item.pinned ? "Unpin GIF" : "Pin GIF") {
+                                    clipboard.togglePin(id:item.id);snippets=clipboard.loadSnippets()
+                                }
+                                Button("Remove saved GIF",role:.destructive) {
+                                    clipboard.deleteItem(id:item.id);snippets=clipboard.loadSnippets()
+                                }
                             }
                         }
                     }

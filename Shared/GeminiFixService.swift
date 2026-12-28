@@ -450,6 +450,10 @@ extension GeminiFixService {
     private func boundedGIFResponse(_ url:URL,limit:Int,thumbnail:Bool,search:Bool) async throws -> Data {
         do {
             let (stream,response)=try await session.bytes(from:url)
+            var completed=false
+            // The stream's own URLSession task must stop on rejected
+            // headers, an over-limit body, or a dismissed drawer.
+            defer {if !completed {stream.task.cancel()}}
             guard let http=response as? HTTPURLResponse else {throw GeminiFixError.invalidResponse}
             if search && http.statusCode==429 {throw GeminiFixError.quotaExceeded429}
             // URLResponse.mimeType may reflect content sniffing instead of the
@@ -459,13 +463,18 @@ extension GeminiFixService {
                 .trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
             guard http.statusCode==200,response.expectedContentLength<=Int64(limit),
                   !thumbnail || contentType?.hasPrefix("image/")==true else {throw GeminiFixError.invalidResponse}
-            var data=Data()
+            var data=Data(),chunk=[UInt8](),received=0
+            chunk.reserveCapacity(8192)
             if response.expectedContentLength>0 {data.reserveCapacity(Int(response.expectedContentLength))}
             for try await byte in stream {
-                if data.count>=limit {throw GeminiFixError.invalidResponse}
-                if (data.count & 4095) == 0 {try Task.checkCancellation()}
-                data.append(byte)
+                if received>=limit {throw GeminiFixError.invalidResponse}
+                if (received & 4095) == 0 {try Task.checkCancellation()}
+                chunk.append(byte);received+=1
+                if chunk.count==8192 {data.append(contentsOf:chunk);chunk.removeAll(keepingCapacity:true)}
             }
+            try Task.checkCancellation()
+            data.append(contentsOf:chunk)
+            completed=true
             return data
         } catch let err as URLError {
             if err.code == .notConnectedToInternet || err.code == .networkConnectionLost {throw GeminiFixError.noNetwork}

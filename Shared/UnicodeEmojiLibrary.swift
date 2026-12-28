@@ -56,28 +56,70 @@ final class UnicodeEmojiLibrary: Sendable {
     private let searchRows:[SearchRow]
     // Sparse postings store base row IDs only; variants are searched by the
     // explicit skin-tone path. Every posting is in original catalogue order.
-    private let postings:[UInt32:[UInt16]]
+    private struct Posting:Sendable {
+        let key:UInt32
+        let start:UInt32
+        let end:UInt32
+    }
+    private struct PackedPostings:Sendable {
+        let headers:[Posting]
+        let ids:[UInt16]
+        init(sorted:[UInt64]) {
+            var h=[Posting](),v=[UInt16]()
+            h.reserveCapacity(min(4096,sorted.count))
+            v.reserveCapacity(sorted.count)
+            var active:UInt32?,start=0
+            for packed in sorted {
+                let key=UInt32(packed>>16)
+                if active != key {
+                    if let prior=active {
+                        h.append(Posting(key:prior,start:UInt32(start),end:UInt32(v.count)))
+                    }
+                    active=key;start=v.count
+                }
+                v.append(UInt16(truncatingIfNeeded:packed))
+            }
+            if let key=active {h.append(Posting(key:key,start:UInt32(start),end:UInt32(v.count)))}
+            headers=h;ids=v
+        }
+        func range(for key:UInt32)->Range<Int>? {
+            var lo=0,hi=headers.count
+            while lo<hi {
+                let mid=lo+(hi-lo)/2
+                if headers[mid].key<key {lo=mid+1}
+                else {hi=mid}
+            }
+            guard lo<headers.count,headers[lo].key==key else{return nil}
+            let posting=headers[lo]
+            return Int(posting.start)..<Int(posting.end)
+        }
+    }
+    private let postings:PackedPostings
     private let joinedPhrases:[String:[UInt16]]
     private let vocabulary:Set<String>
     private struct SearchWord:Sendable {
         let value:String
-        let bytes:[UInt8]
+        let start:UInt32
+        let length:UInt8
     }
     private let fuzzyWords:[SearchWord]
+    private let fuzzyBytes:[UInt8]
+    // Offsets into words grouped by byte length, plus a sentinel.
+    private let fuzzyStarts:[Int]
     /// Owned by the visible emoji drawer, not retained by the extension.
     /// Loading and index construction are performed off the main thread.
-    convenience init(version:Int = UnicodeEmojiLibrary.supportedVersion) {
+    convenience init(version:Int = UnicodeEmojiLibrary.supportedVersion,indexPairLimit:Int = 200_000) {
         // Synchronous construction is used by deterministic catalogue tests.
         // The interactive drawer uses the cancellable factory below.
-        self.init(catalog:Self.loadCatalog(),version:version,shouldCancel:{false})!
+        self.init(catalog:Self.loadCatalog(),version:version,indexPairLimit:indexPairLimit,shouldCancel:{false})!
     }
     static func loadForDrawer(version:Int = UnicodeEmojiLibrary.supportedVersion,
                               shouldCancel:@Sendable ()->Bool)->UnicodeEmojiLibrary? {
         guard !shouldCancel() else{return nil}
         let catalog=Self.loadCatalog()
-        return UnicodeEmojiLibrary(catalog:catalog,version:version,shouldCancel:shouldCancel)
+        return UnicodeEmojiLibrary(catalog:catalog,version:version,indexPairLimit:200_000,shouldCancel:shouldCancel)
     }
-    private init?(catalog:Catalog,version:Int,shouldCancel:@Sendable ()->Bool) {
+    private init?(catalog:Catalog,version:Int,indexPairLimit:Int,shouldCancel:@Sendable ()->Bool) {
         // JSONDecoder cannot be interrupted midway through its synchronous
         // decode. A canceled drawer skips the subsequent index work and does
         // not publish/retain a partial catalogue.
@@ -100,7 +142,12 @@ final class UnicodeEmojiLibrary: Sendable {
         guard !shouldCancel() else{return nil}
         let baseSet=Set(base.map(\.e))
         var index=[SearchRow]();index.reserveCapacity(available.count)
-        var tri=[UInt32:[UInt16]](),joined=[String:[UInt16]](),words=Set<String>()
+        var pairs=[UInt64](),joined=[String:[UInt16]](),words=Set<String>()
+        // Bound the temporary sorted pairs even if the resource is unusually
+        // dense. An empty index uses the exact linear path, never loses results.
+        let maxPairs=max(0,min(indexPairLimit,200_000))
+        var canIndex=maxPairs>0
+        pairs.reserveCapacity(min(maxPairs,48_000))
         for (offset,entry) in available.enumerated(){
             if offset % 64 == 0 && shouldCancel(){return nil}
             let isBase=baseSet.contains(entry.e)
@@ -109,7 +156,14 @@ final class UnicodeEmojiLibrary: Sendable {
             let haystack=Self.normalize(entry.n+" "+entry.k+" "+aliases.joined(separator:" "))
             index.append(SearchRow(emoji:entry.e,haystack:haystack,base:isBase,name:name,aliases:aliases))
             if isBase,let rowID=UInt16(exactly:offset) {
-                for key in Self.trigrams(haystack){tri[key,default:[]].append(rowID)}
+                if canIndex {
+                    let keys=Self.trigrams(haystack)
+                    if keys.count>maxPairs-pairs.count {
+                        canIndex=false;pairs.removeAll(keepingCapacity:false)
+                    } else {
+                        for key in keys {pairs.append(UInt64(key)<<16 | UInt64(rowID))}
+                    }
+                }
                 words.formUnion(haystack.split(separator:" ").map(String.init))
                 let phrases=Set([name]+entry.k.split(separator:"|").map{Self.normalize(String($0))}+aliases)
                 var keys=Set<String>()
@@ -121,12 +175,32 @@ final class UnicodeEmojiLibrary: Sendable {
             }
         }
         guard !shouldCancel() else{return nil}
-        searchRows=index;postings=tri;joinedPhrases=joined;vocabulary=words
-        fuzzyWords=words.sorted().compactMap { word in
-            let bytes=Array(word.utf8)
-            guard (3...21).contains(bytes.count),bytes.allSatisfy(Self.isASCIIWord) else{return nil}
-            return SearchWord(value:word,bytes:bytes)
+        pairs.sort()
+        guard !shouldCancel() else{return nil}
+        searchRows=index;postings=PackedPostings(sorted:pairs);joinedPhrases=joined;vocabulary=words
+        pairs.removeAll(keepingCapacity:false)
+        guard !shouldCancel() else{return nil}
+        // A single byte slab replaces thousands of per-word heap allocations.
+        var compact=[SearchWord](),bytes=[UInt8](),starts=[Int]()
+        compact.reserveCapacity(words.count)
+        var buckets=Array(repeating:[String](),count:22)
+        for (i,word) in words.enumerated() {
+            if i % 64 == 0 && shouldCancel(){return nil}
+            let utf8=word.utf8
+            guard (3...21).contains(utf8.count),utf8.allSatisfy(Self.isASCIIWord) else{continue}
+            buckets[utf8.count].append(word)
         }
+        for length in buckets.indices {
+            guard !shouldCancel() else{return nil}
+            starts.append(compact.count)
+            for word in buckets[length].sorted() {
+                guard let start=UInt32(exactly:bytes.count),let n=UInt8(exactly:length) else{continue}
+                compact.append(SearchWord(value:word,start:start,length:n))
+                bytes.append(contentsOf:word.utf8)
+            }
+        }
+        starts.append(compact.count)
+        fuzzyWords=compact;fuzzyBytes=bytes;fuzzyStarts=starts
         guard !shouldCancel() else{return nil}
     }
     func available(upTo version:Int)->[Entry] {full.entries.filter{$0.v<=version}}
@@ -226,15 +300,14 @@ final class UnicodeEmojiLibrary: Sendable {
         let tokens=q.split(separator:" ").map(String.init)
         guard !tokens.isEmpty else{return []}
         let explicitVariant=tokens.contains("skin") || tokens.contains("tone")
-        var shortlist:[UInt16]?
-        if useIndex && !explicitVariant && !postings.isEmpty {
+        var shortlist:Range<Int>?
+        if useIndex && !explicitVariant && !postings.headers.isEmpty {
             for token in tokens {
                 for key in Self.trigrams(token) {
-                    let rows=postings[key] ?? []
+                    guard let rows=postings.range(for:key) else{return []}
                     if let current=shortlist {
                         if rows.count<current.count {shortlist=rows}
                     } else {shortlist=rows}
-                    if shortlist?.isEmpty == true {return []}
                 }
             }
         }
@@ -246,30 +319,43 @@ final class UnicodeEmojiLibrary: Sendable {
             else if row.name.hasPrefix(q) || row.aliases.contains(where:{$0.hasPrefix(q)}) {prefix.append(row.emoji)}
             else {other.append(row.emoji)}
         }
-        if let shortlist {for i in shortlist {visit(searchRows[Int(i)])}}
+        if let shortlist {for i in shortlist {visit(searchRows[Int(postings.ids[i])])}}
         else {for row in searchRows {visit(row)}}
         return exact+prefix+other
     }
     // A single insertion, omission, substitution, or adjacent swap. Only
     // used for explicit emoji-picker fallback, never keyboard autocorrection.
-    private static func editKind(_ a:[UInt8],_ b:[UInt8])->Int? {
-        let n=a.count,m=b.count
-        guard abs(n-m)<=1,a != b else{return nil}
+    private static func editKind(_ a:[UInt8],_ b:ArraySlice<UInt8>)->Int? {
+        let n=a.count,m=b.count,start=b.startIndex
+        guard abs(n-m)<=1 else{return nil}
         if n==m {
             var first:Int?,second:Int?
-            for i in 0..<n where a[i] != b[i] {
+            for i in 0..<n where a[i] != b[start+i] {
                 if first==nil {first=i}
                 else if second==nil {second=i}
                 else{return nil}
             }
             guard let i=first else{return nil}
-            if let j=second {return j==i+1 && a[i]==b[j] && a[j]==b[i] ? 0:nil}
+            if let j=second {return j==i+1 && a[i]==b[start+j] && a[j]==b[start+i] ? 0:nil}
             return 2
         }
-        let longer=n>m ? a:b,shorter=n>m ? b:a
+        // Compare the common prefix, skip the one extra byte in the longer
+        // word, then compare the suffix. Slice indices are not zero-based.
+        let common=min(n,m)
         var i=0
-        while i<shorter.count && longer[i]==shorter[i] {i+=1}
-        return longer[(i+1)...].elementsEqual(shorter[i...]) ? 1:nil
+        while i<common && a[i]==b[start+i] {i+=1}
+        if n>m {
+            return a[(i+1)...].elementsEqual(b[(start+i)...]) ? 1:nil
+        }
+        return b[(start+i+1)...].elementsEqual(a[i...]) ? 1:nil
+    }
+    /// Count packed payload only; excludes array capacity and process RSS.
+    func packedSearchMetrics()->(keys:Int,rows:Int,wordCount:Int,payloadBytes:Int) {
+        let words=fuzzyWords.count
+        let postingsBytes=postings.headers.count*MemoryLayout<Posting>.stride + postings.ids.count*MemoryLayout<UInt16>.stride
+        let fuzzyWordBytes=words*MemoryLayout<SearchWord>.stride + fuzzyBytes.count + fuzzyStarts.count*MemoryLayout<Int>.stride
+        let bytes=postingsBytes + fuzzyWordBytes
+        return (postings.headers.count,postings.ids.count,words,bytes)
     }
     private static func squashRuns(_ value:String,keep:Int)->String {
         var output="",previous:Character?,run=0
@@ -321,9 +407,11 @@ final class UnicodeEmojiLibrary: Sendable {
         guard (4...20).contains(word.count),word.allSatisfy(Self.isASCIIWord) else{return []}
         struct Offer {let kind:Int;let initialMismatch:Int;let word:String}
         var offers=[Offer]()
-        for proposal in fuzzyWords {
-            guard let kind=Self.editKind(word,proposal.bytes) else{continue}
-            offers.append(Offer(kind:kind,initialMismatch:word.first==proposal.bytes.first ? 0:1,word:proposal.value))
+        let first=fuzzyStarts[word.count-1],last=fuzzyStarts[word.count+2]
+        for proposal in fuzzyWords[first..<last] {
+            let start=Int(proposal.start),end=start+Int(proposal.length)
+            guard let kind=Self.editKind(word,fuzzyBytes[start..<end]) else{continue}
+            offers.append(Offer(kind:kind,initialMismatch:word.first==fuzzyBytes[start] ? 0:1,word:proposal.value))
         }
         offers.sort {a,b in
             if a.kind != b.kind {return a.kind<b.kind}

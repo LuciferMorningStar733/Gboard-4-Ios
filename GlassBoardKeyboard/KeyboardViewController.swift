@@ -382,7 +382,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let id=board.changeCount
         guard id != UserDefaults.standard.integer(forKey:"lastSeenCopy") else {return}
         UserDefaults.standard.set(id,forKey:"lastSeenCopy")
-        if clipboard.captureSystemPasteboardOnTap(hasFullAccess:true) != nil {
+        if clipboard.captureSystemPasteboardOnTap(hasFullAccess:true,allowGIF:false) != nil {
             NotificationCenter.default.post(name:.init("gbHistoryUpdated"),object:nil)
         }
     }
