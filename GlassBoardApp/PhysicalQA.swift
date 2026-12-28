@@ -49,6 +49,7 @@ enum PhysicalQA {
                 invalid=true
             }
         }
+        mutating func interrupt(){invalid=true}
         func result(_ text:String)->Outcome? {
             guard armed,boundary,!invalid,text.hasSuffix(" "),text.count<=40 else{return nil}
             let body=text.dropLast()
@@ -137,6 +138,7 @@ enum PhysicalQA {
 }
 
 struct PhysicalQAView:View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var keyboardLabel="Synapse"
     @State private var mode="Tap"
     @State private var calibrationIndex=0
@@ -215,14 +217,24 @@ struct PhysicalQAView:View {
                 Button("Reset this session",role:.destructive){resetAll()}
             }
         }.navigationTitle("Typing practice")
-            .onDisappear{
-                pending?.cancel();pending=nil;calibrationGeneration=UUID()
-                if calibrationTrial.boundary && !calibrationLocked {
-                    calibrationLocked=true;invalidControls+=1
-                    calibrationStatus="Control interrupted before its final boundary was verified. Retry."
-                    refreshReport()
-                }
+            .onChange(of:scenePhase){_,phase in
+                if phase != .active {interruptUnfinishedPractice()}
             }
+            .onDisappear{interruptUnfinishedPractice()}
+    }
+    private func interruptUnfinishedPractice(){
+        pending?.cancel();pending=nil;calibrationGeneration=UUID()
+        if !calibrationLocked,!calibrationRecorded,
+           calibrationTrial.armed || calibrationTrial.boundary || !calibrationText.isEmpty {
+            calibrationTrial.interrupt()
+            calibrationLocked=true;invalidControls+=1
+            calibrationStatus="Control interrupted. Retry with the same keyboard and language."
+        }
+        if !practiceLocked,!practiceRecorded,practiceStarted != nil {
+            practiceLocked=true;practiceInvalid+=1
+            practiceStatus="Practice interrupted. Retry the prompt."
+        }
+        copied=false;refreshReport()
     }
     private var calibrationSection:some View {
         Section("1. Correction controls") {

@@ -2705,7 +2705,76 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
 
 struct GBEngineHandle {
     glassboard::Engine impl;
+    // A native allocation/other exception must not unwind across the Swift
+    // C ABI. If a mutation failed halfway, its maps may disagree. Permanently
+    // retire this instance; the Swift caller can continue literal typing.
+    std::atomic<bool> failed{false};
 };
+
+namespace {
+template<class Operation>
+void bridge_mutate(GBEngineHandle* h, Operation&& op) noexcept {
+    if(!h || h->failed.load(std::memory_order_acquire))return;
+    try { op(h->impl); }
+    catch(...) { h->failed.store(true,std::memory_order_release); }
+}
+template<class Operation>
+size_t bridge_read(GBEngineHandle* h, Operation&& op) noexcept {
+    if(!h || h->failed.load(std::memory_order_acquire))return 0;
+    try {
+        const auto count=op(h->impl);
+        return h->failed.load(std::memory_order_acquire)?0:count;
+    } catch(...) {
+        h->failed.store(true,std::memory_order_release);
+        return 0;
+    }
+}
+// Swift converts the fixed C buffer into a String and may offer it for
+// insertion. Never emit a partial word or a partial UTF-8 code point.
+bool bridge_utf8(std::string_view s) noexcept {
+    for(size_t i=0;i<s.size();) {
+        const unsigned c=static_cast<unsigned char>(s[i++]);
+        if(c==0)return false;
+        if(c<0x80)continue;
+        unsigned n=0,firstMin=0x80,firstMax=0xbf;
+        if(c>=0xc2 && c<=0xdf)n=1;
+        else if(c>=0xe0 && c<=0xef){n=2;if(c==0xe0)firstMin=0xa0;if(c==0xed)firstMax=0x9f;}
+        else if(c>=0xf0 && c<=0xf4){n=3;if(c==0xf0)firstMin=0x90;if(c==0xf4)firstMax=0x8f;}
+        else return false;
+        if(n>s.size()-i)return false;
+        for(unsigned j=0;j<n;++j){
+            const unsigned b=static_cast<unsigned char>(s[i++]);
+            if(b<(j==0?firstMin:0x80) || b>(j==0?firstMax:0xbf))return false;
+        }
+    }
+    return true;
+}
+bool bridge_text(const char* p, size_t limit=4096) noexcept {
+    if(!p)return false;
+    for(size_t i=0;i<=limit;++i)if(p[i]=='\0')return bridge_utf8(std::string_view(p,i));
+    return false;
+}
+size_t bridge_export(const std::vector<glassboard::Candidate>& res,GBCandidate* out,size_t max_out,bool allowAuto) noexcept {
+    const size_t n=std::min(res.size(),max_out);
+    // Validate the whole ranked prefix before writing anything. Dropping just
+    // the first item could promote a lower-ranked automatic correction.
+    for(size_t i=0;i<n;++i){
+        const auto& x=res[i];
+        if(x.word.empty() || x.word.size()>=sizeof(out[i].word) ||
+           !std::isfinite(x.score) || !bridge_utf8(x.word))return 0;
+    }
+    for(size_t i=0;i<n;++i){
+        const auto& x=res[i];
+        std::memset(out[i].word,0,sizeof(out[i].word));
+        std::memcpy(out[i].word,x.word.data(),x.word.size());
+        out[i].word[x.word.size()]='\0';
+        out[i].score=x.score;
+        out[i].auto_apply=allowAuto && x.auto_apply;
+    }
+    return n;
+}
+bool bridge_output(GBCandidate* out,size_t count) noexcept { return out && count>=1 && count<=64; }
+}
 
 extern "C" {
 GBEngineHandle* gb_engine_create(const char* lexicon_tsv_path) {
@@ -2721,100 +2790,93 @@ GBEngineHandle* gb_engine_create(const char* lexicon_tsv_path) {
 }
 void gb_engine_destroy(GBEngineHandle* engine) { delete engine; }
 void gb_engine_set_flags(GBEngineHandle* engine, bool autocorrect, bool swipe, bool learning) {
-    if (engine) engine->impl.set_flags(autocorrect, swipe, learning);
+    bridge_mutate(engine,[&](auto& e){e.set_flags(autocorrect,swipe,learning);});
 }
 void gb_engine_set_mixed_swipe(GBEngineHandle* engine, bool enabled) {
-    if(engine)engine->impl.set_mixed_swipe(enabled);
+    bridge_mutate(engine,[&](auto& e){e.set_mixed_swipe(enabled);});
 }
 void gb_engine_add_personal_word(GBEngineHandle* engine, const char* word, bool pinned) {
-    if (engine && word) engine->impl.add_personal_word(word, pinned);
+    if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.add_personal_word(word,pinned);});
 }
 void gb_engine_add_seed_word(GBEngineHandle* engine, const char* word, bool independentCorrection) {
-    if(engine && word)engine->impl.add_seed_word(word,independentCorrection);
+    if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.add_seed_word(word,independentCorrection);});
 }
-
 void gb_engine_remove_personal_word(GBEngineHandle* engine, const char* word) {
-    if (engine && word) engine->impl.remove_personal_word(word);
+    if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.remove_personal_word(word);});
 }
 void gb_engine_clear_personal_words(GBEngineHandle* engine) {
-    if (engine) engine->impl.clear_personal_words();
+    bridge_mutate(engine,[](auto& e){e.clear_personal_words();});
 }
 void gb_engine_record_rejection(GBEngineHandle* engine, const char* typed, const char* rejected_correction) {
-    if (engine && typed && rejected_correction) engine->impl.record_rejection(typed, rejected_correction);
+    if(bridge_text(typed)&&bridge_text(rejected_correction))
+        bridge_mutate(engine,[&](auto& e){e.record_rejection(typed,rejected_correction);});
 }
 void gb_engine_record_acceptance(GBEngineHandle* engine, const char* word) {
-    if (engine && word) engine->impl.record_acceptance(word);
+    if(bridge_text(word))bridge_mutate(engine,[&](auto& e){e.record_acceptance(word);});
 }
 size_t gb_engine_suggest(GBEngineHandle* engine, const char* current_token, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
-    if (!engine || !current_token || !out_candidates || max_out == 0) return 0;
     return gb_engine_suggest_taps(engine,current_token,prev_word,nullptr,0,out_candidates,max_out);
 }
 size_t gb_engine_suggest_taps(GBEngineHandle* engine,const char* current_token,const char* prev_word,
                               const GBPoint* points,size_t count,GBCandidate* out_candidates,size_t max_out) {
-    if (!engine || !current_token || !out_candidates || max_out==0) return 0;
-    std::vector<glassboard::Point2D> taps;
-    if(points && count<=28) for(size_t i=0;i<count;++i) taps.push_back({points[i].x,points[i].y});
-    auto res=engine->impl.suggest(current_token,prev_word ? prev_word : "",max_out,taps);
-    size_t n = std::min(res.size(), max_out);
-    for (size_t i = 0; i < n; ++i) {
-        std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
-        out_candidates[i].word[sizeof(out_candidates[i].word) - 1] = '\0';
-        out_candidates[i].score = res[i].score;
-        // The runtime may fall back to just 29 builtin entries on a
-        // missing or corrupt mapping. This is not enough evidence to
-        // rewrite user text; retain suggestions for explicit choices.
-        out_candidates[i].auto_apply = engine->impl.mapped_index() && res[i].auto_apply;
-    }
-    return n;
+    if(!engine || !bridge_output(out_candidates,max_out) || !bridge_text(current_token) || (prev_word&&!bridge_text(prev_word)))return 0;
+    return bridge_read(engine,[&](auto& e){
+        std::vector<glassboard::Point2D> taps;
+        if(points && count<=28)for(size_t i=0;i<count;++i)taps.push_back({points[i].x,points[i].y});
+        auto res=e.suggest(current_token,prev_word?prev_word:"",max_out,taps);
+        // Missing/corrupt mapped index cannot authorize silent rewriting.
+        return bridge_export(res,out_candidates,max_out,e.mapped_index());
+    });
 }
 size_t gb_engine_boundary_candidate(GBEngineHandle* engine,const char* token,const char* prev_word,
                                     const GBPoint* points,size_t count,GBCandidate* out) {
-    if(!engine || !token || !out)return 0;
-    std::vector<glassboard::Point2D> taps;
-    if(points && count<=28)for(size_t i=0;i<count;++i)taps.push_back({points[i].x,points[i].y});
-    auto r=engine->impl.boundary_candidate(token,prev_word?prev_word:"",taps);
-    if(r.empty())return 0;
-    std::strncpy(out->word,r.front().word.c_str(),sizeof(out->word)-1);
-    out->word[sizeof(out->word)-1]='\0';
-    out->score=r.front().score;
-    out->auto_apply=true;
-    return 1;
+    if(!engine || !out || !bridge_text(token) || (prev_word&&!bridge_text(prev_word)))return 0;
+    return bridge_read(engine,[&](auto& e){
+        std::vector<glassboard::Point2D> taps;
+        if(points && count<=28)for(size_t i=0;i<count;++i)taps.push_back({points[i].x,points[i].y});
+        return bridge_export(e.boundary_candidate(token,prev_word?prev_word:"",taps),out,1,true);
+    });
 }
 size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
     return gb_engine_decode_timed(engine,points,point_count,duration_ms,nullptr,0,prev_word,out_candidates,max_out);
 }
 float gb_pair_confidence(const char* phrase){
-    if(!phrase)return 0.f;
-    return std::max(instinct::confidence(phrase), glassboard::prior(prior1,phrase));
+    if(!bridge_text(phrase))return 0.f;
+    try { return std::max(instinct::confidence(phrase), glassboard::prior(prior1,phrase)); }
+    catch(...) { return 0.f; }
 }
 unsigned gb_last_route(void){return glassboard::routeFlags;}
-void gb_engine_trim_memory(GBEngineHandle* engine){if(engine)engine->impl.trim_memory();}
+void gb_engine_trim_memory(GBEngineHandle* engine){bridge_mutate(engine,[](auto& e){e.trim_memory();});}
 size_t gb_engine_decode_timed(GBEngineHandle* engine,const GBPoint* points,size_t point_count,double duration_ms,
         const double* times,float aspect,const char* prev_word,GBCandidate* out_candidates,size_t max_out){
-    if (!engine || !points || point_count == 0 || point_count > 2048 || !out_candidates || max_out == 0) return 0;
-    std::vector<glassboard::Point2D> pts;
-    pts.reserve(point_count);
-    for (size_t i = 0; i < point_count; ++i) pts.push_back({points[i].x, points[i].y});
-    auto res = engine->impl.decode_swipe(pts, duration_ms, prev_word ? prev_word : "", max_out,times,aspect);
-    size_t n = std::min(res.size(), max_out);
-    for (size_t i = 0; i < n; ++i) {
-        std::strncpy(out_candidates[i].word, res[i].word.c_str(), sizeof(out_candidates[i].word) - 1);
-        out_candidates[i].word[sizeof(out_candidates[i].word) - 1] = '\0';
-        out_candidates[i].score = res[i].score;
-        out_candidates[i].auto_apply = res[i].auto_apply;
-    }
-    return n;
+    glassboard::routeFlags=0;
+    if(!engine || !points || point_count==0 || point_count>2048 ||
+        !bridge_output(out_candidates,max_out) || (prev_word&&!bridge_text(prev_word)))return 0;
+    return bridge_read(engine,[&](auto& e){
+        std::vector<glassboard::Point2D> pts;
+        pts.reserve(point_count);
+        for(size_t i=0;i<point_count;++i)pts.push_back({points[i].x,points[i].y});
+        return bridge_export(e.decode_swipe(pts,duration_ms,prev_word?prev_word:"",max_out,times,aspect),out_candidates,max_out,true);
+    });
 }
 bool gb_engine_is_attested_literal(const char* token) {
-    if (!token) return false;
-    const auto lower=glassboard::Engine::to_lower_ascii(token);
-    return attested_literals::contains(lower) || curated_literals::contains(lower) || dialect_literals::contains(lower);
+    if(!token)return false;
+    if(!bridge_text(token))return true;
+    try {
+        const auto lower=glassboard::Engine::to_lower_ascii(token);
+        return attested_literals::contains(lower) || curated_literals::contains(lower) || dialect_literals::contains(lower);
+    } catch(...) { return true; }
 }
 bool gb_engine_shell_literal_context(const char* before) {
-    return before && glassboard::Engine::shell_literal_context(before);
+    if(!before)return false;
+    if(!bridge_text(before))return true;
+    try { return glassboard::Engine::shell_literal_context(before); }
+    catch(...) { return true; }
 }
 bool gb_engine_is_protected_token(const char* token) {
-    return token ? glassboard::Engine::is_protected_token(token) : true;
+    if(!bridge_text(token))return true;
+    try { return glassboard::Engine::is_protected_token(token); }
+    catch(...) { return true; }
 }
 }
 
@@ -2831,7 +2893,7 @@ extern "C" void gb_engine_set_centers(GBEngineHandle* engine,const GBPoint* poin
     if(!engine || !points || count!=26) return;
     std::array<glassboard::Point2D,26> centers;
     for(size_t i=0;i<26;++i) centers[i]={points[i].x,points[i].y};
-    engine->impl.set_centers(centers);
+    bridge_mutate(engine,[&](auto& e){e.set_centers(centers);});
 }
 
 

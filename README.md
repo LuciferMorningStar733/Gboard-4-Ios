@@ -215,3 +215,9 @@ Use non-animated candidate titles during rapid typing. Limit learned offsets to 
 
 ### Synapse Beta 60 (2.0.59 / build 60) — corrected practice fixture build
 - Beta 59 was withheld after the iPhoneOS compiler rejected an unescaped quote in a synthetic technical prompt. Use the original intended simple quoted code example with single quotes, preserving the exact practice protocol, native swipe hardening, tests and model resources; no native changes. Re-run the standard native, device and hosted gates before release.
+
+
+### Synapse Beta 61 (2.0.60 / build 61) — native/host boundary resilience
+- The 64-byte C ABI word buffer previously silently truncated a literal larger than 63 UTF-8 bytes; with some short multibyte strings it even split a code point. Validate every result in the returned ranked prefix before writing, never promote a lower-ranked automatic correction after dropping a malformed candidate, and decline invalid/oversized requests. Swift refuses embedded NUL before C conversion, retaining literal input rather than interpreting only the prefix.
+- Exceptions cannot unwind across native calls into Swift. An operation encountering an exception permanently retires its engine instance (including partially changed personal state) so normal literal keyboard input can continue without native suggestions. Do not claim this handles OS jetsam or guarantees physical iPhone memory; existing host-side reviewed corrections are separate.
+- Open copy/calibration practice invalidates unfinished attempts on interruption or scene inactivity; previously scored aggregates remain available. Added native allocation injection and UTF-8 bounds tests, hosted bridge and interruption tests. Exact 64,020-row native C ABI control replay (including 5,098 clean controls) compares ranked prefix, word, auto flags and IEEE scores; no candidate or typing model changed.

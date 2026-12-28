@@ -85,4 +85,20 @@ final class PhysicalQATests:XCTestCase {
         XCTAssertTrue(serialized.contains("characterEdits"))
         XCTAssertEqual(Set(PhysicalQA.prompts.map(\.id)).count,PhysicalQA.prompts.count)
     }
+    func testUnfinishedCalibrationCannotScoreAfterInterruption(){
+        let control=PhysicalQA.controls[0]
+        var trial=PhysicalQA.Trial(control:control)
+        trial.observe(control.raw)
+        XCTAssertTrue(trial.armed)
+        trial.interrupt()
+        trial.observe(control.target+" ")
+        XCTAssertTrue(trial.invalid)
+        XCTAssertNil(trial.result(control.target+" "))
+        var delayed=PhysicalQA.Trial(control:control)
+        delayed.observe(control.raw)
+        delayed.observe(control.target+" ")
+        XCTAssertNotNil(delayed.result(control.target+" "))
+        delayed.interrupt()
+        XCTAssertNil(delayed.result(control.target+" "))
+    }
 }

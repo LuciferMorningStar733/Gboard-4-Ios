@@ -39,8 +39,13 @@ public final class OfflineEngineWrapper {
     // read the engine concurrently with a gesture, but never with a mutation.
     // A pending profile or layout change invalidates any previous ranking.
     private let mutationGate = NSLock()
+    // Embedded NUL would turn a Swift string into a different C string.
+    // Keep the raw host text, and do not rank/train on a truncated prefix.
+    private static func bridgeSafe(_ text:String)->Bool {
+        text.utf8.count<=4096 && !text.utf8.contains(0)
+    }
     func boundaryCandidate(token:String,previous:String,points:[CGPoint]=[]) -> SuggestionItem? {
-        guard !token.isEmpty, token.utf8.count<=28,
+        guard !token.isEmpty, token.utf8.count<=28,Self.bridgeSafe(token),Self.bridgeSafe(previous),
               preparation.wait(timeout:.now()) == .success else {return nil}
         revisionLock.lock()
         latest &+= 1
@@ -122,10 +127,11 @@ public final class OfflineEngineWrapper {
                 for word in MixedWords.words {gb_engine_add_seed_word(h,word,MixedWords.ordinarySeeds.contains(word))}
             }
             for (word,n) in profile.words where n >= 3 || profile.pins.contains(word) {
+                guard Self.bridgeSafe(word) else {continue}
                 gb_engine_add_personal_word(h,word,profile.pins.contains(word))
                 for _ in 0..<min(4,max(1,n-2)) { gb_engine_record_acceptance(h,word) }
             }
-            for (word,change) in profile.rejected { gb_engine_record_rejection(h,word,change) }
+            for (word,change) in profile.rejected where Self.bridgeSafe(word) && Self.bridgeSafe(change) { gb_engine_record_rejection(h,word,change) }
             gb_engine_set_flags(h,profile.correct,profile.swipe,profile.learn)
         }
     }
@@ -141,6 +147,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func addPersonalWord(_ word: String, pinned: Bool = false) {
+        guard Self.bridgeSafe(word) else{return}
         invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
@@ -151,6 +158,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func removePersonalWord(_ word: String) {
+        guard Self.bridgeSafe(word) else{return}
         invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
@@ -171,6 +179,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func recordRejection(typed: String, rejectedCorrection: String) {
+        guard Self.bridgeSafe(typed),Self.bridgeSafe(rejectedCorrection) else{return}
         invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
@@ -181,6 +190,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func recordAcceptance(_ word: String) {
+        guard Self.bridgeSafe(word) else{return}
         invalidateRanking()
         queue.async(group:preparation) { [weak self] in
             guard let self, let h = self.handle else { return }
@@ -191,7 +201,7 @@ public final class OfflineEngineWrapper {
     }
 
     public func isProtectedToken(_ token: String) -> Bool {
-        gb_engine_is_protected_token(token)
+        !Self.bridgeSafe(token) || gb_engine_is_protected_token(token)
     }
 
     public func suggestSync(token: String, prevWord: String = "", maxOut: Int = 3, points:[CGPoint]=[]) -> [SuggestionItem] {
@@ -199,7 +209,7 @@ public final class OfflineEngineWrapper {
     }
 
     private func rankReadOnly(token:String, prevWord:String, maxOut:Int, points:[CGPoint]=[]) -> [SuggestionItem] {
-            guard (1...64).contains(maxOut), let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
+            guard (1...64).contains(maxOut), Self.bridgeSafe(token),Self.bridgeSafe(prevWord),let h = handle, !token.isEmpty || !prevWord.isEmpty else { return [] }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let samples = points.map { GBPoint(x:Float($0.x),y:Float($0.y)) }
             let count = samples.withUnsafeBufferPointer { ptr in
@@ -267,7 +277,7 @@ public final class OfflineEngineWrapper {
 
     public func decodeSwipeSync(points: [CGPoint], durationMs: Double, prevWord: String = "", maxOut: Int = 3, times:[Double]=[], aspect:Float=0, route:((UInt32)->Void)?=nil) -> [SuggestionItem] {
         queue.sync {
-            guard (1...64).contains(maxOut), (3...2048).contains(points.count), let h = handle else { return [] }
+            guard (1...64).contains(maxOut), (3...2048).contains(points.count), Self.bridgeSafe(prevWord),let h = handle else { return [] }
             let gbPts = points.map { GBPoint(x: Float($0.x), y: Float($0.y)) }
             var buffer = Array(repeating: GBCandidate(), count: maxOut)
             let count = gbPts.withUnsafeBufferPointer { ptr in
