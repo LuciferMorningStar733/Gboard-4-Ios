@@ -20,6 +20,7 @@
 #include "TechnicalRecovery.hpp"
 #include "AbsentLexicalRecovery.hpp"
 #include "MotorConfidence.hpp"
+#include "LengthNative.hpp"
 #include "SwipeModel.hpp"
 #include "Conversation.hpp"
 #include "Context12.hpp"
@@ -49,7 +50,49 @@ extern void traceExample(const std::string&,const std::array<float,16>&);
 #else
 #include "TraceWeights.hpp"
 #endif
+namespace length_research {
+struct Bundle {
+    std::shared_ptr<void> memory;
+    Language language;
+    Bundle(std::shared_ptr<void> mapped, size_t bytes):memory(std::move(mapped)),language(static_cast<const unsigned char*>(memory.get()),bytes){}
+};
+}
 namespace glassboard {
+template<class T, size_t N> static bool length_source_has(const T(&pairs)[N], const std::string& raw) {
+    auto it=std::lower_bound(std::begin(pairs),std::end(pairs),raw,[](const T& p,const std::string& key){return std::strcmp(p.raw,key.c_str())<0;});
+    return it!=std::end(pairs)&&raw==it->raw;
+}
+static bool length_source_covered(const std::string& raw) {
+    return length_source_has(explicit_typos::pairs,raw)||length_source_has(short_explicit_typos::pairs,raw)||
+        length_source_has(ranked_dialogue_recovery::pairs,raw)||length_source_has(long_ranked_recovery::pairs,raw)||
+        length_source_has(medium_sub_recovery::pairs,raw)||length_source_has(technical_recovery::pairs,raw)||
+        length_source_has(absent_lexical_recovery::pairs,raw);
+}
+bool Engine::prepare_length_model() const {
+    if(lengthModelMissing_||lengthModelPath_.empty()||!mapped_index())return false;
+#if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+    // Do not retain or map additional model pages under extension memory pressure.
+    if(os_proc_available_memory()<20u*1024*1024){lengthModel_.reset();return false;}
+#endif
+    if(lengthModel_)return true;
+#if defined(__APPLE__) || defined(__linux__)
+    constexpr size_t bytes=1981940;
+    int fd=open(lengthModelPath_.c_str(),O_RDONLY);
+    if(fd<0){lengthModelMissing_=true;return false;}
+    struct stat st{};
+    if(fstat(fd,&st)||size_t(st.st_size)!=bytes){close(fd);lengthModelMissing_=true;return false;}
+    void* addr=mmap(nullptr,bytes,PROT_READ,MAP_PRIVATE,fd,0);close(fd);
+    if(addr==MAP_FAILED){lengthModelMissing_=true;return false;}
+    try {
+        std::shared_ptr<void> mapped(addr,[](void*p){munmap(p,1981940);});
+        lengthModel_=std::make_shared<length_research::Bundle>(std::move(mapped),bytes);
+    }
+    catch(...){lengthModelMissing_=true;return false;}
+    return true;
+#else
+    lengthModelMissing_=true;return false;
+#endif
+}
 
 std::string Engine::to_lower_ascii(const std::string& s) {
     std::string out = s;
@@ -411,6 +454,27 @@ void Engine::finalize_index() {
     for(auto& bucket:frequentByFirst_)bucket.clear();
     for(auto& bucket:completions_) bucket.clear();
     second_deletes_.clear();
+    if(indexMapping_){
+        // The signed immutable packed vocabulary already contains each
+        // frequency, name flag and lowercase spelling. Build exactly the
+        // same ordered completion buckets without materializing temporary
+        // display/lowercase strings for the 88k indexed records.
+        std::vector<uint64_t> common((lexicon_.size()+63)/64);
+        for(const auto& word:everyday_){
+            const auto hit=lower_to_idx_.find(word);
+            if(hit!=lower_to_idx_.end() && hit->second<lexicon_.size())
+                common[hit->second/64]|=uint64_t(1)<<(hit->second%64);
+        }
+        for(uint32_t i=0;i<lexicon_.size();++i){
+            if(lexicon_.properAt(i) || (lexicon_.frequencyAt(i)<3.9f &&
+                !(common[i/64]&(uint64_t(1)<<(i%64)))))continue;
+            const auto w=lexicon_.lowerView(i);
+            if(w.empty() || w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string_view::npos)continue;
+            frequentByFirst_[w.front()-'a'].push_back(i);
+            if(w.size()>=5)completions_[w.front()-'a'].push_back(i);
+        }
+        return;
+    }
     // Only common words receive a two-delete index. Keep the full seed for
     // exact matching, including personal names and protected vocabulary.
     for(uint32_t i=0;i<lexicon_.size();++i){
@@ -476,15 +540,23 @@ bool Engine::load_lexicon_tsv(const std::string& path, bool allowBuild) {
     resourceTag_=1469598103934665603ULL;
     for(auto file:{path,dir+"dialogue.tsv"}){
         std::ifstream src(file,std::ios::binary);
-        char c;while(src.get(c))resourceTag_=(resourceTag_^uint8_t(c))*1099511628211ULL;
+        // Same byte-for-byte FNV resource fingerprint, bounded block I/O
+        // rather than an iostream extraction for each individual byte.
+        std::array<char,16384> buf;
+        while(src){
+            src.read(buf.data(),buf.size());
+            const auto n=src.gcount();
+            for(std::streamsize i=0;i<n;++i)resourceTag_=(resourceTag_^uint8_t(buf[size_t(i)]))*1099511628211ULL;
+        }
     }
     modelPath_=dir+"swipe-model.bin";
+    lengthModelPath_=dir+"length-language.bin";lengthModel_.reset();lengthModelMissing_=false;
     if(!indexMapping_ && map_index(dir+"deletes.gbidx")){
         for(auto& bucket:swipe_buckets_)bucket.clear();
         alphabetical_.clear();
         for(uint32_t i=0;i<lexicon_.size();++i){
-            auto w=lexicon_[i].lower;
-            if(w.size()>=2 && w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string::npos)
+            const auto w=lexicon_.lowerView(i);
+            if(w.size()>=2 && w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")==std::string_view::npos)
                 swipe_buckets_[(w.front()-'a')*26+w.back()-'a'].push_back(i);
         }
         for(auto& w:everyday_)if(!lower_to_idx_.count(w))swipe_extras_.push_back(w);
@@ -1903,12 +1975,93 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
             }
         }
     }
+    // Independent physical-contact length candidate rescue. The text-only
+    // branch did not pass strict tests and is intentionally disabled.
+    // All prior automatic decisions and protected/source-covered raw tokens
+    // retain precedence; only ranked mechanical one-character length edits.
+    if(max_out==3 && spatial && !lengthModelMissing_ && mapped_index() && !valid && !keep && autocorrect_enabled_ && token==lower &&
+       lower.size()>=3 && lower.size()<=12 && !results.empty()&&!results.front().auto_apply &&
+       !scored.empty() && !attested_literals::contains(lower)&&!curated_literals::contains(lower)&&!dialect_literals::contains(lower) && !length_source_covered(lower)){
+        std::unordered_set<std::string> seen;
+        size_t n=0;std::vector<length_research::Candidate> lengthCandidates;
+        for(size_t rank=0;rank<std::min<size_t>(scored.size(),12);++rank){
+            const auto& c=scored[rank];const auto& w=c.lower;
+            if(w==lower || c.word!=w || c.dist>1.75f || w.size()<3 || w.size()>13 ||
+               w.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos || !seen.insert(w).second)continue;
+            auto id=lower_to_idx_.find(w);if(id==lower_to_idx_.end()||lexicon_[id->second].is_proper)continue;
+            size_t first=0,last=0;int kind=-1,diff=0;float maxdelta=0,sumdelta=0,rawdist=0,editCost=0,repeat=0,detour=0,nearContact=0;
+            if(w.size()==lower.size()){
+                bool adjacent=true;
+                for(size_t j=0;j<w.size();++j)if(w[j]!=lower[j]){
+                    if(!diff)first=j;
+                    last=j;++diff;
+                    float kt=key_sub_cost(lower[j],w[j]);adjacent&=kt<=.62f;
+                    float d=distance2(j,w[j])-distance2(j,lower[j]);
+                    maxdelta=std::max(maxdelta,d);sumdelta+=d;rawdist+=distance2(j,lower[j]);editCost+=kt;
+                    if(diff>2)break;
+                }
+                if(diff==1&&adjacent)kind=0;
+                else if(diff==2&&last==first+1&&lower[first]==w[last]&&lower[last]==w[first])kind=3;
+                else if(diff==2&&adjacent)kind=4;
+            }else if(w.size()==lower.size()+1 && lower.size()>=4){
+                for(size_t j=0;j<w.size();++j)if(w.compare(0,j,lower,0,j)==0 && w.compare(j+1,std::string::npos,lower,j,std::string::npos)==0){
+                    kind=1;first=last=j;editCost=.85f;repeat=float((j&&w[j]==w[j-1])||(j+1<w.size()&&w[j]==w[j+1]));
+                    if(j>0&&j<lower.size()){
+                        auto a=centers_[w[j-1]-'a'],b=centers_[w[j]-'a'],d=centers_[w[j+1]-'a'];
+                        auto m=[](Point2D p,Point2D q){return std::hypot((p.x-q.x)*10.f,(p.y-q.y)*6.1f);};
+                        detour=m(a,b)+m(b,d)-m(a,d);
+                    }break;
+                }
+            }else if(lower.size()==w.size()+1&&lower.size()>=4){
+                for(size_t j=0;j<lower.size();++j)if(lower.compare(0,j,w,0,j)==0&&lower.compare(j+1,std::string::npos,w,j,std::string::npos)==0){
+                    kind=2;first=last=j;editCost=.85f;rawdist=distance2(j,lower[j]);repeat=float((j&&lower[j]==lower[j-1])||(j+1<lower.size()&&lower[j]==lower[j+1]));
+                    auto m=[](Point2D p,Point2D q){return std::hypot((p.x-q.x)*10.f,(p.y-q.y)*6.1f);};
+                    nearContact=10.f;if(j)nearContact=std::min(nearContact,m(taps[j],taps[j-1]));
+                    if(j+1<taps.size())nearContact=std::min(nearContact,m(taps[j],taps[j+1]));
+                    break;
+                }
+            }
+            if(kind<0)continue;
+            const auto& e=lexicon_[id->second];float competitor=-5.f;unsigned close=0,similar=0;
+            for(size_t k=0;k<scored.size();++k)if(k!=rank && scored[k].lower!=w){
+                if(scored[k].dist<=.88f){++close;competitor=std::max(competitor,scored[k].score);}
+                if(scored[k].dist<=1.05f&&scored[k].score>=c.score-1.5f)++similar;
+            }
+            const float den=float(std::max(diff,1));
+            const float f[]={float(kind),float(rank),float(lower.size()),float(w.size()),e.log_freq,c.score,scored.front().score-c.score,
+                c.dist,contextual(w),float(everyday_.count(w)),maxdelta,sumdelta/den,rawdist/den,editCost,repeat,
+                float(first==0||last+1>=std::min(lower.size(),w.size())),float(first)/float(lower.size()),float(close),float(similar),
+                c.score-competitor,float(c.word==results.front().word),float(w.front()==lower.front()),float(w.back()==lower.back()),
+                detour,nearContact,float(diff)};
+            if(kind==1||kind==2)lengthCandidates.push_back({w,length_research::Vec(f,f+26)});
+            if(++n>=8)break;
+        }
+        if(!lengthCandidates.empty() && prepare_length_model())try{
+            // Same frozen 107-feature numeric MLP and independently calibrated
+            // spatial confidence. The raw option is an explicit competitor.
+            auto group=length_research::features(lengthModel_->language,lower,prev_word,true,lengthCandidates);
+            auto selected=length_research::decide(group,length_research::probabilities(group),true);
+            if(!selected.empty()){
+                auto updated=results;
+                auto it=std::find_if(updated.begin(),updated.end(),[&](const auto& q){return q.word==selected;});
+                Candidate choice{selected,0.f,true};
+                if(it!=updated.end()){choice.score=it->score;updated.erase(it);}
+                else {auto c=std::find_if(scored.begin(),scored.end(),[&](const auto&q){return q.word==selected;});if(c!=scored.end())choice.score=c->score;}
+                // Keep literal/other alternatives and canonical width; only
+                // the approved front candidate can commit.
+                for(auto& q:updated)q.auto_apply=false;
+                updated.insert(updated.begin(),std::move(choice));
+                if(updated.size()>max_out)updated.resize(max_out);
+                results.swap(updated);
+            }
+        }catch(...){lengthModel_.reset();lengthModelMissing_=true;}
+    }
     return results;
 }
 
 // Swipe and trim operations share the worker queue. Tap ranking never
 // touches the neural model. Load lazily, with hysteresis after pressure.
-void Engine::trim_memory(){network_.reset();}
+void Engine::trim_memory(){network_.reset();lengthModel_.reset();}
 bool Engine::prepare_network() const {
     if(modelPath_.empty() || modelMissing_)return false;
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_SIMULATOR

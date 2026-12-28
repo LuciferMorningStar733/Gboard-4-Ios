@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace swipekb {class SwipeNet;}
+namespace length_research {struct Bundle;}
 namespace glassboard {
 
 struct Point2D {
@@ -64,6 +65,10 @@ private:
     std::vector<Candidate> suggest_internal(const std::string&, const std::string&, size_t, const std::vector<Point2D>&) const;
     std::vector<Candidate> suggest_impl(const std::string&, const std::string&, size_t, const std::vector<Point2D>&, bool includeManual) const;
     std::string modelPath_;
+    std::string lengthModelPath_;
+    mutable std::shared_ptr<const length_research::Bundle> lengthModel_;
+    mutable bool lengthModelMissing_=false;
+    bool prepare_length_model() const;
     mutable std::shared_ptr<swipekb::SwipeNet> network_;
     mutable bool modelMissing_=false;
     bool prepare_network() const;
@@ -87,6 +92,8 @@ private:
             const auto& r=records[i];
             return {strings+r.offset+r.length,r.length};
         }
+        float frequencyAt(size_t i)const{return records?records[i].freq:at(i).log_freq;}
+        bool properAt(size_t i)const{return records?bool(records[i].proper):at(i).is_proper;}
         LexiconEntry operator[](size_t i)const{
             if(!records)return at(i);
             auto r=records[i];

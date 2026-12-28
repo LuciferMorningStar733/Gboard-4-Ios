@@ -45,3 +45,6 @@ The exact literal-only vocabulary also includes WordNet 3.0 spellings absent fro
 ### Explicit typo corroboration data
 
 The separately licensed word-pair data in CoreEngine/ExplicitTypos.hpp is generated reproducibly by Tests/build_explicit_typos.py from the pinned Codespell dictionary (CC BY-SA 3.0), itself derived from English Wikipedia common misspellings. Full source, modifications, attribution and license are in Shared/NOTICE.md. No upstream executable code or service is incorporated.
+
+### Beta 50 spatial length confidence
+See Shared/Length-Model-NOTICE.md and QA/LengthModel/README.md for numeric aggregate model sources, provenance and reproducible evaluation details. No new ranked words or exact source text are embedded. Earlier provenance cautions for the supplied seed continue to apply.

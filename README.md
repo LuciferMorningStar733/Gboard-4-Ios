@@ -155,3 +155,10 @@ Write requires Full Access, the keyboard Gemini key and network. Tap Write and a
 ## 1.5.7 (24) · Tap accuracy and candidate visibility
 
 Use non-animated candidate titles during rapid typing. Limit learned offsets to the edges of letter keys and keep spaces distinct. Preserve a delayed edit while switching to punctuation. A small reviewed set of common slips can override automatic frequency counts, while pins and rejections still win. Hyphenated tails and approximate Indian place names offer manual choices. Offline ranking now includes more adverbs, adjacent row substitutions and joined negative modal phrases.
+
+### Synapse Beta 50 (2.0.49 / build 50) — spatial length rescue and cold index
+- Adds an independently trained, offline one-character omission/doubling confidence model for complete physical-contact traces. The raw spelling competes explicitly with ranked candidates; only the separately validated spatial lane is enabled. Text-only correction remains unchanged. Prior automatic choices, personal/rejected forms, source-labelled and protected inputs retain priority.
+- Uses a lazy read-only aggregate language model (1,981,940 bytes), no new runtime vocabulary, no network or personal logging. Missing/invalid model and low memory fall back to B49 behaviour.
+- Optimizes mapped cold vocabulary completion buckets and resource hashing without changing the index or decision order.
+- Staged native full-path replay: 104 correct more on two independent generated 6,000-case spatial length stress sets, plus 19 on repeated older blind regression; across 64,972 selected replay rows no new wrong corrections, valid-literal rewrites, existing automatic decision changes, or boundary/visible mismatch. Synthetic contacts were assembled from real TSI source touches; this is not physical iPhone or calibrated stock Gboard parity. Actual TSI and remapped human IMK are unchanged by this length-only release.
+- Local virtual Linux full boundary p95 229–234 µs on 16,899 rows, inference lane p95 374–393 µs; local process RSS is not iPhone extension RSS. Physical iPhone 14 Plus sign-off and matched Gboard calibration remain outstanding.
