@@ -708,6 +708,10 @@ void Engine::remove_personal_word(const std::string& word) {
     personal_words_.erase(lower);
     seeded_words_.erase(lower);
     pinned_words_.erase(lower);
+    // Learned acceptance contributes to ranking even for a normal dictionary
+    // word. Removing/evicting the personal entry must retire that boost too.
+    // Rejections are a distinct explicit choice, preserved until profile reset.
+    accepted_counts_.erase(lower);
 }
 
 void Engine::clear_personal_words() {

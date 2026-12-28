@@ -157,6 +157,34 @@ public final class OfflineEngineWrapper {
         }
     }
 
+    // One queued mutation, so a boundary cannot observe the word between
+    // registering it and its acknowledged acceptance.
+    func recordLearnedWord(_ word:String,pinned:Bool) {
+        guard Self.bridgeSafe(word) else{return}
+        invalidateRanking()
+        queue.async(group:preparation) { [weak self] in
+            guard let self,let h=self.handle else{return}
+            self.mutationGate.lock()
+            defer {self.mutationGate.unlock()}
+            gb_engine_add_personal_word(h,word,pinned)
+            gb_engine_record_acceptance(h,word)
+        }
+    }
+
+    // Eviction of an implicitly learned mixed seed restores its original
+    // built-in status rather than deleting the seed or retaining user boosts.
+    func evictLearnedWord(_ word:String,restoreSeed:String?,ordinary:Bool) {
+        guard Self.bridgeSafe(word),restoreSeed.map({Self.bridgeSafe($0)}) != false else{return}
+        invalidateRanking()
+        queue.async(group:preparation) { [weak self] in
+            guard let self,let h=self.handle else{return}
+            self.mutationGate.lock()
+            defer {self.mutationGate.unlock()}
+            gb_engine_remove_personal_word(h,word)
+            if let seed=restoreSeed {gb_engine_add_seed_word(h,seed,ordinary)}
+        }
+    }
+
     public func removePersonalWord(_ word: String) {
         guard Self.bridgeSafe(word) else{return}
         invalidateRanking()

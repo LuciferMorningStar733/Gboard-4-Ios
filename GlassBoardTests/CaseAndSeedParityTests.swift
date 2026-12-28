@@ -113,6 +113,19 @@ final class CaseAndSeedParityTests: XCTestCase {
             XCTAssertEqual(doc.text,"TomoRro ")
         }
     }
+    func testContextualPrefixPermissionKeepsRomanAndPlaceGuessesManual() {
+        XCTAssertTrue(MixedWords.mayReuseNativePrefix("station",after:"metro"))
+        XCTAssertTrue(MixedWords.mayReuseNativePrefix("meet",after:"ekkada"))
+        XCTAssertTrue(MixedWords.mayReuseNativePrefix("at",after:"meeting"))
+        XCTAssertFalse(MixedWords.mayReuseNativePrefix("station",after:"bhai"))
+        XCTAssertFalse(MixedWords.mayReuseNativePrefix("aisa",after:"kaiku"))
+        XCTAssertFalse(MixedWords.mayReuseNativePrefix("aate",after:"wapas"))
+        XCTAssertFalse(MixedWords.mayReuseNativePrefix("lo",after:"office"))
+        XCTAssertFalse(MixedWords.mayReuseNativePrefix("Ameerpet",after:"chalo"))
+        XCTAssertTrue(MixedWords.blocksNativePrefixCandidate("aisa",typed:"ais",after:"kaiku"))
+        XCTAssertTrue(MixedWords.blocksNativePrefixCandidate("Ameerpet",typed:"ameerp",after:"chalo"))
+        XCTAssertFalse(MixedWords.blocksNativePrefixCandidate("station",typed:"statio",after:"metro"))
+    }
     @MainActor func testMixedSeedDictionaryRepairMatchesImmediateAndWarmStrip() async throws {
         let (suite,defaults,doc,board,keys)=try setup()
         defer{defaults.removePersistentDomain(forName:suite)}
@@ -121,6 +134,8 @@ final class CaseAndSeedParityTests: XCTestCase {
             ("is required ","tomorro","tomorrow",[]),
             ("please check ","boryani","biryani",[(0.605778,0.691952),(0.822337,0.409000),(0.329395,0.448137),(0.563284,0.381640),(0.095800,0.589093),(0.695032,0.741199),(0.776056,0.378391)]),
             ("the ","meetin","meeting",[]),
+            ("metro ","statio","station",[]),
+            ("metro ","statio","station",[(0.171244,0.535890),(0.456626,0.465467),(0.071833,0.516655),(0.485198,0.373014),(0.765900,0.416715),(0.819250,0.429586)]),
             ("use the. ","postponng","Postponing",[(0.977443,0.392485),(0.853784,0.393272),(0.195016,0.596165),(0.417339,0.442029),(0.973079,0.333505),(0.881425,0.353951),(0.729461,0.679524),(0.727279,0.696039),(0.483070,0.612680)])
         ]
         for (prefix,raw,target,points) in rows {for warm in [false,true] {

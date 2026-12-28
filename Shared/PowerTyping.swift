@@ -87,6 +87,29 @@ enum MixedWords {
         "kya":["haal","hai"],"kaise":["ho","hain"],"kal":["milte","office"],"milte":["hain","hai"],
         "chalo":["yaar","bhai","Ameerpet"],"bhai":["kal","repu","call"],"metro":["station","lo"],
         "ghar":["pe","ja"],"aa":["raha","ja"],"raha":["hoon","hai"],"haan":["bhai","yaar"]]
+    // These already-authored contextual pair entries are ordinary English
+    // (not Roman/Telugu or regional names). This labels existing suggestions
+    // only: no vocabulary, score or native repair decision is added.
+    private static let ordinaryContextTargets:[String:Set<String>]=[
+        "ekkada":["meet"],"meeting":["at"],"metro":["station"]
+    ]
+    static func auxiliaryPrefix(_ previous:String,_ prefix:String)->String? {
+        let local=telugu.contains(previous.lowercased()) || roman.contains(previous.lowercased())
+        return local || prefix.count>=4 ? candidates(previous,prefix).first : nil
+    }
+    static func mayReuseNativePrefix(_ word:String,after previous:String)->Bool {
+        let w=word.lowercased(),p=previous.lowercased()
+        return ordinarySeeds.contains(w) || ordinaryContextTargets[p]?.contains(w)==true
+    }
+    static func blocksNativePrefixCandidate(_ target:String,typed:String,after previous:String)->Bool {
+        let top=target.lowercased()
+        if let place=nearbyPlace(typed) {return place.lowercased()==top}
+        // A non-prefix motor correction cannot equal a prefix-only auxiliary
+        // completion. Avoid scanning the seed list on ordinary boundaries.
+        guard top.hasPrefix(typed.lowercased()),top != typed.lowercased() else {return false}
+        guard let extra=auxiliaryPrefix(previous,typed),extra.lowercased()==top else {return false}
+        return !mayReuseNativePrefix(extra,after:previous)
+    }
     static func candidates(_ previous:String,_ prefix:String)->[String] {
         let contextual=pairs[previous.lowercased()] ?? []
         if prefix.isEmpty {return contextual}

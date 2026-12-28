@@ -25,6 +25,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testThermalState: ProcessInfo.ThermalState?
     var testIdentity:UUID? { documentID }
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
+    func testNativeSuggestions(_ token:String)->[SuggestionItem] {engine.suggestSync(token:token)}
     func useTestDefaults(_ defaults:UserDefaults) { profile = LocalProfile(defaults) }
     var testStrip:[UIButton] { candidateButtons }
     private(set) var testCandidateStyleUpdates=0
@@ -281,6 +282,35 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var contacts=[CGPoint]()
     private var spaceStamp:CursorStamp?
     private var spaceTime=0.0
+    // A later proxy echo may acknowledge an earlier unconfirmed space
+    // rather than the newest one. Do not re-arm within that space streak.
+    private struct QuickPeriodScope:Equatable {
+        let epoch:UInt64
+        let document:UUID
+    }
+    private var blockedQuickPeriod:QuickPeriodScope?
+    private func quickPeriodScope()->QuickPeriodScope? {
+        guard connected,let document=documentID else {return nil}
+        return QuickPeriodScope(epoch:appearanceEpoch,document:document)
+    }
+    private func endQuickPeriodChain() {
+        spaceStamp=nil
+        blockedQuickPeriod=nil
+    }
+    private func blockQuickPeriod(_ scope:QuickPeriodScope?) {
+        spaceStamp=nil
+        if let scope,scope==quickPeriodScope() {blockedQuickPeriod=scope}
+    }
+    private func quickPeriodLiteralContext(_ last:CursorStamp)->Bool {
+        // The existing shell guard recognizes explicit prompts and invokers.
+        // Include both the current completed word and its preceding context,
+        // because Space is now after that word rather than before it.
+        let line=String(last.before.dropLast())
+        let tail=line.split(whereSeparator:{$0.isWhitespace}).last.map(String.init) ?? ""
+        let before=String(line.dropLast(tail.count))
+        return line.withCString{gb_engine_shell_literal_context($0)} ||
+            before.withCString{gb_engine_shell_literal_context($0)}
+    }
     private let metrics=Metrics.shared
     private var monitor:Timer?
     private func count(_ change:(inout LocalCounts)->Void) {
@@ -640,10 +670,24 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func learn(_ word:String, prev:String, explicit:Bool = false) {
         guard canLearn, Profile.allowed(word) else { return }
-        profile.value.observe(word,after:prev,explicit:explicit)
+        let evicted=profile.value.observe(word,after:prev,explicit:explicit)
+        if let victim=evicted {
+            let current=profile.value
+            let lower=victim.lowercased()
+            // The native dictionary is casefolded. An independently learned
+            // surviving case variant must keep its persisted state.
+            let sharesKey=current.words.contains { entry in
+                entry.key.lowercased()==lower && (entry.value>=3 || current.pins.contains(entry.key))
+            }
+            if sharesKey {
+                engine.configure(current)
+                return
+            }
+            let seed=current.options.mixed != false ? MixedWords.words.first{$0.lowercased()==lower} : nil
+            engine.evictLearnedWord(victim,restoreSeed:seed,ordinary:seed.map{MixedWords.ordinarySeeds.contains($0)}==true)
+        }
         if (profile.value.words[word] ?? 0) >= 3 {
-            engine.addPersonalWord(word,pinned:profile.value.pins.contains(word))
-            engine.recordAcceptance(word)
+            engine.recordLearnedWord(word,pinned:profile.value.pins.contains(word))
         }
     }
     private func reject(_ literal:String, _ change:String) {
@@ -851,6 +895,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // User-selected emoji/snippets are direct insertions, never learned
         // or autocorrected. Repeated taps stay in the same live document.
         guard let document,connected,activeDrawer != .none,documentID==document else{return}
+        endQuickPeriodChain()
         inputProxy.insertText(text)
     }
     private func openDrawer(_ mode: KeyboardDrawerMode) {
@@ -1181,6 +1226,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             toastLabel.text=removed.isEmpty ? "Keep text" : "Delete • " + String(removed.suffix(28))
             toastLabel.alpha=1
         } else if !removed.isEmpty {
+            endQuickPeriodChain()
             resetEditing()
             _=replaceSuffix(removed,with:"",at:start)
         }
@@ -1189,6 +1235,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var preferredColumn:Int?
     public func canvasCursorBegan() {
         settleHostConfirmation(final:true)
+        endQuickPeriodChain()
         preferredColumn=nil
         resetEditing()
     }
@@ -1302,6 +1349,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // A new action first acknowledges any exact completed undo, or
         // cancels it if its text is still unverified.
         settleHostConfirmation(final:true)
+        if key.id != "space" {endQuickPeriodChain()}
+        let spaceScope=key.id=="space" && profile.value.options.period && proseField && inputProxy.isSecureTextEntry != true ? quickPeriodScope():nil
+        if let scope=spaceScope,let blockedQuickPeriod,blockedQuickPeriod != scope {
+            endQuickPeriodChain()
+        }
         let measure=profile.value.options.diagnostics && key.kind=="char" && key.label.first?.isLetter==true
         let began=measure ? CACurrentMediaTime():nil
         if resizeBar != nil {return}
@@ -1315,7 +1367,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             rebuildToolbar()
             return
         }
-        if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){return}
+        if key.id=="space",pendingEcho != nil,boundaryDuringEcho(){
+            blockQuickPeriod(spaceScope)
+            return
+        }
         var outstanding: CursorStamp?
         var verifiedLiteralContext:CursorStamp?
         if let expected=stamp {
@@ -1340,6 +1395,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             pendingPeriod=nil
             if key.id=="space",profile.value.correct,cursor()==period.stamp,
                period.stamp.before.hasSuffix(period.typed+".") {
+                blockQuickPeriod(spaceScope)
                 let prefix=String(period.stamp.before.dropLast(period.typed.count+1))
                 resetEditing()
                 guard replaceSuffix(period.typed+".",with:period.replacement+". ",at:period.stamp) else {return}
@@ -1350,7 +1406,6 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             }
         }
         count { $0.taps+=1 }
-        if key.id != "space" { spaceStamp=nil }
         if key.id != "backspace" { lastAutoUndo = nil; undoStamp = nil }
         if isSwipeResult && key.id != "backspace" {
             if key.id.hasPrefix("char_") {
@@ -1425,19 +1480,26 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             commitBoundary(separator: "\n")
             return
         case "space":
-            if profile.value.options.period,let now=spaceTapAt,now>=spaceTime,now-spaceTime<0.45,
+            let blocked=spaceScope != nil && blockedQuickPeriod==spaceScope
+            if !blocked,spaceScope != nil,let now=spaceTapAt,now>=spaceTime,now-spaceTime<0.45,
                let last=spaceStamp,last==cursor(),
-               last.before.hasSuffix(" "),last.before.dropLast().last?.isLetter == true {
-                _=replaceSuffix(" ",with:". ",at:last); resetEditing(); return
+               last.before.hasSuffix(" "),last.before.dropLast().last?.isLetter == true,
+               !quickPeriodLiteralContext(last) {
+                _=replaceSuffix(" ",with:". ",at:last)
+                resetEditing()
+                blockQuickPeriod(spaceScope)
+                return
             }
-            // Only a positively acknowledged new boundary may arm a
-            // destructive double-space substitution. An old host echo or
-            // a same-document context change must not arm it.
-            let acknowledged=commitBoundary(separator: " ",armQuickPeriod:profile.value.options.period && spaceTapAt != nil)
-            if let time=spaceTapAt,let acknowledged {
-                spaceTime=time
-                spaceStamp=acknowledged
-            } else {spaceStamp=nil}
+            // Once any space in this streak is unconfirmed, a one-edit-late
+            // echo cannot be distinguished from an acknowledgement of the
+            // current space. Preserve all further literal spaces.
+            let acknowledged=commitBoundary(separator: " ",armQuickPeriod:spaceScope != nil && !blocked)
+            if !blocked,let spaceScope,spaceScope==quickPeriodScope(),let acknowledged {
+                if let time=spaceTapAt {
+                    spaceTime=time
+                    spaceStamp=acknowledged
+                } else {spaceStamp=nil}
+            } else {blockQuickPeriod(spaceScope)}
             return
         default:
             break
@@ -1518,6 +1580,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidLongPressKey(_ key: KeySpec, accent: String) {
         guard readyForChanges,connected,!editingHost else {return}
         if enqueue(.accent(key,accent)) {return}
+        endQuickPeriodChain()
         settleHostConfirmation(final:true)
         if let draft {draft.edit(draft.input+accent);return}
         if key.id=="mode_emoji" { openDrawer(.emojiAndGif); return }
@@ -1532,6 +1595,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidRequestRepeatBackspace() {
         guard readyForChanges,connected,!editingHost else {return}
         if enqueue(.repeatDelete) {return}
+        endQuickPeriodChain()
         settleHostConfirmation(final:true)
         deletionStart=nil
         if let draft {draft.edit(String(draft.input.dropLast()));return}
@@ -1575,6 +1639,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public func canvasDidCommitSwipe(points:[CGPoint],durationMs:Double,times:[Double],aspect:Float) {
         guard readyForChanges,connected,!editingHost,floating==nil,profile.value.swipe, inputProxy.selectedText?.isEmpty != false else { return }
         if enqueue(.glide(points,durationMs,times,aspect)) {return}
+        endQuickPeriodChain()
         settleHostConfirmation(final:true)
         let start = cursor()
         // The previous swipe is already in the proxy, even without trailing space.
@@ -2023,9 +2088,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if let saved=Self.instant(lookup) {return present(saved)}
         let top=automatic ?? engine.boundaryCandidate(token:lookup,previous:context,points:contacts)
         guard let top,top.autoApply,present(top.word) != token else {return nil}
-        // Fuzzy place guesses are manual in both immediate and warm paths.
-        if p.options.mixed != false,let nearby=MixedWords.nearbyPlace(lookup),
-           nearby.lowercased()==top.word.lowercased() {return nil}
+        // The asynchronous strip may add a manual local completion. The
+        // immediate boundary must use the same permission gate, so typing
+        // speed cannot silently turn that completion into an autocorrection.
+        if p.options.mixed != false,MixedWords.blocksNativePrefixCandidate(top.word,typed:lookup,after:prior) {return nil}
         return present(top.word)
     }
 
@@ -2255,7 +2321,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                             && !self.profile.value.pins.contains(item.word)
                     }
                 }
-                let mixedSuggestion=(localContext || lookup.count>=4) ? MixedWords.candidates(prev,lookup).first : nil
+                let mixedSuggestion=MixedWords.auxiliaryPrefix(prev,lookup)
                 if let place=MixedWords.extraLetterPlace(lookup),self.permitsCorrection(token,lookup) {
                     ranked.removeAll{$0.word==place}
                     ranked.insert(SuggestionItem(word:place,score:10,autoApply:self.profile.value.correct && !self.manualOnly),at:0)
@@ -2265,7 +2331,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                         // A manual prefix completion must not downgrade an
                         // identical, independently confident native leader.
                         // A fuzzy place guess deliberately stays manual.
-                        let confirmed=nearby==nil && MixedWords.ordinarySeeds.contains(extra.lowercased()) && ranked.first?.autoApply==true &&
+                        let confirmed=nearby==nil && MixedWords.mayReuseNativePrefix(extra,after:prev) && ranked.first?.autoApply==true &&
                             ranked.first?.word.lowercased()==extra.lowercased()
                         if !confirmed {
                             ranked.removeAll{$0.word.lowercased()==extra.lowercased()}
@@ -2318,6 +2384,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     @objc private func didTapSuggestion(_ sender:UIButton) {
         guard sender.isDescendant(of:toolbarContainer) else {return}
         settleHostConfirmation(final:true)
+        endQuickPeriodChain()
         if suggestions.isEmpty && currentToken.isEmpty && !profile.value.options.showBar, let word=sender.currentTitle {
             inputProxy.insertText(word+" "); resetEditing(); predictNext(word); return
         }

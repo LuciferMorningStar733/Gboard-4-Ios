@@ -25,6 +25,8 @@ private final class Document: NSObject, UITextDocumentProxy {
     var documentInputMode:UITextInputMode? { nil }
     var hasText:Bool { !text.isEmpty }
     var returnKeyType:UIReturnKeyType = .search
+    var keyboardType:UIKeyboardType = .default
+    var isSecureTextEntry=false
     func insertText(_ value:String) {
         if reportsLater { buffered = text }
         text += value
@@ -2981,6 +2983,115 @@ final class ContactScopeTests:XCTestCase {
         for c in "files" {board.canvasDidTapKey(try key("char_"+String(c)))}
         canvas.deliver(space,at:point,contactMs:50,startedAt:22)
         XCTAssertTrue(doc.text.hasSuffix("rom.files "),"Explicit filename punctuation is never converted to a space")
+    }
+
+    @MainActor func testQuickPeriodNeverRearmsFromOneEditLateSpaceStreak() throws {
+        let (board,doc,defaults,suite)=try rig(period:true)
+        defer {defaults.removePersistentDomain(forName:suite)}
+        doc.text="hello"
+        doc.reportsLater=true
+        let space=try key("space"),canvas=board.testCanvas
+        let r=space.rect(in:canvas.bounds),point=CGPoint(x:r.midX,y:r.midY)
+        for i in 0..<4 {
+            canvas.deliver(space,at:point,contactMs:50,startedAt:10+Double(i)*0.12)
+            XCTAssertEqual(doc.text,"hello"+String(repeating:" ",count:i+1))
+        }
+        // A genuine new letter ends the ambiguous streak. Acknowledged
+        // short spaces after it must retain the intentional gesture.
+        doc.acknowledge();doc.reportsLater=false
+        board.canvasDidTapKey(try key("char_x"))
+        canvas.deliver(space,at:point,contactMs:50,startedAt:12)
+        canvas.deliver(space,at:point,contactMs:50,startedAt:12.15)
+        XCTAssertEqual(doc.text,"hello    x. ")
+    }
+
+    @MainActor func testUnconfirmedSpaceStreakDoesNotCrossDocument() throws {
+        let (board,doc,defaults,suite)=try rig(period:true)
+        defer {defaults.removePersistentDomain(forName:suite)}
+        doc.text="hello";doc.reportsLater=true
+        let space=try key("space"),canvas=board.testCanvas
+        let r=space.rect(in:canvas.bounds),point=CGPoint(x:r.midX,y:r.midY)
+        canvas.deliver(space,at:point,contactMs:50,startedAt:10)
+        XCTAssertEqual(doc.text,"hello ")
+        let next=Document();next.text="new"
+        board.testProxy=next
+        board.textDidChange(nil)
+        canvas.deliver(space,at:point,contactMs:50,startedAt:11)
+        canvas.deliver(space,at:point,contactMs:50,startedAt:11.15)
+        XCTAssertEqual(next.text,"new. ")
+        XCTAssertEqual(doc.text,"hello ")
+    }
+
+    @MainActor func testQuickPeriodDoesNotRewriteLiteralFieldAndExplicitShellSpaces() throws {
+        for (prefix,kind,secure) in [
+            ("sudo apt",UIKeyboardType.default,false),
+            ("$ git status",.default,false),
+            ("user@host:path$ git status",.default,false),
+            ("example",.URL,false),
+            ("username",.emailAddress,false),
+            ("secret",.default,true)
+        ] {
+            let (board,doc,defaults,suite)=try rig(period:true)
+            defer {defaults.removePersistentDomain(forName:suite)}
+            doc.text=prefix
+            doc.keyboardType=kind
+            doc.isSecureTextEntry=secure
+            let space=try key("space"),canvas=board.testCanvas
+            let r=space.rect(in:canvas.bounds),point=CGPoint(x:r.midX,y:r.midY)
+            canvas.deliver(space,at:point,contactMs:50,startedAt:10)
+            canvas.deliver(space,at:point,contactMs:50,startedAt:10.15)
+            XCTAssertEqual(doc.text,prefix+"  ","Literal context retains both explicitly tapped spaces")
+        }
+    }
+
+    @MainActor func testLearnedWordEvictionRetiresNativeStateButKeepsExplicitRejection() throws {
+        for keepCaseVariant in [false,true] {
+            let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer{defaults.removePersistentDomain(forName:suite)}
+            let local=LocalProfile(defaults)
+            local.value.learn=true
+            local.value.correct=false
+            local.value.options.capitalize=false
+            local.value.options.mixed=false
+            local.value.options.period=false
+            let victim="zzqlearned"
+            var words=[victim:3]
+            if keepCaseVariant {words["ZZQLearned"]=4}
+            for i in 0..<(512-words.count) {
+                let letters=[i/676,(i/26)%26,i%26].map{String(UnicodeScalar(97+$0)!)}.joined()
+                words["wzcache"+letters]=4
+            }
+            XCTAssertEqual(words.count,512)
+            local.value.words=words
+            local.value.rejected[victim]="zzqother"
+            local.value.swipeChoices=[victim:Profile.Override(replacement:"other",count:2)]
+            let board=KeyboardViewController(),doc=Document()
+            board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+            board.waitForTestEngine()
+            XCTAssertTrue(board.testNativeSuggestions("zzqlearn").contains{$0.word.lowercased()==victim})
+            for c in "zzqfresh" {board.canvasDidTapKey(try key("char_"+String(c)))}
+            board.canvasDidTapKey(try key("space"))
+            XCTAssertEqual(doc.text,"zzqfresh ")
+            board.waitForTestEngine()
+            let persisted=LocalProfile(defaults).value
+            XCTAssertEqual(persisted.words.count,512)
+            XCTAssertNil(persisted.words[victim])
+            XCTAssertEqual(persisted.words["zzqfresh"],1)
+            XCTAssertEqual(persisted.rejected[victim],"zzqother")
+            XCTAssertEqual(persisted.swipeChoices?[victim]?.replacement,"other")
+            let after=board.testNativeSuggestions("zzqlearn")
+            if keepCaseVariant {
+                XCTAssertEqual(persisted.words["ZZQLearned"],4)
+                XCTAssertTrue(after.contains{$0.word.lowercased()==victim})
+            }else{
+                XCTAssertFalse(after.contains{$0.word.lowercased()==victim})
+            }
+            // An explicit delete remains different from automatic eviction.
+            var removed=persisted
+            removed.remove(victim)
+            XCTAssertNil(removed.rejected[victim])
+            XCTAssertNil(removed.swipeChoices?[victim])
+        }
     }
 
     @MainActor func testOrderedReleaseRevalidatesAfterSynchronousUnannouncedSwitch() throws {

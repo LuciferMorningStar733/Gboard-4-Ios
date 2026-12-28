@@ -73,11 +73,19 @@ struct Profile: Codable, Equatable {
     static func allowed(_ s: String) -> Bool {
         (2...28).contains(s.count) && s.allSatisfy { $0.isASCII && $0.isLetter }
     }
-    mutating func observe(_ word:String, after prev:String, explicit:Bool = false) {
-        guard learn, Self.allowed(word) else { return }
+    @discardableResult
+    mutating func observe(_ word:String, after prev:String, explicit:Bool = false) -> String? {
+        guard learn, Self.allowed(word) else { return nil }
+        var evicted:String?
         if words.count >= 512, words[word] == nil,
            let victim = words.filter({ !pins.contains($0.key) }).min(by: { $0.value < $1.value })?.key {
-            remove(victim)
+            // Eviction of an implicit frequency entry is not a request to
+            // forget an explicit rejected correction or reviewed swipe.
+            // Those are separately bounded stores. Only remove the word and
+            // its learned pair counts; explicit deletion still uses remove.
+            words[victim]=nil
+            pairs = pairs.filter { !$0.key.hasSuffix(" " + victim) && !$0.key.hasPrefix(victim.lowercased()+" ") }
+            evicted=victim
         }
         if words.count < 512 || words[word] != nil {
             words[word] = min(255,(words[word] ?? 0) + (explicit ? 3 : 1))
@@ -89,6 +97,7 @@ struct Profile: Codable, Equatable {
             }
             pairs[key] = min(255,(pairs[key] ?? 0)+1)
         }
+        return evicted
     }
     mutating func remove(_ word:String) {
         swipeChoices=swipeChoices?.filter{$0.key != word.lowercased() && $0.value.replacement != word.lowercased()}
