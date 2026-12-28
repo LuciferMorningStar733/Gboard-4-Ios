@@ -3653,7 +3653,7 @@ extension ContactScopeTests {
         func type(_ word:String)throws {
             for c in word {board.canvasDidTapKey(try key("char_"+String(c)))}
         }
-        for (type,secure) in [(UITextContentType.oneTimeCode,false),(.password,false),
+        for (trait,secure) in [(UITextContentType.oneTimeCode,false),(.password,false),
                               (.newPassword,false),(.creditCardNumber,false),(.creditCardSecurityCode,false),
                               (.creditCardExpiration,false),(.creditCardExpirationMonth,false),(.creditCardExpirationYear,false),(.username,false),
                               (.emailAddress,false),(.telephoneNumber,false),(.URL,false),
@@ -3663,10 +3663,10 @@ extension ContactScopeTests {
             try type("hasnt")
             XCTAssertEqual(doc.text,"it hasnt")
             // No text/selection callback and no UUID change.
-            doc.textContentType=type;doc.isSecureTextEntry=secure
+            doc.textContentType=trait;doc.isSecureTextEntry=secure
             board.canvasDidTapKey(try key("space"))
             XCTAssertEqual(doc.documentIdentifier,id)
-            XCTAssertEqual(doc.text,"it hasnt ","Sensitive trait \(type.rawValue)")
+            XCTAssertEqual(doc.text,"it hasnt ","Sensitive trait \(trait.rawValue)")
             XCTAssertTrue(board.testSuggestions.isEmpty)
             XCTAssertFalse(board.testCanvas.swipeEnabled)
             doc.contextReads=0
