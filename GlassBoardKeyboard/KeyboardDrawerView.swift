@@ -361,6 +361,13 @@ struct KeyboardDrawerView: View {
                         .font(.caption).lineLimit(1)
                 }.accessibilityLabel("Search emoji")
                 Spacer()
+                if hasFullAccess {
+                    PasteButton(payloadType:String.self){values in
+                        if let value=values.first,value.utf8.count<=256 {
+                            emojiQuery=String(value.prefix(64));emojiSearching=false
+                        }
+                    }.accessibilityLabel("Paste offline emoji query")
+                }
                 if !emojiQuery.isEmpty {
                     Button("Clear"){emojiQuery=""}.font(.caption)
                 }

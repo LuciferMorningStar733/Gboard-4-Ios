@@ -20,6 +20,8 @@ private final class GIFMediaStub: URLProtocol {
         case "header-only": data=Data("GIF89a".utf8);headers["Content-Length"]=String(data.count)
         case "wrong-magic": data=Data("not a gif".utf8);headers["Content-Length"]=String(data.count)
         case "not-image": headers["Content-Type"]="text/plain"
+        case "missing-type": headers.removeValue(forKey:"Content-Type")
+        case "typed-image": headers["Content-Type"]="Image/GIF; charset=binary"
         case "not-success":status=404
         case "search":
             switch URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first?.value {
@@ -51,11 +53,13 @@ final class GIFMediaGuards:XCTestCase {
         XCTAssertEqual(good,GIFMediaStub.goodGIF)
         let thumbnail=try await service.gifThumbnailBytes(url,access:true)
         XCTAssertEqual(thumbnail,GIFMediaStub.goodGIF)
+        let typed=try await service.gifThumbnailBytes(URL(string:"https://media.giphy.com/typed-image")!,access:true)
+        XCTAssertEqual(typed,GIFMediaStub.goodGIF)
         for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large","https://media.giphy.com/wrong-magic","https://media.giphy.com/wrong-version","https://media.giphy.com/truncated","https://media.giphy.com/header-only","https://media.giphy.com/not-success"] {
             do {_=try await service.gifBytes(URL(string:invalid)!,access:true);XCTFail(invalid)}
             catch{XCTAssertEqual(error as? GeminiFixError,.invalidResponse,invalid)}
         }
-        for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large-preview","https://media.giphy.com/not-image"] {
+        for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large-preview","https://media.giphy.com/not-image","https://media.giphy.com/missing-type"] {
             do {_=try await service.gifThumbnailBytes(URL(string:invalid)!,access:true);XCTFail(invalid)}
             catch{XCTAssertEqual(error as? GeminiFixError,.invalidResponse,invalid)}
         }

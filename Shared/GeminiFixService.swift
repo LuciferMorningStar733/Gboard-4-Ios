@@ -452,8 +452,13 @@ extension GeminiFixService {
             let (stream,response)=try await session.bytes(from:url)
             guard let http=response as? HTTPURLResponse else {throw GeminiFixError.invalidResponse}
             if search && http.statusCode==429 {throw GeminiFixError.quotaExceeded429}
+            // URLResponse.mimeType may reflect content sniffing instead of the
+            // provider's declared HTTP type. Require the raw header for previews.
+            let contentType=http.value(forHTTPHeaderField:"Content-Type")?
+                .split(separator:";",maxSplits:1).first?
+                .trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
             guard http.statusCode==200,response.expectedContentLength<=Int64(limit),
-                  !thumbnail || response.mimeType?.hasPrefix("image/")==true else {throw GeminiFixError.invalidResponse}
+                  !thumbnail || contentType?.hasPrefix("image/")==true else {throw GeminiFixError.invalidResponse}
             var data=Data()
             if response.expectedContentLength>0 {data.reserveCapacity(Int(response.expectedContentLength))}
             for try await byte in stream {

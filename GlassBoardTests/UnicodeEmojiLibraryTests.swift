@@ -1,4 +1,5 @@
 import XCTest
+import Dispatch
 @testable import GlassBoard
 
 final class UnicodeEmojiLibraryTests:XCTestCase {
@@ -40,6 +41,57 @@ final class UnicodeEmojiLibraryTests:XCTestCase {
         XCTAssertNotNil(reference)
         library=nil
         XCTAssertNil(reference,"No extension-global catalogue cache may retain the loaded index")
+    }
+
+    func testIndexedSearchMatchesLinearOrdering() {
+        let library=UnicodeEmojiLibrary(version:170)
+        // Catalog-derived, stable sampling; not a hard-tuned query list.
+        var queries=["skin tone","light skin tone","thumbs-up","heart hands","Côte d’Ivoire","lol","chai","pyaar","flag","the"]
+        for (i,row) in library.baseEntries.enumerated() where i%11==0 {
+            queries.append(row.n)
+            if let keyword=row.k.split(separator:"|").first {queries.append(String(keyword))}
+        }
+        var linear=[UInt64](),indexed=[UInt64]()
+        for query in queries {
+            let t0=DispatchTime.now().uptimeNanoseconds
+            let a=library.exactSearch(query,useIndex:false)
+            let t1=DispatchTime.now().uptimeNanoseconds
+            let b=library.exactSearch(query,useIndex:true)
+            let t2=DispatchTime.now().uptimeNanoseconds
+            XCTAssertEqual(a,b,query)
+            linear.append(t1-t0);indexed.append(t2-t1)
+        }
+        func p95(_ v:[UInt64])->Double {
+            let a=v.sorted();return Double(a[max(0,Int(ceil(Double(a.count)*0.95))-1)])/1000
+        }
+        print("Emoji exact search sample \(queries.count), linear/indexed simulator p95 µs \(p95(linear))/\(p95(indexed))")
+    }
+    func testJoinedPunctuationAndCasualEmojiQueries() {
+        let library=UnicodeEmojiLibrary(version:170)
+        XCTAssertTrue(library.search("thumbs-up").contains("👍"))
+        XCTAssertTrue(library.search("heart-hands").contains("🫶"))
+        XCTAssertTrue(library.search("goodmorning").contains("☀️"))
+        XCTAssertTrue(library.search("goodnight").contains("🌙"))
+        XCTAssertTrue(library.search("shabash").contains("👏"))
+        XCTAssertTrue(library.search("salaam").contains("👋"))
+        XCTAssertTrue(library.search("ghar").contains("🏠"))
+        XCTAssertTrue(library.search("chawal").contains("🍚"))
+        XCTAssertTrue(library.search("pyaaaaar").contains("❤️"))
+        XCTAssertTrue(library.search("nawaaab").contains("😎"))
+        XCTAssertEqual(library.search("👍🏽"),["👍🏽"])
+    }
+    func testMisspelledEmojiSearchIsBoundedAndLocal() {
+        let library=UnicodeEmojiLibrary(version:170)
+        XCTAssertTrue(library.search("thums up").contains("👍"))
+        XCTAssertTrue(library.search("lauhg").contains("😀"))
+        XCTAssertTrue(library.search("angyr").contains("😡"))
+        XCTAssertTrue(library.search("shukria").contains("🙏"))
+        XCTAssertTrue(library.search("bharatt").contains("🇮🇳"))
+        XCTAssertTrue(library.search("xyzzy").isEmpty)
+        XCTAssertLessThanOrEqual(library.search("computre").count,64)
+        XCTAssertTrue(library.search(String(repeating:"x",count:257)).isEmpty)
+        // The literal search string or host typing engine is never altered.
+        XCTAssertEqual(library.search("grinning face").first,"😀")
     }
 
 }
