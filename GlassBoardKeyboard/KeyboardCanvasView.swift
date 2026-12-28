@@ -64,6 +64,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var options = Options() { didSet { setNeedsLayout() } }
     // Ephemeral position for this delivery only. Independent of opt-in heatmaps.
     private(set) var contact:CGPoint?
+    // Only the unadjusted physical inter-row gap is evidence. Never record
+    // it in touch learning, diagnostics, or persistent state.
+    private(set) var gapSeamContact=false
+    private static let seamBottomKeys: Set<String> = ["char_z","char_x","char_c","char_v","char_b","char_n","char_m"]
     // Ephemeral physical timing, never added to diagnostics or learning.
     private(set) var spaceContact:(startedAt:CFTimeInterval,durationMs:Double?)?
     var lastTap:TapPoint?
@@ -90,7 +94,19 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
               candidate.id.hasPrefix("char_") else { return key }
         return candidate
     }
+    func isGapSeamContact(_ key:KeySpec,at point:CGPoint)->Bool {
+        guard languageActionsAllowedForContact,page == .letters,Self.seamBottomKeys.contains(key.id),
+              bounds.contains(point),!key.rect(in:bounds).contains(point) else{return false}
+        let keys=spec.keys(for:.letters)
+        let bottom=keys.filter{Self.seamBottomKeys.contains($0.id)}.map{$0.rect(in:bounds).maxY}.max()
+        guard let bottom,let space=keys.first(where:{$0.id=="space"})?.rect(in:bounds),
+              point.x>space.minX,point.x<space.maxX,point.y>bottom,point.y<space.minY,
+              !keys.contains(where:{$0.rect(in:bounds).contains(point)}),
+              keyAt(point:point)?.id==key.id else{return false}
+        return true
+    }
     func deliver(_ key:KeySpec,at point:CGPoint,contactMs:Double?=nil,startedAt:CFTimeInterval?=nil) {
+        gapSeamContact=isGapSeamContact(key,at:point)
         if key.id=="space" {spaceContact=(startedAt ?? CACurrentMediaTime(),contactMs)}
         let r=key.rect(in:bounds)
         if languageActionsAllowedForContact && options.adapt && page == .letters {
@@ -105,6 +121,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         let mayRecord=diagnosticsAllowedForContact
         delegate?.canvasDidTapKey(key)
         contact=nil
+        gapSeamContact=false
         spaceContact=nil
         lastTap=nil
         if mayRecord,diagnosticsAllowedForContact,options.diagnostics, key.kind=="char",let contactMs {

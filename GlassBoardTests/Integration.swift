@@ -4224,3 +4224,197 @@ extension Integration {
         }
     }
 }
+
+// A manual seam offer is deliberately outside the automatic decision and
+// learning paths. These are original synthetic UI contracts, not the
+// source-replayed TSI cases used to establish the research opportunity.
+extension Integration {
+    @MainActor private func seamRig(learn:Bool=false) throws -> (KeyboardViewController,Document,UserDefaults,String) {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        let p=LocalProfile(defaults)
+        p.value.correct=true;p.value.learn=learn
+        p.value.options.capitalize=false;p.value.options.adapt=false;p.value.options.undo=true
+        p.value.options.mixed=false;p.value.options.suggestions=true
+        let board=KeyboardViewController(),doc=Document()
+        board.useTestDefaults(defaults);board.testProxy=doc
+        board.loadViewIfNeeded();board.testCanvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        board.waitForTestEngine()
+        return (board,doc,defaults,suite)
+    }
+    @MainActor private func seamKey(_ id:String)throws->KeySpec {
+        try XCTUnwrap(LayoutSpec.loadBundled().keys(for:.letters).first{$0.id==id})
+    }
+    @MainActor private func seamPoint(_ canvas:KeyboardCanvasView,_ k:KeySpec,marked:Bool)throws->CGPoint {
+        let r=k.rect(in:canvas.bounds)
+        if !marked {return CGPoint(x:r.midX,y:r.midY)}
+        let space=try seamKey("space").rect(in:canvas.bounds)
+        return CGPoint(x:r.midX,y:r.maxY+(space.minY-r.maxY)*0.15)
+    }
+    @MainActor private func seamTap(_ board:KeyboardViewController,_ id:String,marked:Bool=false)throws {
+        let canvas=board.testCanvas,k=try seamKey(id),point=try seamPoint(canvas,k,marked:marked)
+        XCTAssertEqual(canvas.keyAt(point:point)?.id,id)
+        XCTAssertEqual(canvas.isGapSeamContact(k,at:point),marked)
+        canvas.deliver(k,at:point)
+        board.textDidChange(nil)
+    }
+    @MainActor private func seamType(_ board:KeyboardViewController,_ raw:String,mark:Int?)throws {
+        for (i,ch) in raw.enumerated() {
+            try seamTap(board,"char_"+String(ch),marked:mark==i)
+        }
+    }
+    @MainActor private func seamWait(_ board:KeyboardViewController,_ target:String) async throws {
+        for _ in 0..<200 {
+            if board.testSuggestions.contains(where:{$0.isGapSeam && $0.word==target}) {return}
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        XCTFail("Expected explicit gap-seam suggestion "+target)
+    }
+    @MainActor private func seamSettle(_ board:KeyboardViewController) async throws {
+        board.waitForTestEngine()
+        try await Task.sleep(nanoseconds:35_000_000)
+    }
+    @MainActor func testGapSeamOnlyMarksUnadjustedBottomRowVisualGap() throws {
+        let (board,_,defaults,suite)=try seamRig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let c=board.testCanvas,b=try seamKey("char_b"),space=try seamKey("space"),dot=try seamKey("punct_period")
+        let gap=try seamPoint(c,b,marked:true)
+        XCTAssertTrue(c.isGapSeamContact(b,at:gap))
+        XCTAssertFalse(c.isGapSeamContact(b,at:try seamPoint(c,b,marked:false)))
+        XCTAssertFalse(c.isGapSeamContact(space,at:try seamPoint(c,space,marked:false)))
+        XCTAssertFalse(c.isGapSeamContact(dot,at:try seamPoint(c,dot,marked:false)))
+        XCTAssertFalse(c.isGapSeamContact(try seamKey("char_g"),at:gap))
+        // A gap near m lies outside Space's horizontal bounds.
+        let m=try seamKey("char_m")
+        XCTAssertFalse(c.isGapSeamContact(m,at:try seamPoint(c,m,marked:true)))
+        c.page = .symbols
+        XCTAssertFalse(c.isGapSeamContact(b,at:gap))
+    }
+    @MainActor func testGapSeamSuggestionManualOnlyExactKeySpaceAndUndo() async throws {
+        let (board,doc,defaults,suite)=try seamRig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        // Fresh authored synthetic positive from the native contract;
+        // the literal and canonical choice must remain untouched.
+        let raw="howbare",target="how are"
+        try seamType(board,raw,mark:3)
+        try await seamWait(board,target)
+        XCTAssertEqual(doc.text,raw)
+        XCTAssertTrue(board.testSuggestions.contains{$0.word==raw})
+        XCTAssertFalse(try XCTUnwrap(board.testSuggestions.first{$0.isGapSeam}).autoApply)
+        try seamTap(board,"space")
+        XCTAssertEqual(doc.text,raw+" ","A Space must not commit a manual seam")
+        doc.documentIdentifier=UUID();doc.text="";board.textDidChange(nil)
+        try seamType(board,raw,mark:nil);try await seamSettle(board)
+        XCTAssertFalse(board.testSuggestions.contains{$0.isGapSeam},"Exact b is never gap intent")
+        // Independent fresh profile with learning enabled; the earlier
+        // literal Space must not contaminate this explicit-selection control.
+        let (review,reviewDoc,reviewDefaults,reviewSuite)=try seamRig(learn:true)
+        defer{reviewDefaults.removePersistentDomain(forName:reviewSuite)}
+        try seamType(review,raw,mark:3);try await seamWait(review,target)
+        let before=LocalProfile(reviewDefaults).value
+        let button=try XCTUnwrap(review.testStrip.first{$0.currentTitle==target})
+        button.sendActions(for:.touchUpInside)
+        XCTAssertEqual(reviewDoc.text,target+" ")
+        XCTAssertEqual(LocalProfile(reviewDefaults).value.words,before.words)
+        XCTAssertEqual(LocalProfile(reviewDefaults).value.approvedFixes,before.approvedFixes)
+        try seamTap(review,"backspace")
+        XCTAssertEqual(reviewDoc.text,raw+" ")
+        XCTAssertEqual(LocalProfile(reviewDefaults).value.rejected,before.rejected,"Manual seam undo does not teach phrase rejection")
+    }
+    @MainActor func testGapSeamReverseLiftPreservesRawAndMaskOrder() async throws {
+        let (board,doc,defaults,suite)=try seamRig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        try seamType(board,"how",mark:nil)
+        let c=board.testCanvas,b=try seamKey("char_b"),a=try seamKey("char_a")
+        let first=NSObject(),second=NSObject()
+        let i=ObjectIdentifier(first),j=ObjectIdentifier(second)
+        c.simulateContactDown(i,key:b,at:try seamPoint(c,b,marked:true),timestamp:1)
+        c.simulateContactDown(j,key:a,at:try seamPoint(c,a,marked:false),timestamp:1.025)
+        c.simulateContactUp(j,durationMs:40)
+        XCTAssertEqual(doc.text,"how")
+        c.simulateContactUp(i,durationMs:75)
+        XCTAssertEqual(doc.text,"howba")
+        try seamType(board,"re",mark:nil)
+        try await seamWait(board,"how are")
+        XCTAssertEqual(doc.text,"howbare")
+        try seamTap(board,"space")
+        XCTAssertEqual(doc.text,"howbare ")
+    }
+    @MainActor func testGapSeamBackspaceCursorAndSensitiveFieldDiscardEvidence() async throws {
+        let (board,doc,defaults,suite)=try seamRig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        try seamType(board,"howb",mark:3);try seamTap(board,"backspace")
+        try seamType(board,"bare",mark:nil);try await seamSettle(board)
+        XCTAssertEqual(doc.text,"howbare")
+        XCTAssertFalse(board.testSuggestions.contains{$0.isGapSeam})
+        doc.documentIdentifier=UUID();doc.text="";board.textDidChange(nil)
+        try seamType(board,"howbare",mark:3);try await seamWait(board,"how are")
+        let held=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="how are"})
+        held.sendActions(for:.touchDown)
+        doc.keyboardType = .URL
+        board.textDidChange(nil)
+        held.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"howbare")
+        XCTAssertFalse(board.testSuggestions.contains{$0.isGapSeam})
+        doc.keyboardType = .default;doc.documentIdentifier=UUID();doc.text="";board.textDidChange(nil)
+        try seamType(board,"howbare",mark:3);try await seamWait(board,"how are")
+        let held2=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="how are"})
+        held2.sendActions(for:.touchDown)
+        doc.text="unrelated"
+        held2.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"unrelated")
+    }
+    @MainActor func testGapSeamSameTitleSemanticChangeRejectsHeldCandidate() async throws {
+        let (board,doc,defaults,suite)=try seamRig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        try seamType(board,"howbare",mark:3);try await seamWait(board,"how are")
+        let held=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="how are"})
+        held.sendActions(for:.touchDown)
+        var replacement=board.testSuggestions
+        let index=try XCTUnwrap(replacement.firstIndex{$0.word=="how are"})
+        replacement[index].isGapSeam=false
+        board.testInstallCandidateSuggestions(replacement)
+        held.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"howbare","Same title with different semantic edit cannot inherit an old press")
+    }
+}
+
+extension Integration {
+    @MainActor func testGapSeamMarkerSurvivesPendingSwipeQueue() async throws {
+        let (board,doc,defaults,suite)=try seamRig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let c=board.testCanvas
+        try swipeScreen(board)
+        // All letters are queued behind the still-pending swipe; the raw
+        // gap evidence must remain attached to the original b contact.
+        for (i,ch) in "howbare".enumerated() {
+            let k=try seamKey("char_"+String(ch)),p=try seamPoint(c,k,marked:i==3)
+            XCTAssertEqual(c.keyAt(point:p)?.id,k.id)
+            c.deliver(k,at:p,contactMs:55,startedAt:10+Double(i)*0.1)
+        }
+        XCTAssertTrue(doc.text.isEmpty)
+        for _ in 0..<150 {
+            if doc.text.hasSuffix(" howbare") {break}
+            try await Task.sleep(nanoseconds:20_000_000)
+        }
+        XCTAssertTrue(doc.text.hasSuffix(" howbare"),"Queue must preserve the exact tap sequence")
+        XCTAssertEqual(board.testGapSeamMask,UInt32(1)<<3)
+        try seamTap(board,"space")
+        XCTAssertEqual(board.testGapSeamMask,0)
+    }
+
+    @MainActor func testGapSeamDelayedAcknowledgementUndoIsSameDocumentOnly() async throws {
+        let (board,doc,defaults,suite)=try seamRig(learn:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        try seamType(board,"howbare",mark:3);try await seamWait(board,"how are")
+        let before=LocalProfile(defaults).value
+        doc.reportsLater=true
+        try XCTUnwrap(board.testStrip.first{$0.currentTitle=="how are"}).sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"how are ")
+        doc.acknowledge();board.textDidChange(nil)
+        doc.reportsLater=false
+        try seamTap(board,"backspace")
+        XCTAssertEqual(doc.text,"howbare ")
+        XCTAssertEqual(LocalProfile(defaults).value.words,before.words)
+        XCTAssertEqual(LocalProfile(defaults).value.rejected,before.rejected)
+    }
+}

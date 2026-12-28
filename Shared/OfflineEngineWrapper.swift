@@ -8,6 +8,8 @@ public struct SuggestionItem: Equatable, Identifiable {
     public let autoApply: Bool
     // Only an explicit tap may replace more than the current token.
     var replacesSuffix:String? = nil
+    // A manual current-token split; never part of automatic ranking/learning.
+    var isGapSeam=false
 }
 
 public struct UndoRecord: Equatable {
@@ -15,6 +17,7 @@ public struct UndoRecord: Equatable {
     public let appliedWord: String
     public let trailingSeparator: String
     public let contextFingerprint: String
+    var manualGapSeam=false
 }
 
 /// Thread-safe Swift wrapper around the C++17 offline typing engine.
@@ -274,15 +277,37 @@ public final class OfflineEngineWrapper {
             }
     }
 
+    private func rankGapSeam(token:String,prevWord:String,points:[CGPoint],mask:UInt32)->SuggestionItem? {
+        guard token.utf8.count==points.count,(5...25).contains(points.count),
+              mask.nonzeroBitCount>0,mask.nonzeroBitCount<=2,
+              Self.bridgeSafe(token),Self.bridgeSafe(prevWord),let h=handle else{return nil}
+        let samples=points.map{GBPoint(x:Float($0.x),y:Float($0.y))}
+        var c=GBCandidate()
+        let count=samples.withUnsafeBufferPointer { ptr in
+            gb_engine_gap_seam_suggestion(h,token,prevWord,ptr.baseAddress,ptr.count,mask,&c)
+        }
+        guard count==1,!c.auto_apply else{return nil}
+        let word=withUnsafePointer(to:&c.word) { ptr in
+            ptr.withMemoryRebound(to:CChar.self,capacity:64){String(cString:$0)}
+        }
+        var item=SuggestionItem(word:word,score:c.score,autoApply:false)
+        item.isGapSeam=true
+        return item
+    }
+
     #if DEBUG
     // Worker-owned, one-shot gate to reproduce the interval between a
     // complete single-token rank and the optional cross-space manual rank.
     private var beforeNextJoinForTest:(DispatchSemaphore,DispatchSemaphore)?
+    private var beforeNextGapSeamForTest:(DispatchSemaphore,DispatchSemaphore)?
     func holdWorkerForTest(_ gate:DispatchSemaphore) {
         queue.async { _ = gate.wait(timeout:.now() + .seconds(1)) }
     }
     func holdNextJoinForTest(entered:DispatchSemaphore,release:DispatchSemaphore) {
         queue.async { [weak self] in self?.beforeNextJoinForTest=(entered,release) }
+    }
+    func holdNextGapSeamForTest(entered:DispatchSemaphore,release:DispatchSemaphore) {
+        queue.async { [weak self] in self?.beforeNextGapSeamForTest=(entered,release) }
     }
     func hasReadyBoundaryForTest(token:String,previous:String,points:[CGPoint]=[])->Bool {
         revisionLock.lock()
@@ -297,7 +322,7 @@ public final class OfflineEngineWrapper {
         defer {revisionLock.unlock()}
         return latest==ticket
     }
-    public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], joinLeft:String? = nil, completion: @escaping ([SuggestionItem]) -> Void) {
+    public func suggestAsync(token: String, prevWord: String = "", points:[CGPoint] = [], joinLeft:String? = nil, gapSeamMask:UInt32 = 0, completion: @escaping ([SuggestionItem]) -> Void) {
         revisionLock.lock()
         latest &+= 1
         readyItem=nil
@@ -339,11 +364,29 @@ public final class OfflineEngineWrapper {
                     items.append(joined)
                 }
             }
+            // Extra seam lookup only on marked, untranslated letter traces
+            // after the canonical boundary cache was published. Never
+            // make it the primary cache entry or override a cross-space offer.
+            if gapSeamMask != 0,!items.contains(where:{$0.replacesSuffix != nil}),
+               items.first?.autoApply != true,self.isCurrentRanking(ticket) {
+                #if DEBUG
+                if let gate=self.beforeNextGapSeamForTest {
+                    self.beforeNextGapSeamForTest=nil
+                    gate.0.signal()
+                    _ = gate.1.wait(timeout:.now() + .seconds(2))
+                }
+                #endif
+                guard self.isCurrentRanking(ticket) else{return}
+                if let seam=self.rankGapSeam(token:token,prevWord:prevWord,points:points,mask:gapSeamMask),
+                   !items.contains(where:{$0.word==seam.word}) {
+                    items.append(seam)
+                }
+            }
             self.revisionLock.lock()
             let current=self.latest==ticket
             // Preserve the previous join-only/manual cache behavior when the
             // primary returned no candidate. Never republish a consumed ticket.
-            if current, case nil = self.readyItem, !token.isEmpty, let first=items.first {
+            if current, case nil = self.readyItem, !token.isEmpty, let first=items.first(where:{!$0.isGapSeam}) {
                 self.readyItem=(token,prevWord,points,first)
             }
             self.revisionLock.unlock()

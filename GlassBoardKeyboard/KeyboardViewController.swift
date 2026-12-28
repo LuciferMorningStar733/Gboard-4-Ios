@@ -35,6 +35,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     func useWritingDraftForTest(_ model:WritingDraft) {draft=model}
     var testCanvas: KeyboardCanvasView { canvasView }
     var testSuggestions: [SuggestionItem] { suggestions }
+    var testGapSeamMask:UInt32 { gapSeamMask }
     // Simulate a ranking callback replacing the semantic items while
     // preserving the existing UIKit buttons and generation.
     func testInstallCandidateSuggestions(_ items:[SuggestionItem]) {
@@ -135,6 +136,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               old.before.hasSuffix(live.before),live.permits(currentToken) else { return false }
         let shifted = inserting && live.before.count>=20 && old.before.count==live.before.count+1
         manualOnly = manualOnly || !shifted
+        // Do not carry gap evidence into a reanchored host context.
+        gapSeamMask=0
         pendingEcho=nil
         lastAutoUndo=nil
         undoStamp=nil
@@ -225,7 +228,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // One in-flight decode per document. Preserve input order even when
     // a second gesture or a space arrives before the worker returns.
     private enum FollowingInput {
-        case tap(KeySpec, CGPoint?, TapPoint?, CFTimeInterval?, CFTimeInterval?)
+        case tap(KeySpec, CGPoint?, TapPoint?, CFTimeInterval?, CFTimeInterval?, Bool)
         case glide([CGPoint], Double, [Double], Float)
         case accent(KeySpec, String)
         case repeatDelete
@@ -277,11 +280,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             guard fieldMode==mode,interruptedInputSerial==serial else {break}
             if enqueue(event) {continue}
             switch event {
-            case let .tap(key,contact,tap,queuedAt,spaceTapAt):
+            case let .tap(key,contact,tap,queuedAt,spaceTapAt,gapSeam):
                 if let queuedAt {
                     metrics.recordLatency(.swipeBarrier,ms:(CACurrentMediaTime()-queuedAt)*1000)
                 }
-                applyKey(key,contact:contact,tap:tap,spaceTapAt:spaceTapAt)
+                applyKey(key,contact:contact,tap:tap,spaceTapAt:spaceTapAt,gapSeam:gapSeam)
             case let .glide(points,ms,times,aspect): canvasDidCommitSwipe(points:points,durationMs:ms,times:times,aspect:aspect)
             case let .accent(key,accent): canvasDidLongPressKey(key,accent:accent)
             case .repeatDelete: canvasDidRequestRepeatBackspace()
@@ -304,6 +307,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private var taps=[TapPoint]()
     private var contacts=[CGPoint]()
+    private var gapSeamMask:UInt32=0
+    private func clearContactTrace() {
+        contacts.removeAll()
+        gapSeamMask=0
+    }
     private var spaceStamp:CursorStamp?
     private var spaceTime=0.0
     // A later proxy echo may acknowledge an earlier unconfirmed space
@@ -632,7 +640,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         priorChoices=[]
         autoInitial=false
         pendingPeriod=nil
-        contacts.removeAll()
+        clearContactTrace()
         taps.removeAll()
         spaceStamp=nil
         generation += 1
@@ -1118,6 +1126,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let resting:Bool
         let swipe:Bool
         let restored:UndoRecord?
+        let gapSeam:Bool
     }
     private struct CandidatePress {
         let scope:CanvasInputScope
@@ -1144,13 +1153,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if (button as? CandidateTouchButton)?.isRestingChoice==true,
            suggestions.isEmpty,currentToken.isEmpty,!profile.value.options.showBar,
            let word=button.currentTitle,!word.isEmpty {
-            return CandidateMeaning(word:word,suffix:nil,token:"",resting:true,swipe:false,restored:nil)
+            return CandidateMeaning(word:word,suffix:nil,token:"",resting:true,swipe:false,restored:nil,gapSeam:false)
         }
         guard candidateButtons.contains(where:{$0 === button}),suggestions.indices.contains(button.tag) else {return nil}
         let item=suggestions[button.tag]
         guard button.currentTitle==item.word else {return nil}
         return CandidateMeaning(word:item.word,suffix:item.replacesSuffix,token:currentToken,
-                                resting:false,swipe:isSwipeResult,restored:restoredChoice)
+                                resting:false,swipe:isSwipeResult,restored:restoredChoice,gapSeam:item.isGapSeam)
     }
     @objc private func beginCandidatePress(_ sender:UIButton) {
         canvasView.pulse()
@@ -1546,7 +1555,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // A fresh tap normally checks traits once in applyKey. Only the
         // pending-swipe barrier needs to invalidate before enqueueing.
         if pendingGlide != nil {reconcileLanguageField()}
-        let point=canvasView.contact, tap=canvasView.lastTap
+        let point=canvasView.contact, tap=canvasView.lastTap, gapSeam=canvasView.gapSeamContact
         let queuedAt=pendingGlide != nil && profile.value.options.diagnostics ? CACurrentMediaTime():nil
         // Capture at physical touch-down, not when an ordered release or
         // a delayed swipe finally drains. Accessibility/direct actions
@@ -1560,10 +1569,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 }
             } else {spaceTapAt=CACurrentMediaTime()}
         }
-        if enqueue(.tap(key,point,tap,queuedAt,spaceTapAt)) {return}
-        applyKey(key,contact:point,tap:tap,spaceTapAt:spaceTapAt)
+        if enqueue(.tap(key,point,tap,queuedAt,spaceTapAt,gapSeam)) {return}
+        applyKey(key,contact:point,tap:tap,spaceTapAt:spaceTapAt,gapSeam:gapSeam)
     }
-    private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?,spaceTapAt:CFTimeInterval?) {
+    private func applyKey(_ key:KeySpec,contact:CGPoint?,tap:TapPoint?,spaceTapAt:CFTimeInterval?,gapSeam:Bool) {
         // A new action first acknowledges any exact completed undo, or
         // cancels it if its text is still unverified.
         let allowed=reconcileLanguageField()
@@ -1781,10 +1790,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             return
         }
         if key.kind == "char" && ch.first?.isLetter == true {
-            if currentToken.isEmpty { contacts.removeAll() }
+            if currentToken.isEmpty { clearContactTrace() }
             if let point=contact, contacts.count==currentToken.count, contacts.count<28 {
+                if gapSeam {gapSeamMask |= UInt32(1)<<contacts.count}
                 contacts.append(point)
-            } else { contacts.removeAll() }
+            } else { clearContactTrace() }
             if let point=tap, taps.count<40 { taps.append(point) }
             if currentToken.isEmpty { autoInitial=cap }
             currentToken.append(ch)
@@ -1796,7 +1806,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                     currentToken=prefix+ch
                     manualOnly=true
                     autoInitial=false
-                    contacts.removeAll()
+                    clearContactTrace()
                     taps.removeAll()
                 }
             }
@@ -2016,6 +2026,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                               results:[SuggestionItem],live:CursorStamp,batch:[FollowingInput]) {
         guard languageFieldAllowed,connected,documentID==live.id else {return}
         swipeRevision=revision
+        gapSeamMask=0
         currentToken=word
         stamp=live
         isSwipeResult=true
@@ -2142,7 +2153,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             resumeSuggestions()
             return
         }
-        contacts.removeAll()
+        clearContactTrace()
         taps.removeAll()
         if profile.value.options.undo, let undo = lastAutoUndo, let expected = undoStamp, expected == cursor(),
            expected.before.hasSuffix(undo.appliedWord + undo.trailingSeparator) {
@@ -2192,7 +2203,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func finishAutoUndo(_ undo:UndoRecord,extras:[String],live:CursorStamp) {
         count { $0.undos+=1 }
         guard profile.value.shortcuts?[undo.originalTyped] == nil else {return}
-        reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased())
+        if !undo.manualGapSeam {reject(undo.originalTyped.lowercased(),undo.appliedWord.lowercased())}
         guard profile.value.options.suggestions else {return}
         stamp=live
         restoredChoice=undo
@@ -2372,6 +2383,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         let token=String(live.before.reversed().prefix(while:{$0.isLetter}).reversed())
         guard Profile.allowed(token),live.permits(token) else {return}
+        gapSeamMask=0
         currentToken=token
         manualOnly=true
         refreshSuggestionsAsync(expected:live)
@@ -2531,6 +2543,22 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return true
     }
 
+    // Both presentation and an explicit release must still match the exact
+    // current physical marker and the two intact halves. No inferred remote
+    // edit, punctuation or learned spelling is allowed to enter this path.
+    private func validGapSeam(_ word:String,token:String,mask:UInt32)->Bool {
+        guard token.count>=5,token.count<=25,token.utf8.count==token.count,
+              token.allSatisfy({$0.isASCII && $0.isLowercase}),mask.nonzeroBitCount>0,
+              mask.nonzeroBitCount<=2,contacts.count==token.count,
+              (mask >> token.count)==0 else{return false}
+        let halves=word.split(separator:" ",omittingEmptySubsequences:false)
+        guard halves.count==2,halves[0].count>=2,halves[1].count>=2,
+              halves[0].count+halves[1].count+1==token.count else{return false}
+        let index=halves[0].count
+        return (mask & (UInt32(1)<<index)) != 0 &&
+            token.prefix(index)==halves[0] && token.suffix(halves[1].count)==halves[1]
+    }
+
     private func refreshSuggestionsAsync(expected:CursorStamp?) {
         automatic = nil
         generation += 1
@@ -2566,9 +2594,16 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             span.allSatisfy { $0==" " || ($0.isASCII && $0.isLowercase) } &&
             !MixedWords.preserves(prev,after:"") && !profile.value.pins.contains(prev) &&
             !profile.value.pins.contains(lookup) && !profile.hasRejection(lookup)
-        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,joinLeft:mayJoin ? prev : nil) { [weak self] items in
+        let seamMask:UInt32 = gapSeamMask != 0 && gapSeamMask.nonzeroBitCount<=2 &&
+            !shellLiteral && !manualOnly && !manualCase && !isSwipeResult && token==lookup &&
+            profile.value.correct && profile.value.shortcuts?[token]==nil &&
+            profile.value.approvedFixes?[lookup]==nil &&
+            (profile.value.options.mixed==false || !MixedWords.preserves(lookup,after:prev)) &&
+            permitsCorrection(token,lookup) ? gapSeamMask : 0
+        engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,
+                            joinLeft:mayJoin ? prev : nil,gapSeamMask:seamMask) { [weak self] items in
             guard let self,self.languageFieldAllowed, self.generation == ticket, self.stamp == expected else { return }
-            var ranked = items.filter{$0.replacesSuffix==nil}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
+            var ranked = items.filter{$0.replacesSuffix==nil && !$0.isGapSeam}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
             if titleCase && manualCase {
                 ranked=ranked.map { SuggestionItem(word:String($0.word.prefix(1)).uppercased()+String($0.word.dropFirst()),score:$0.score,autoApply:false) }
             }
@@ -2647,6 +2682,21 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 // separately tagged, manual repair for an accidental space.
                 list=Array(list.prefix(2))
                 list.append(joined)
+            } else if seamMask != 0,self.gapSeamMask==seamMask,!self.manualOnly,
+                      self.profile.value.correct,self.profile.value.shortcuts?[token]==nil,
+                      self.profile.value.approvedFixes?[lookup]==nil,self.automatic?.autoApply != true,
+                      !self.shellLiteralContext(token),self.permitsCorrection(token,lookup),
+                      (self.profile.value.options.mixed==false || !MixedWords.preserves(lookup,after:prev)),
+                      let seam=items.first(where:{$0.isGapSeam}),!seam.autoApply,
+                      self.validGapSeam(seam.word,token:token,mask:seamMask),
+                      !list.contains(where:{$0.word==seam.word}) {
+                // Manual third-slot only. Preserve the primary and the raw
+                // literal, including when a learned completion occupies slot two.
+                list=Array(list.prefix(2))
+                if !list.contains(where:{$0.word==token}) {
+                    if list.count==2 {list[1]=literal} else {list.append(literal)}
+                }
+                list.append(seam)
             }
             self.suggestions = Array(list.prefix(3))
             self.rebuildToolbar()
@@ -2668,6 +2718,31 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               stamp==expected else {return}
         let selection=suggestions[sender.tag]
         let chosen=selection.word
+        if selection.isGapSeam {
+            let original=currentToken
+            guard !selection.autoApply,!isSwipeResult,!manualOnly,languageFieldAllowed,profile.value.correct,
+                  profile.value.shortcuts?[original]==nil,profile.value.approvedFixes?[original]==nil,
+                  !shellLiteralContext(original),permitsCorrection(original,original),
+                  (profile.value.options.mixed==false || !MixedWords.preserves(original,after:previousWordBeforeCurrentToken())),
+                  expected.permits(original),expected==cursor(),inputProxy.selectedText?.isEmpty != false,
+                  validGapSeam(chosen,token:original,mask:gapSeamMask) else {resetEditing();return}
+            let committed=chosen+" ",prior=String(expected.before.dropLast(original.count)),epoch=appearanceEpoch
+            let target=CursorStamp(id:expected.id,before:prior,after:expected.after).appending(committed)
+            let empty=CursorStamp(id:expected.id,before:prior,after:expected.after)
+            resetEditing()
+            guard replaceSuffix(original,with:committed,at:expected) else {return}
+            // Only an acknowledged explicit tap gets an undo record. Never
+            // train a joined token, the split phrase, or ambiguous touch offsets.
+            confirmHostEdit(target,suffix:committed,epoch:epoch,echoes:[expected,empty]) { [weak self] live in
+                guard let self else{return}
+                var undo=UndoRecord(originalTyped:original,appliedWord:chosen,trailingSeparator:" ",contextFingerprint:self.currentContextFingerprint())
+                undo.manualGapSeam=true
+                self.undoStamp=live
+                self.lastAutoUndo=undo
+                self.predictNext(String(chosen.split(separator:" ").last ?? ""))
+            }
+            return
+        }
         if let suffix=selection.replacesSuffix {
             guard !isSwipeResult, !manualOnly, !currentToken.isEmpty, languageFieldAllowed,
                   suffix.hasSuffix(" "+currentToken), expected.before.hasSuffix(suffix),
@@ -2687,7 +2762,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             if chosen != undo.originalTyped {
                 let value=chosen+undo.trailingSeparator,epoch=appearanceEpoch
                 guard replaceSuffix(suffix,with:value,at:expected) else {return}
-                if canLearn && chosen==undo.appliedWord,
+                if canLearn && !undo.manualGapSeam && chosen==undo.appliedWord,
                    acknowledgedCursor(replacing(suffix,with:value,at:expected),suffix:value,epoch:epoch) != nil {
                     let literal=undo.originalTyped.lowercased()
                     if profile.value.rejected.removeValue(forKey:literal) != nil {

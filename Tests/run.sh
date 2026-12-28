@@ -24,7 +24,7 @@ for source in Tests/unicode_boundary.cpp Tests/unicode_interleave.cpp; do
   "$cxx" "${flags[@]}" "$source" "$tmp/engine.a" -o "$tmp/unicode-test"
   "$tmp/unicode-test" "$tmp/unicode.tsv"
 done
-for src in CoreEngine/benchmark_and_tests.cpp Tests/check.cpp Tests/blind.cpp Tests/validation.cpp Tests/glide.cpp Tests/bursts.cpp Tests/network.cpp Tests/signature.cpp Tests/length_rescue.cpp Tests/length_concurrency.cpp Tests/seed_correction.cpp Tests/gif_media_safety.cpp Tests/bridge_safety.cpp Tests/contractions.cpp Tests/constrained_ctc.cpp Tests/learning_eviction.cpp Tests/personal_performance.cpp Tests/rejection_state.cpp; do
+for src in CoreEngine/benchmark_and_tests.cpp Tests/check.cpp Tests/blind.cpp Tests/validation.cpp Tests/glide.cpp Tests/bursts.cpp Tests/network.cpp Tests/signature.cpp Tests/length_rescue.cpp Tests/length_concurrency.cpp Tests/seed_correction.cpp Tests/gif_media_safety.cpp Tests/bridge_safety.cpp Tests/contractions.cpp Tests/constrained_ctc.cpp Tests/learning_eviction.cpp Tests/personal_performance.cpp Tests/rejection_state.cpp Tests/gap_seam_manual.cpp; do
   "$cxx" "${flags[@]}" "$src" "$tmp/engine.a" -o "$tmp/test"
   python3 - "$tmp/test" <<'PY'
 import sys,resource,subprocess

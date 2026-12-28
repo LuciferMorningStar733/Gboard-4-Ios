@@ -876,6 +876,48 @@ std::vector<Candidate> Engine::boundary_candidate(const std::string& token,const
     return results;
 }
 
+std::vector<Candidate> Engine::gap_seam_suggestion(const std::string& token,const std::string& prev_word,
+        const std::vector<Point2D>& taps,uint32_t mask) const {
+    // Caller supplies the physical, unadjusted inter-row-gap markers; the
+    // ranking points may have already received the normal learned bias.
+    // Refuse any malformed/stale-sized mask, literal, learned/rejected word,
+    // known entry or prior exact recovery table. No new vocabulary.
+    const size_t n=token.size();
+    if(!autocorrect_enabled_ || !mapped_index() || n<5 || n>25 || taps.size()!=n ||
+       !mask || (mask>>n)!=0 || token.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=std::string::npos ||
+       is_protected_token(token) || shell_literal_context(prev_word) ||
+       lower_to_idx_.count(token) || personal_words_.count(token) || seeded_words_.count(token) ||
+       rejected_pairs_.count(token) || contractions_.count(token) || split_phrases_.count(token) ||
+       attested_literals::contains(token) || curated_literals::contains(token) || dialect_literals::contains(token) ||
+       length_source_covered(token))return {};
+    // The optional worker never ranks more than two marked positions.
+    // This limit is a work budget, not a new confidence or lexical threshold.
+    const uint32_t rest=mask&(mask-1);
+    if(rest&&(rest&(rest-1)))return {};
+    for(const auto& p:taps)if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.x>1||p.y<0||p.y>1)return {};
+    // A marked glyph must be a bottom-row letter. Endpoint or too-short
+    // halves are later ignored as they cannot authorize a two-word split.
+    for(size_t i=0;i<n;++i)if(mask&(uint32_t(1)<<i)){
+        if(std::string_view("zxcvbnm").find(token[i])==std::string_view::npos)return {};
+    }
+    // Preserve any actual automatic decision and all primary candidates.
+    if(!boundary_candidate(token,prev_word,taps).empty())return {};
+    const auto baseline=suggest(token,prev_word,3,taps);
+    std::string unique;
+    for(size_t i=2;i+2<n;++i)if(mask&(uint32_t(1)<<i)){
+        const auto left=token.substr(0,i),right=token.substr(i+1);
+        auto stripped=left+right,expected=left+" "+right;
+        auto points=taps;points.erase(points.begin()+i);
+        const auto ranked=suggest(stripped,prev_word,3,points);
+        if(ranked.empty() || to_lower_ascii(ranked.front().word)!=expected)continue;
+        if(!unique.empty() && unique!=expected)return {}; // ambiguous seam
+        unique=std::move(expected);
+    }
+    if(unique.empty()||std::any_of(baseline.begin(),baseline.end(),[&](const auto& c){return to_lower_ascii(c.word)==unique;}))return {};
+    // Explicitly manual even if the stripped candidate would auto-apply.
+    return {{std::move(unique),0.f,false}};
+}
+
 std::vector<Candidate> Engine::suggest_impl(const std::string& token,const std::string& prev_word,size_t max_out,const std::vector<Point2D>& taps,bool includeManual) const {
     // Attested literal-only forms must not become automatic rewrites merely
     // because the frequency/ranking lexicon lacks them. Do not add them as
@@ -2909,6 +2951,17 @@ size_t gb_engine_boundary_candidate(GBEngineHandle* engine,const char* token,con
         std::vector<glassboard::Point2D> taps;
         if(points && count<=28)for(size_t i=0;i<count;++i)taps.push_back({points[i].x,points[i].y});
         return bridge_export(e.boundary_candidate(token,prev_word?prev_word:"",taps),out,1,true);
+    });
+}
+size_t gb_engine_gap_seam_suggestion(GBEngineHandle* engine,const char* token,const char* prev_word,
+                                    const GBPoint* points,size_t count,uint32_t mask,GBCandidate* out) {
+    if(!engine||!out||!points||count<5||count>25||!mask||!bridge_text(token)||
+       (prev_word&&!bridge_text(prev_word)))return 0;
+    return bridge_read(engine,[&](auto& e){
+        std::vector<glassboard::Point2D> taps;
+        taps.reserve(count);
+        for(size_t i=0;i<count;++i)taps.push_back({points[i].x,points[i].y});
+        return bridge_export(e.gap_seam_suggestion(token,prev_word?prev_word:"",taps,mask),out,1,false);
     });
 }
 size_t gb_engine_decode_swipe(GBEngineHandle* engine, const GBPoint* points, size_t point_count, double duration_ms, const char* prev_word, GBCandidate* out_candidates, size_t max_out) {
