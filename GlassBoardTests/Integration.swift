@@ -3195,3 +3195,96 @@ final class ContactScopeTests:XCTestCase {
         XCTAssertEqual(next.text,"newb")
     }
 }
+
+// User-reported negative contractions on an already-used keyboard. A fresh
+// profile alone could not exercise the historical implicit-learned guard.
+extension Integration {
+    @MainActor func testNegativeContractionsWithLegacyCountsAndExplicitKeeps() throws {
+        let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let forms=[("hasnt","hasn't"),("wasnt","wasn't"),("isnt","isn't"),
+                   ("dont","don't"),("doesnt","doesn't"),("didnt","didn't"),
+                   ("couldnt","couldn't"),("wouldnt","wouldn't"),("shouldnt","shouldn't"),
+                   ("havent","haven't"),("hadnt","hadn't"),("arent","aren't"),
+                   ("werent","weren't"),("neednt","needn't"),("mustnt","mustn't"),("mightnt","mightn't")]
+        let local=LocalProfile(defaults)
+        local.value.correct=true;local.value.learn=true
+        local.value.options.capitalize=false;local.value.options.mixed=true
+        for (raw,_) in forms {local.value.words[raw]=7}
+        local.value.words["cant"]=7;local.value.words["wont"]=7
+        local.value.pins.insert("neednt")
+        local.value.rejected["mustnt"]="mustn't"
+        let doc=Document(),board=KeyboardViewController()
+        board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        func tap(_ id:String)throws {
+            board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            board.textDidChange(nil)
+        }
+        func entry(_ input:String,prefix:String)throws->String {
+            doc.documentIdentifier=UUID();doc.text=prefix
+            board.textDidChange(nil)
+            for c in input {try tap("char_"+String(c))}
+            try tap("space")
+            return doc.text
+        }
+        for warm in [false,true] {
+            if warm {board.waitForTestEngine()}
+            for (raw,corrected) in forms {
+                let target=["neednt","mustnt"].contains(raw) ? raw:corrected
+                XCTAssertEqual(try entry(raw,prefix:"it really "),"it really "+target+" ")
+            }
+            XCTAssertEqual(try entry("cant",prefix:"the "),"the cant ")
+            XCTAssertEqual(try entry("wont",prefix:"his "),"his wont ")
+            XCTAssertEqual(try entry("wasnt",prefix:"sudo "),"sudo wasnt ")
+            XCTAssertEqual(try entry("hasnt",prefix:"config."),"config.hasnt ")
+            XCTAssertEqual(try entry("isnt",prefix:"https://site."),"https://site.isnt ")
+        }
+        XCTAssertEqual(LocalProfile(defaults).value.words["hasnt"],7,"Do not erase learned data")
+        XCTAssertTrue(LocalProfile(defaults).value.pins.contains("neednt"))
+        XCTAssertEqual(LocalProfile(defaults).value.rejected["mustnt"],"mustn't")
+    }
+
+    @MainActor func testNegativeContractionsDuringFastRollingHostEcho() async throws {
+        let keys=LayoutSpec.loadBundled().keys(for:.letters)
+        for scenario in 0..<4 {
+            let suite=UUID().uuidString,defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer {defaults.removePersistentDomain(forName:suite)}
+            let local=LocalProfile(defaults)
+            local.value.correct=true;local.value.options.capitalize=false
+            let doc=Document(),board=KeyboardViewController()
+            board.useTestDefaults(defaults);board.testProxy=doc;board.loadViewIfNeeded()
+            doc.limit=24
+            doc.text="a deliberately long chat message it "
+            let prefix=doc.text
+            func tap(_ id:String)throws {
+                board.canvasDidTapKey(try XCTUnwrap(keys.first{$0.id==id}))
+            }
+            for c in "wasn" {try tap("char_"+String(c))}
+            doc.reportsLater=true
+            try tap("char_t")
+            if scenario==0 {
+                // Space makes the final letter and separator immediately
+                // visible before the following key comes off the canvas.
+                doc.onInsert={ [weak doc] value in
+                    if value==" " {doc?.acknowledge();doc?.reportsLater=false}
+                }
+            }
+            try tap("space")
+            if scenario==0 {
+                XCTAssertEqual(doc.text,prefix+"wasn't ")
+                try tap("char_a")
+                XCTAssertEqual(doc.text,prefix+"wasn't a")
+            } else {
+                XCTAssertEqual(doc.text,prefix+"wasnt ")
+                doc.acknowledge();doc.reportsLater=false
+                if scenario==2 {doc.text="unrelated visible prefix wasnt "}
+                if scenario==3 {doc.documentIdentifier=UUID();doc.text=prefix+"wasnt "}
+                await Task.yield()
+                try await Task.sleep(nanoseconds:40_000_000)
+                XCTAssertEqual(doc.text,scenario==1 ? prefix+"wasn't " :
+                    (scenario==2 ? "unrelated visible prefix wasnt ":prefix+"wasnt "))
+            }
+        }
+    }
+}

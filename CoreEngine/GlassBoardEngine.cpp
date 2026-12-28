@@ -1088,6 +1088,16 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // Protect learned literals from replacement without losing longer completions.
     const bool keep = personal_words_.count(lower) || rejected_pairs_.count(lower);
     if (keep && max_out == 1) return {{token,10,false}};
+    // Exact negative omission is stronger than a fuzzy contraction
+    // or a contextual bigram. In particular wasnt/hasnt and couldnt/wouldnt
+    // share suffixes and were vulnerable to unordered-map iteration order.
+    auto negative=contractions_.find(lower);
+    if(!keep && negative!=contractions_.end() && lower.size()>=4 &&
+       lower.compare(lower.size()-2,2,"nt")==0) {
+        results.push_back({negative->second,12.f,autocorrect_enabled_});
+        if(max_out>1)results.push_back({token,2.f,false});
+        return results;
+    }
     // Context can suggest alternatives but must not silently overwrite a known word.
     if(!keep && token==lower && lower.size()>=3 && lower.size()<=12){
         auto id=lower_to_idx_.find(lower);

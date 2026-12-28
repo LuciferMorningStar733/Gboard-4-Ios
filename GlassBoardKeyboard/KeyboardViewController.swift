@@ -1249,20 +1249,33 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
               let replacement=correction(for:currentToken,previous:previousWordBeforeCurrentToken()) else {return false}
         let typed=currentToken
         let spaced=expected.appending(" ")
+        let suffix=typed+" "
+        let epoch=appearanceEpoch
         resetEditing()
         let ticket=generation
         inputProxy.insertText(" ")
-        DispatchQueue.main.async { [weak self] in
-            guard let self,self.generation==ticket,self.cursor()==spaced,
-                  self.profile.value.correct,self.proseField,self.activeDrawer == .none,
-                  self.floating==nil,self.pendingEcho==nil else {return}
-            let prefix=String(expected.before.dropLast(typed.count))
-            self.resetEditing()
-            guard self.replaceSuffix(typed+" ",with:replacement+" ",at:spaced) else {return}
-            self.undoStamp=CursorStamp(id:expected.id,before:prefix,after:expected.after).appending(replacement+" ")
-            self.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:" ",contextFingerprint:self.currentContextFingerprint())
-            self.count{$0.words+=1;$0.corrections+=1;$0.taps+=1}
-            self.predictNext(replacement)
+        func finish(_ controller:KeyboardViewController)->Bool {
+            guard controller.generation==ticket,controller.appearanceEpoch==epoch,
+                  controller.profile.value.correct,controller.proseField,controller.activeDrawer == .none,
+                  controller.floating==nil,controller.pendingEcho==nil,
+                  let live=controller.acknowledgedCursor(spaced,suffix:suffix,epoch:epoch) else {return false}
+            let intended=controller.replacing(suffix,with:replacement+" ",at:live)
+            controller.resetEditing()
+            guard controller.replaceSuffix(suffix,with:replacement+" ",at:live) else {return true}
+            controller.undoStamp=controller.verifiedResult(intended,suffix:replacement+" ")
+            controller.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:" ",contextFingerprint:controller.currentContextFingerprint())
+            controller.count{$0.words+=1;$0.corrections+=1;$0.taps+=1}
+            controller.predictNext(replacement)
+            return true
+        }
+        // If Space already made the exact text visible, commit before the
+        // next fast tap can invalidate this revision. A shortened rolling
+        // window is accepted only with the existing complete-suffix check.
+        if !finish(self) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else {return}
+                _=finish(self)
+            }
         }
         return true
     }
@@ -1882,7 +1895,10 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if shellLiteralContext(typed) {return false}
         if lookup.utf8.count>=3,lookup.utf8.count<=20,
            lookup.withCString({gb_engine_is_attested_literal($0)}) {return false}
-        return Self.coldCorrection(lookup) != nil ||
+        // Old profiles may count unpunctuated negative contractions as
+        // learned words. An implicit count is not an explicit keep decision.
+        // Do not override pins, rejections, shell or attested literal guards.
+        return Self.coldCorrection(lookup) != nil || Self.unambiguousNegativeOmission(lookup) ||
             ((p.words[lookup] ?? 0)<3 && (p.words[typed] ?? 0)<3)
     }
     private static let immediateCorrections = [
@@ -1897,6 +1913,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         "shes":"she's", "hes":"he's", "shouldve":"should've", "couldve":"could've", "wouldve":"would've",
         "didnt":"didn't", "inthe":"in the", "alot":"a lot", "thankyou":"thank you"
     ]
+
+    // 'cant' and 'wont' are real standalone English words too; never
+    // override learned counts for those ambiguous spellings.
+    private static func unambiguousNegativeOmission(_ token:String)->Bool {
+        token != "cant" && token != "wont" &&
+            immediateCorrections[token]?.hasSuffix("n't") == true
+    }
 
     // Cold-start fallback for dropped doubles in frequent words. Include
     // only reviewed pairs where the shortened spelling is not another word.
