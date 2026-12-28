@@ -410,17 +410,20 @@ struct KeyboardDrawerView: View {
                 Text("Saved local GIFs").font(.caption.bold())
                 Text("Capture only GIFs you own or are authorised to store.").font(.caption2).foregroundStyle(.secondary)
                 Button("Capture GIF from clipboard") {
-                    guard UIPasteboard.general.contains(pasteboardTypes:["com.compuserve.gif"]),
-                          clipboard.captureSystemPasteboardOnTap(hasFullAccess:true) != nil else { onToast("Copy a GIF first"); return }
+                    guard clipboard.captureGIFOnTap(hasFullAccess:hasFullAccess) != nil else {
+                        onToast("No usable GIF, or keyboard memory is low"); return
+                    }
                     snippets = clipboard.loadSnippets()
                 }
                 ScrollView(.horizontal) {
-                    HStack {
+                    LazyHStack {
                         ForEach(snippets.filter { $0.imageFilename?.hasSuffix(".gif") == true }) { item in
-                            if let thumb = clipboard.thumbnail(item) {
-                                Button {
-                                    if clipboard.copyImageToPasteboard(item,hasFullAccess:hasFullAccess) { onToast("GIF copied — tap Paste") }
-                                } label: { Image(uiImage:thumb).resizable().scaledToFit().frame(height:55) }
+                            Button {
+                                if clipboard.copyImageToPasteboard(item,hasFullAccess:hasFullAccess) {onToast("GIF copied — tap Paste")}
+                                else {onToast("Saved GIF unavailable or keyboard memory is low")}
+                            } label: {
+                                LocalGIFPreviewTile(item:item,store:clipboard)
+                                    .frame(width:80,height:55).accessibilityLabel("Copy saved GIF")
                             }
                         }
                     }
@@ -525,32 +528,38 @@ private struct GIFSearch:View {
     @State private var activeQuery=""
     @State private var queryEditing=false
     @State private var results=[GIFResult]()
+    @State private var pageOffset=0
+    @State private var nextOffset:Int?
     @State private var work:Task<Void,Never>?
     @State private var message=""
     @State private var generation=UUID()
     private static let categories=["Reactions","Laugh","Love","Celebration","Sad","Sports","Memes","Animals","Work","Thank you","Good morning"]
     private func cancel(){generation=UUID();work?.cancel();work=nil}
-    private func submit(_ value:String){
-        guard access, !value.isEmpty else{return}
-        cancel();results=[];activeQuery=value;query=value;queryEditing=false;message="Searching…"
+    private func submit(_ value:String,offset:Int=0){
+        guard access,!value.isEmpty,(0...GIFSearchPage.maxOffset).contains(offset) else{return}
+        cancel();results=[];nextOffset=nil;pageOffset=offset;activeQuery=value;query=value;queryEditing=false;message="Searching…"
         let ticket=generation
         work=Task { @MainActor in
             defer {if generation==ticket {work=nil}}
             do {
-                let found=try await service.searchGIF(value,access:access)
+                let page=try await service.searchGIFPage(value,offset:offset,access:access)
                 guard !Task.isCancelled,generation==ticket else{return}
-                results=found;message=found.isEmpty ? "No matches" : "Tap a result to copy the GIF"
+                results=page.items;pageOffset=page.offset;nextOffset=page.nextOffset
+                message=page.items.isEmpty ? "No usable results on this page" : "Tap a result to copy the GIF"
             } catch {if !Task.isCancelled,generation==ticket {message=serviceMessage(error)}}
         }
     }
     private func copy(_ item:GIFResult){
         guard access,work==nil else{return}
+        guard GIFMediaValidation.hasHeadroom(12*1024*1024) else {message="Keyboard memory is low. Reopen to copy a GIF.";return}
+        message="Copying GIF…"
         let ticket=generation
         work=Task { @MainActor in
             defer {if generation==ticket {work=nil}}
             do {
-                let data=try await service.gifBytes(item.images.fixed_width.url,access:access)
+                let data=try await service.gifBytes(item.gifURL,access:access)
                 guard !Task.isCancelled,generation==ticket else{return}
+                guard GIFMediaValidation.hasHeadroom(8*1024*1024) else {message="Keyboard memory is low. Reopen to copy a GIF.";return}
                 UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
                 message="GIF copied — tap Paste in the host app"
             }catch{if !Task.isCancelled,generation==ticket {message=serviceMessage(error)}}
@@ -558,14 +567,20 @@ private struct GIFSearch:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:5) {
-            DisclosureGroup("Powered by GIPHY • API setup") {
-                Text("Online browsing uses your own GIPHY API key, saved in the keyboard Keychain. Provider limits apply. Only the query displayed here is sent, never the host text. Offline captures work without this key.")
+            HStack {
+                Image("PoweredByGIPHY").resizable().scaledToFit().frame(width:100,height:24)
+                    .accessibilityLabel("Powered By GIPHY")
+                Spacer()
+                Text("Online results").font(.caption2).foregroundStyle(.secondary)
+            }
+            DisclosureGroup("GIPHY API setup") {
+                Text("Online browsing uses your own GIPHY API key, saved in the keyboard Keychain. Provider limits apply. Only the query displayed here is sent, never the host text. Each page is requested only when you tap. GIFs up to 4 MB are supported, within image and frame limits. Offline captures work without this key.")
                 PasteButton(payloadType:String.self){ values in
                     if let k=values.first,k.count>15,k.count<150,!k.contains(where:{$0.isWhitespace}) {
                         message=service.saveAPIKeyToKeychain(k) ? "Key saved. Clear the clipboard afterwards." : "Keychain unavailable"
                     }
                 }
-                Button("Remove GIPHY key",role:.destructive){cancel();service.deleteAPIKeyFromKeychain();results=[];activeQuery="";message=""}
+                Button("Remove GIPHY key",role:.destructive){cancel();service.deleteAPIKeyFromKeychain();results=[];activeQuery="";pageOffset=0;nextOffset=nil;message=""}
             }
             ScrollView(.horizontal,showsIndicators:false){
                 HStack(spacing:6){ForEach(Self.categories,id:\.self){category in
@@ -578,7 +593,7 @@ private struct GIFSearch:View {
                 Spacer(minLength:2)
                 if queryEditing {Button("Done"){queryEditing=false}}
                 PasteButton(payloadType:String.self){items in
-                    cancel();results=[];activeQuery="";query=""
+                    cancel();results=[];activeQuery="";query="";pageOffset=0;nextOffset=nil
                     if let value=items.first,value.count<=48,GeminiFixService.permitted(value){query=value;message=""}
                     else {message="Paste up to 48 non-sensitive characters, without numbers."}
                 }.accessibilityLabel("Paste GIF query")
@@ -586,28 +601,40 @@ private struct GIFSearch:View {
                 else {Button("Search"){submit(query)}.disabled(query.isEmpty)}
             }
             if queryEditing {ClipQuery(text:$query)}
-            if !query.isEmpty {Button("Clear query"){cancel();query="";activeQuery="";results=[];message=""}}
+            if !query.isEmpty {Button("Clear query"){cancel();query="";activeQuery="";results=[];pageOffset=0;nextOffset=nil;message=""}}
             if !message.isEmpty {Text(message).accessibilityIdentifier("synapse.gif.status")}
+            if !activeQuery.isEmpty,query==activeQuery,(pageOffset>0 || nextOffset != nil) {
+                HStack {
+                    Button("Previous"){submit(activeQuery,offset:max(0,pageOffset-GIFSearchPage.pageSize))}
+                        .disabled(work != nil || pageOffset==0)
+                    Spacer()
+                    Text("Page \(pageOffset/GIFSearchPage.pageSize+1)").monospacedDigit()
+                    Spacer()
+                    Button("Next"){if let offset=nextOffset {submit(activeQuery,offset:offset)}}
+                        .disabled(work != nil || nextOffset==nil)
+                }.font(.caption)
+            }
             ScrollView(.horizontal,showsIndicators:false){
                 LazyHStack(spacing:6){
                     ForEach(results){item in
                         Button{copy(item)} label:{
-                            GIFPreviewTile(url:item.images.fixed_width_small_still.url,title:item.title,service:service,access:access)
+                            GIFPreviewTile(url:item.previewURL,title:item.title,service:service,access:access)
                                 .frame(width:85,height:60).accessibilityLabel(item.title)
                         }.disabled(work != nil)
                     }
                 }
             }
         }.onChange(of:query){_,newValue in
-            if newValue != activeQuery {cancel();results=[];message=""}
-        }.onDisappear{cancel();results=[]}
+            if newValue != activeQuery {cancel();results=[];pageOffset=0;nextOffset=nil;message=""}
+        }.onChange(of:access){_,enabled in if !enabled {cancel();results=[];pageOffset=0;nextOffset=nil;message=""}}
+        .onDisappear{cancel();results=[];pageOffset=0;nextOffset=nil}
     }
 }
 
 /// Only a small still preview is decoded, with no shared URL cache. The
 /// visible tile owns the downsampled image and drops it when dismissed.
 private struct GIFPreviewTile:View {
-    let url:URL
+    let url:URL?
     let title:String
     let service:GeminiFixService
     let access:Bool
@@ -617,14 +644,32 @@ private struct GIFPreviewTile:View {
             if let thumbnail {Image(uiImage:thumbnail).resizable().scaledToFit()}
             else {Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)}
         }.task(id:url){
-            guard access,thumbnail==nil else{return}
+            guard access,thumbnail==nil,let url,GIFMediaValidation.hasHeadroom(8*1024*1024) else{return}
             do {
                 let data=try await service.gifThumbnailBytes(url,access:access)
-                guard !Task.isCancelled,
-                      let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+                guard !Task.isCancelled,GIFMediaValidation.hasHeadroom(8*1024*1024),
+                      let source=GIFMediaValidation.previewSource(data),
                       let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:128,kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else{return}
                 thumbnail=UIImage(cgImage:image)
             } catch { /* Accessible title remains available without preview. */ }
+        }.onDisappear{thumbnail=nil}
+    }
+}
+
+/// Saved GIF tiles lazily decode one bounded still, never the animation.
+private struct LocalGIFPreviewTile:View {
+    let item:ClipboardSnippet
+    let store:LocalClipboardStore
+    @State private var thumbnail:UIImage?
+    var body:some View {
+        Group {
+            if let thumbnail {Image(uiImage:thumbnail).resizable().scaledToFit()}
+            else {Label("GIF",systemImage:"photo").font(.caption2)}
+        }.task(id:item.id){
+            guard !Task.isCancelled,thumbnail==nil else{return}
+            let image=store.thumbnail(item)
+            guard !Task.isCancelled else{return}
+            thumbnail=image
         }.onDisappear{thumbnail=nil}
     }
 }

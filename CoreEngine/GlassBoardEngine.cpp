@@ -27,6 +27,7 @@
 #include "NextWords.hpp"
 #include "Bigram.hpp"
 #include "GlassBoardBridge.h"
+#include "GIFMediaSafety.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -2833,3 +2834,7 @@ extern "C" void gb_engine_set_centers(GBEngineHandle* engine,const GBPoint* poin
     engine->impl.set_centers(centers);
 }
 
+
+extern "C" bool gb_gif_plausible(const uint8_t* bytes, size_t size) {
+    return gif_media::plausible(bytes,size);
+}

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 extern id _Nullable GBCurrentProxy(id _Nullable controller);
@@ -17,6 +18,9 @@ extern GBDocumentIdentity GBReadDocumentID(id _Nullable object);
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Bounded, allocation-free GIF container validation; no decoding.
+bool gb_gif_plausible(const uint8_t* bytes, size_t size);
 
 typedef struct GBEngineHandle GBEngineHandle;
 

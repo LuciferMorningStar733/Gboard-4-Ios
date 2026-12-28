@@ -160,9 +160,11 @@ public final class LocalClipboardStore {
     // drawer requests a small thumbnail only when one is on screen.
     func saveEncodedImage(_ data:Data)->ClipboardSnippet? {
         guard !data.isEmpty,data.count<=4_000_000,
+              !GIFMediaValidation.hasGIFHeader(data) || GIFMediaValidation.validGIF(data),
               let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
               let raw=CGImageSourceGetType(source),let type=UTType(raw as String),
               [UTType.gif,.heic,.jpeg,.png,.webP].contains(type),
+              type != .gif || GIFMediaValidation.validGIF(data),
               let ext=type.preferredFilenameExtension,
               let meta=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
               let width=meta[kCGImagePropertyPixelWidth] as? Int,let height=meta[kCGImagePropertyPixelHeight] as? Int,
@@ -201,12 +203,26 @@ public final class LocalClipboardStore {
         return nil
     }
 
+    /// Explicit GIF drawer capture: ask only for advertised GIF bytes.
+    /// Never fall back to another image representation or clipboard text.
+    func captureGIFOnTap(hasFullAccess:Bool)->ClipboardSnippet? {
+        guard hasFullAccess,GIFMediaValidation.hasHeadroom(12*1024*1024) else{return nil}
+        let board=UIPasteboard.general
+        guard board.contains(pasteboardTypes:[UTType.gif.identifier]),
+              let data=board.data(forPasteboardType:UTType.gif.identifier),
+              GIFMediaValidation.validGIF(data) else{return nil}
+        return saveEncodedImage(data)
+    }
+
     /// Places a stored image back onto UIPasteboard so the user can tap Paste in the host app.
     public func copyImageToPasteboard(_ item: ClipboardSnippet, hasFullAccess: Bool) -> Bool {
         guard hasFullAccess else { return false }
         guard item.kind == .image,let name=item.imageFilename,
               let type=UTType(filenameExtension:(name as NSString).pathExtension),type.conforms(to:.image),
-              let data=try? Data(contentsOf:imageDir.appendingPathComponent(name),options:.mappedIfSafe) else {return false}
+              GIFMediaValidation.hasHeadroom(12*1024*1024),
+              let data=try? Data(contentsOf:imageDir.appendingPathComponent(name),options:.mappedIfSafe),
+              !data.isEmpty,data.count<=4_000_000,
+              type != .gif || GIFMediaValidation.validGIF(data) else {return false}
         UIPasteboard.general.setData(data,forPasteboardType:type.identifier)
         return true
     }
@@ -235,9 +251,13 @@ public final class LocalClipboardStore {
 import ImageIO
 extension LocalClipboardStore {
     func thumbnail(_ item:ClipboardSnippet) -> UIImage? {
-        guard let name = item.imageFilename,
-              let source = CGImageSourceCreateWithURL(imageDir.appendingPathComponent(name) as CFURL,nil),
-              let thumb = CGImageSourceCreateThumbnailAtIndex(source,0,[
+        guard let name=item.imageFilename,GIFMediaValidation.hasHeadroom(8*1024*1024),
+              let data=try? Data(contentsOf:imageDir.appendingPathComponent(name),options:.mappedIfSafe),
+              !data.isEmpty,data.count<=4_000_000,
+              !GIFMediaValidation.hasGIFHeader(data) || GIFMediaValidation.validGIF(data),
+              let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
+              GIFMediaValidation.boundedProperties(source,maxPixels:6_000_000),
+              let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceCreateThumbnailWithTransform:true,
                 kCGImageSourceThumbnailMaxPixelSize:200

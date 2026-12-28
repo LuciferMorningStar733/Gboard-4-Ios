@@ -1,19 +1,23 @@
 import XCTest
 import Foundation
+import UIKit
 @testable import GlassBoard
 
 private final class GIFMediaStub: URLProtocol {
+    static let goodGIF=Data(base64Encoded:"R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBCgABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7")!
     override class func canInit(with request:URLRequest)->Bool {true}
     override class func canonicalRequest(for request:URLRequest)->URLRequest {request}
     override func startLoading() {
         guard let url=request.url else {return}
         var status=200
-        var data=Data("GIF89a".utf8)
+        var data=Self.goodGIF
         var headers=["Content-Type":"image/gif","Content-Length":String(data.count)]
         switch url.lastPathComponent {
         case "large": data=Data(repeating:0,count:4_000_001);headers["Content-Length"]="4000001"
         case "large-preview": data=Data(repeating:0,count:220_001);headers["Content-Length"]="220001"
         case "wrong-version": data=Data("GIF8xx".utf8);headers["Content-Length"]=String(data.count)
+        case "truncated": data=Data(Self.goodGIF.dropLast());headers["Content-Length"]=String(data.count)
+        case "header-only": data=Data("GIF89a".utf8);headers["Content-Length"]=String(data.count)
         case "wrong-magic": data=Data("not a gif".utf8);headers["Content-Length"]=String(data.count)
         case "not-image": headers["Content-Type"]="text/plain"
         case "not-success":status=404
@@ -44,10 +48,10 @@ final class GIFMediaGuards:XCTestCase {
         do {_ = try await service.gifThumbnailBytes(url,access:false);XCTFail("Full Access must be mandatory")}
         catch{XCTAssertEqual(error as? GeminiFixError,.disclosureNotAccepted)}
         let good=try await service.gifBytes(url,access:true)
-        XCTAssertEqual(good,Data("GIF89a".utf8))
+        XCTAssertEqual(good,GIFMediaStub.goodGIF)
         let thumbnail=try await service.gifThumbnailBytes(url,access:true)
-        XCTAssertEqual(thumbnail,Data("GIF89a".utf8))
-        for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large","https://media.giphy.com/wrong-magic","https://media.giphy.com/wrong-version","https://media.giphy.com/not-success"] {
+        XCTAssertEqual(thumbnail,GIFMediaStub.goodGIF)
+        for invalid in ["https://media.giphy.com.example.org/gif","https://media.giphy.com/large","https://media.giphy.com/wrong-magic","https://media.giphy.com/wrong-version","https://media.giphy.com/truncated","https://media.giphy.com/header-only","https://media.giphy.com/not-success"] {
             do {_=try await service.gifBytes(URL(string:invalid)!,access:true);XCTFail(invalid)}
             catch{XCTAssertEqual(error as? GeminiFixError,.invalidResponse,invalid)}
         }
@@ -71,6 +75,69 @@ final class GIFMediaGuards:XCTestCase {
         }
         do {_=try await service.gifSearchResponse(URL(string:"https://api.giphy.com/v1/gifs/search?mock=quota")!,access:true);XCTFail("Quota error must be distinct")}
         catch{XCTAssertEqual(error as? GeminiFixError,.quotaExceeded429)}
+    }
+
+    func testSearchSkipsIncompleteResultsAndKeepsTitleFallback()throws {
+        let valid="https://media1.giphy.com/mock/gif"
+        let still="https://media1.giphy.com/mock/still"
+        var rows:[Any]=[
+            ["id":"first","title":"Reaction","images":["fixed_width":["url":valid],"fixed_width_small_still":["url":still]]],
+            ["id":"fallback","images":["fixed_width_small":["url":valid]]],
+            ["id":"bad","images":["fixed_width":["url":"https://giphy.com.example.org/no"]]],
+            ["id":"duplicate","images":["fixed_width":["url":valid]]],
+            ["id":"duplicate","images":["fixed_width":["url":valid]]],
+            "malformed row",
+            ["id":"missing","images":["fixed_width_small_still":["url":still]]]
+        ]
+        for i in 0..<12 {rows.append(["id":"item-\(i)","images":["fixed_width":["url":valid]]])}
+        let data=try JSONSerialization.data(withJSONObject:["data":rows])
+        let result=try GIFResult.decodeSearchResults(data)
+        XCTAssertEqual(result.count,8)
+        XCTAssertEqual(result.prefix(3).map(\.id),["first","fallback","duplicate"])
+        XCTAssertEqual(result.first?.previewURL?.absoluteString,still)
+        XCTAssertNil(result[1].previewURL)
+        XCTAssertEqual(result[1].title,"GIF")
+        XCTAssertEqual(result[1].gifURL.absoluteString,valid)
+        XCTAssertThrowsError(try GIFResult.decodeSearchResults(Data("{}".utf8)))
+        XCTAssertFalse(GIFResult.allowed(URL(string:"https://media.giphy.com:444/gif")!))
+    }
+
+    @MainActor func testRealGIFContainerAndPreviewValidation()throws {
+        let valid=GIFMediaStub.goodGIF
+        XCTAssertTrue(GIFMediaValidation.validGIF(valid))
+        XCTAssertNotNil(GIFMediaValidation.previewSource(valid))
+        XCTAssertFalse(GIFMediaValidation.validGIF(Data(valid.dropLast())))
+        XCTAssertFalse(GIFMediaValidation.validGIF(Data("GIF89a".utf8)))
+        XCTAssertNil(GIFMediaValidation.previewSource(Data("GIF89a".utf8)))
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let store=LocalClipboardStore(defaults:defaults)
+        defer {store.loadSnippets().forEach {store.deleteItem(id:$0.id)}}
+        XCTAssertNil(store.captureGIFOnTap(hasFullAccess:false))
+        XCTAssertNil(store.saveEncodedImage(Data(valid.dropLast())))
+        let saved=try XCTUnwrap(store.saveEncodedImage(valid))
+        XCTAssertTrue(saved.imageFilename?.hasSuffix(".gif")==true)
+        XCTAssertNotNil(store.thumbnail(saved))
+    }
+
+    @MainActor func testExplicitPagingAndAttributionAsset()throws {
+        let row:[String:Any]=["id":"one","images":["fixed_width":["url":"https://media.giphy.com/mock/gif"]]]
+        let rows:[Any]=[row,"malformed provider row"]
+        let first=try JSONSerialization.data(withJSONObject:["data":rows,"pagination":["offset":0,"count":8,"total_count":17]])
+        let page=try GIFSearchPage.decode(first,requestedOffset:0)
+        XCTAssertEqual(page.items.count,1)
+        XCTAssertEqual(page.nextOffset,8)
+        let second=try GIFSearchPage.decode(first,requestedOffset:8)
+        XCTAssertEqual(second.offset,8)
+        XCTAssertEqual(second.nextOffset,16)
+        let final=try GIFSearchPage.decode(first,requestedOffset:16)
+        XCTAssertNil(final.nextOffset)
+        XCTAssertNil(try GIFSearchPage.decode(first,requestedOffset:4999).nextOffset)
+        XCTAssertThrowsError(try GIFSearchPage.decode(first,requestedOffset:5000))
+        let malformedPagination=try JSONSerialization.data(withJSONObject:["data":rows,"pagination":"unavailable"])
+        XCTAssertEqual(try GIFSearchPage.decode(malformedPagination,requestedOffset:0).items.count,1)
+        XCTAssertNotNil(UIImage(named:"PoweredByGIPHY"))
     }
 
 }

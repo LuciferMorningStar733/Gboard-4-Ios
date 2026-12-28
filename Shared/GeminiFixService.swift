@@ -338,35 +338,108 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 struct GIFResult:Decodable,Identifiable {
-    struct Media:Decodable { let url:URL }
-    struct Images:Decodable { let fixed_width_small_still:Media; let fixed_width:Media }
     let id:String
     let title:String
-    let images:Images
+    let previewURL:URL?
+    let gifURL:URL
+    private enum Keys:String,CodingKey {case id,title,images}
+    private enum Rendition:String,CodingKey {case fixed_width,fixed_width_small,fixed_width_small_still,fixed_width_still}
+    private enum MediaKey:String,CodingKey {case url}
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:Keys.self)
+        let rawID=try c.decode(String.self,forKey:.id)
+        guard !rawID.isEmpty,rawID.utf8.count<=128 else {throw GeminiFixError.invalidResponse}
+        let images=try c.nestedContainer(keyedBy:Rendition.self,forKey:.images)
+        func rendition(_ key:Rendition)->URL? {
+            guard let media=try? images.nestedContainer(keyedBy:MediaKey.self,forKey:key),
+                  let raw=try? media.decode(String.self,forKey:.url),raw.utf8.count<=2048,
+                  let url=URL(string:raw),Self.allowed(url) else{return nil}
+            return url
+        }
+        guard let animation=rendition(.fixed_width) ?? rendition(.fixed_width_small) else {throw GeminiFixError.invalidResponse}
+        id=rawID;gifURL=animation
+        let caption=(try? c.decode(String.self,forKey:.title))?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        title=caption.isEmpty ? "GIF" : String(caption.prefix(120))
+        previewURL=rendition(.fixed_width_small_still) ?? rendition(.fixed_width_still)
+    }
     static func allowed(_ url:URL)->Bool {
-        url.scheme=="https" && url.host?.hasSuffix(".giphy.com")==true && url.user==nil
+        url.scheme?.lowercased()=="https" && url.host?.lowercased().hasSuffix(".giphy.com")==true &&
+            url.user==nil && url.password==nil && (url.port==nil || url.port==443)
+    }
+    /// A provider response can omit individual renditions. Retain usable
+    /// results, render title-only if no still is available, and never request
+    /// an invalid URL or duplicate media item.
+    static func decodeSearchResults(_ data:Data)throws->[GIFResult] {
+        try GIFSearchPage.decode(data,requestedOffset:0).items
     }
 }
+
+struct GIFSearchPage {
+    static let pageSize=8
+    static let maxOffset=4999
+    let items:[GIFResult]
+    let offset:Int
+    let nextOffset:Int?
+    static func decode(_ data:Data,requestedOffset:Int)throws->GIFSearchPage {
+        guard (0...maxOffset).contains(requestedOffset) else {throw GeminiFixError.invalidResponse}
+        struct Entry:Decodable {
+            let value:GIFResult?
+            init(from decoder:Decoder)throws {value=try? GIFResult(from:decoder)}
+        }
+        struct Pagination:Decodable {
+            let offset:Int?
+            let count:Int?
+            let total_count:Int?
+        }
+        struct Results:Decodable {
+            let data:[Entry]
+            let pagination:Pagination?
+            private enum Keys:String,CodingKey {case data,pagination}
+            init(from decoder:Decoder)throws {
+                let c=try decoder.container(keyedBy:Keys.self)
+                data=try c.decode([Entry].self,forKey:.data)
+                pagination=try? c.decode(Pagination.self,forKey:.pagination)
+            }
+        }
+        guard let response=try? JSONDecoder().decode(Results.self,from:data) else {throw GeminiFixError.invalidResponse}
+        var seen=Set<String>();var selected=[GIFResult]()
+        for entry in response.data {
+            guard let item=entry.value,seen.insert(item.id).inserted else{continue}
+            selected.append(item)
+            if selected.count==pageSize{break}
+        }
+        // Page size is bounded; malformed/missing renditions do not change
+        // the provider's offset. Only an explicit tap requests another page.
+        let upcoming=requestedOffset+pageSize
+        let count=response.pagination?.count ?? response.data.count
+        let total=response.pagination?.total_count
+        let more=upcoming<=maxOffset && count>0 && (total.map{upcoming<$0} ?? (count>=pageSize))
+        return GIFSearchPage(items:selected,offset:requestedOffset,nextOffset:more ? upcoming:nil)
+    }
+}
+
 extension GeminiFixService {
     func searchGIF(_ query:String,access:Bool) async throws -> [GIFResult] {
+        try await searchGIFPage(query,offset:0,access:access).items
+    }
+    func searchGIFPage(_ query:String,offset:Int,access:Bool) async throws -> GIFSearchPage {
         guard access,Self.permitted(query),query.count<=48 else {throw GeminiFixError.disclosureNotAccepted}
+        guard (0...GIFSearchPage.maxOffset).contains(offset) else {throw GeminiFixError.invalidResponse}
         guard let key=loadAPIKeyFromKeychain(),!key.isEmpty else {throw GeminiFixError.missingCredentials}
         var components=URLComponents(string:"https://api.giphy.com/v1/gifs/search")!
         components.queryItems=[URLQueryItem(name:"api_key",value:key),URLQueryItem(name:"q",value:query),
-            URLQueryItem(name:"limit",value:"8"),URLQueryItem(name:"rating",value:"pg")]
+            URLQueryItem(name:"limit",value:String(GIFSearchPage.pageSize)),URLQueryItem(name:"offset",value:String(offset)),
+            URLQueryItem(name:"rating",value:"pg")]
         guard let url=components.url else {throw GeminiFixError.invalidResponse}
         let data=try await gifSearchResponse(url,access:access)
-        struct Results:Decodable {let data:[GIFResult]}
-        return try JSONDecoder().decode(Results.self,from:data).data.filter {
-            GIFResult.allowed($0.images.fixed_width_small_still.url) && GIFResult.allowed($0.images.fixed_width.url)
-        }
+        return try GIFSearchPage.decode(data,requestedOffset:offset)
     }
     // Apply the response bound while downloading, not after a potentially
     // unbounded JSON response has already been allocated by URLSession.
     func gifSearchResponse(_ url:URL,access:Bool) async throws -> Data {
         guard access else {throw GeminiFixError.disclosureNotAccepted}
         guard url.scheme=="https",url.host=="api.giphy.com",url.path=="/v1/gifs/search",
-              url.user==nil else {throw GeminiFixError.invalidResponse}
+              url.user==nil,url.password==nil,(url.port==nil || url.port==443) else {throw GeminiFixError.invalidResponse}
         return try await boundedGIFResponse(url,limit:1_000_000,thumbnail:false,search:true)
     }
     private func boundedGIFMedia(_ url:URL,access:Bool,limit:Int,thumbnail:Bool) async throws -> Data {
@@ -385,6 +458,7 @@ extension GeminiFixService {
             if response.expectedContentLength>0 {data.reserveCapacity(Int(response.expectedContentLength))}
             for try await byte in stream {
                 if data.count>=limit {throw GeminiFixError.invalidResponse}
+                if (data.count & 4095) == 0 {try Task.checkCancellation()}
                 data.append(byte)
             }
             return data
@@ -399,7 +473,7 @@ extension GeminiFixService {
     }
     func gifBytes(_ url:URL,access:Bool) async throws -> Data {
         let data=try await boundedGIFMedia(url,access:access,limit:4_000_000,thumbnail:false)
-        guard data.starts(with:Data("GIF87a".utf8)) || data.starts(with:Data("GIF89a".utf8)) else {throw GeminiFixError.invalidResponse}
+        guard GIFMediaValidation.validGIF(data) else {throw GeminiFixError.invalidResponse}
         return data
     }
 }
