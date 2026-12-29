@@ -779,10 +779,24 @@ void Engine::record_acceptance(const std::string& word) {
 
 void Engine::cache_geometry() {
     for(int i=0;i<26;++i)centers_[i]=key_centers_.at(char('a'+i));
+    // Match only the bundled QWERTY layout after Profile.layout removes the
+    // number row. Custom/rearranged geometry and the original layout retain
+    // their exact prior correction behavior. Swipe templates keep raw spacing.
+    static constexpr std::array<Point2D,26> reference{{{0.1067f,0.571f},{0.5998f,0.733f},{0.4002f,0.733f},{0.3033f,0.571f},{0.2543f,0.409f},{0.4017f,0.571f},{0.5f,0.571f},{0.5983f,0.571f},{0.7457f,0.409f},{0.6967f,0.571f},{0.795f,0.571f},{0.8933f,0.571f},{0.7993f,0.733f},{0.6995f,0.733f},{0.844f,0.409f},{0.9424f,0.409f},{0.0576f,0.409f},{0.3526f,0.409f},{0.205f,0.571f},{0.4509f,0.409f},{0.6474f,0.409f},{0.5f,0.733f},{0.156f,0.409f},{0.3005f,0.733f},{0.5491f,0.409f},{0.2007f,0.733f}}};
+    constexpr double stretch=.82/(1-.34);
+    bool collapsed=true;
+    for(int i=0;i<26;++i){
+        const double expected=.18+(double(reference[i].y)-.34)*stretch;
+        collapsed &= std::abs(double(centers_[i].x)-reference[i].x)<1e-5 &&
+                     std::abs(double(centers_[i].y)-expected)<1e-5;
+    }
+    tapYScale_=collapsed ? float(1./stretch) : 1.f;
     for(int i=0;i<26;++i)for(int j=0;j<26;++j){
-        float d=std::hypot(centers_[i].x-centers_[j].x,centers_[i].y-centers_[j].y);
+        const float dx=centers_[i].x-centers_[j].x,dy=centers_[i].y-centers_[j].y;
+        float d=std::hypot(dx,dy);
         spacing_[i][j]=d;
-        substitution_[i][j]=i==j ? 0.f : d<=0.125f ? 0.42f : d<=0.195f ? 0.62f : 1.f;
+        const float tapD=collapsed ? std::hypot(dx,dy*tapYScale_) : d;
+        substitution_[i][j]=i==j ? 0.f : tapD<=0.125f ? 0.42f : tapD<=0.195f ? 0.62f : 1.f;
     }
 }
 
@@ -1373,7 +1387,7 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
     // instead of repeating hash lookups for every beam and lexicon path.
     std::array<std::array<float,26>,32> tapDistance;
     if(spatial)for(size_t i=0;i<taps.size();++i)for(int c=0;c<26;++c){
-        const float dx=(taps[i].x-centers_[c].x)*10.f,dy=(taps[i].y-centers_[c].y)*6.1f;
+        const float dx=(taps[i].x-centers_[c].x)*10.f,dy=(taps[i].y-centers_[c].y)*6.1f*tapYScale_;
         tapDistance[i][c]=dx*dx+dy*dy;
     }
     auto distance2 = [&](size_t i, char letter) {
@@ -2193,14 +2207,14 @@ std::vector<Candidate> Engine::suggest_internal(const std::string& token, const 
                     kind=1;first=last=j;editCost=.85f;repeat=float((j&&w[j]==w[j-1])||(j+1<w.size()&&w[j]==w[j+1]));
                     if(j>0&&j<lower.size()){
                         auto a=centers_[w[j-1]-'a'],b=centers_[w[j]-'a'],d=centers_[w[j+1]-'a'];
-                        auto m=[](Point2D p,Point2D q){return std::hypot((p.x-q.x)*10.f,(p.y-q.y)*6.1f);};
+                        auto m=[&](Point2D p,Point2D q){return std::hypot((p.x-q.x)*10.f,(p.y-q.y)*6.1f*tapYScale_);};
                         detour=m(a,b)+m(b,d)-m(a,d);
                     }break;
                 }
             }else if(lower.size()==w.size()+1&&lower.size()>=4){
                 for(size_t j=0;j<lower.size();++j)if(lower.compare(0,j,w,0,j)==0&&lower.compare(j+1,std::string::npos,w,j,std::string::npos)==0){
                     kind=2;first=last=j;editCost=.85f;rawdist=distance2(j,lower[j]);repeat=float((j&&lower[j]==lower[j-1])||(j+1<lower.size()&&lower[j]==lower[j+1]));
-                    auto m=[](Point2D p,Point2D q){return std::hypot((p.x-q.x)*10.f,(p.y-q.y)*6.1f);};
+                    auto m=[&](Point2D p,Point2D q){return std::hypot((p.x-q.x)*10.f,(p.y-q.y)*6.1f*tapYScale_);};
                     nearContact=10.f;if(j)nearContact=std::min(nearContact,m(taps[j],taps[j-1]));
                     if(j+1<taps.size())nearContact=std::min(nearContact,m(taps[j],taps[j+1]));
                     break;

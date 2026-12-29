@@ -180,6 +180,9 @@ private:
     void cache_geometry();
     std::array<Point2D,26> centers_{};
     float spacing_[26][26]{}, substitution_[26][26]{};
+    // Default number-row collapse stretches normalized Y, not the letter pitch.
+    // Restrict correction normalization to the exact built-in affine layout.
+    float tapYScale_=1.f;
     void init_bigrams();
     void init_contractions_and_splits();
     void add_word_internal(const std::string& word, float freq, bool is_proper, bool index_deletes = true);

@@ -69,6 +69,80 @@ final class SpatialLengthRescueTests: XCTestCase {
         }
     }
 
+    // The phone preset expands the normalized letter rows when it removes
+    // the number row. The same key-relative contact must not lose its native
+    // correction merely because that vertical scale changed. Exercise the
+    // actual Profile layout and Swift wrapper, not a private C++ helper.
+    @MainActor func testNumberRowCollapsePreservesTapCorrectionGeometry() throws {
+        let spec=LayoutSpec.loadBundled()
+        var profile=Profile()
+        profile.learn=false
+        profile.options.numberRow=true
+        let canonical=profile.layout(spec).keys(for:.letters)
+        profile.options.numberRow=false
+        let collapsed=profile.layout(spec).keys(for:.letters)
+        let top=try XCTUnwrap(canonical.filter{$0.kind != "digit"}.map(\.y).min())
+        let scale=(1-0.18)/(1-top)
+        XCTAssertEqual(top,0.34,accuracy:0.00001)
+        XCTAssertFalse(collapsed.contains{$0.kind == "digit"})
+        for key in canonical where key.id.hasPrefix("char_") {
+            let moved=try XCTUnwrap(collapsed.first{$0.id==key.id})
+            XCTAssertEqual(moved.cx,key.cx,accuracy:0.00001)
+            XCTAssertEqual(moved.cy,0.18+(key.cy-top)*scale,accuracy:0.00001)
+        }
+        let worker=OfflineEngineWrapper()
+        worker.configure(profile)
+        worker.setLetterCenters(canonical)
+        _ = worker.suggestSync(token:"ready")
+        var fixtures=cases.map{($0.0,$0.1,$0.2,$0.3.map{CGPoint(x:$0.0,y:$0.1)})}
+        for (context,raw,target) in [("the","environmnt","environment"),("a","mesage","message"),("he","hasnt","hasn't"),("it","isnt","isn't"),("it","wasnt","wasn't"),("please","contact","contact"),("the","terminal","terminal")] {
+            let taps=try raw.map{ch -> CGPoint in
+                let key=try XCTUnwrap(canonical.first{$0.id=="char_"+String(ch)})
+                return CGPoint(x:key.cx,y:key.cy)
+            }
+            fixtures.append((context,raw,target,taps))
+        }
+        // Fixed synthetic cross-row stress grid. No source-corpus words or
+        // observed results select the individual contacts: test every nearby
+        // adjacent-row alternative for all ten predeclared ordinary words.
+        let letters=canonical.filter{$0.id.hasPrefix("char_")}.sorted{$0.id<$1.id}
+        for word in ["environment","message","settings","because","development","without","tomorrow","perfect","typing","confirmed"] {
+            let chars=Array(word)
+            let centres=try chars.map{ch in try XCTUnwrap(letters.first{$0.id=="char_"+String(ch)})}
+            for (i,intended) in centres.enumerated() {
+                for other in letters where abs(other.cy-intended.cy)>0.1 && abs(other.cy-intended.cy)<0.17 && abs(other.cx-intended.cx)<0.06 {
+                    var raw=chars
+                    raw[i]=try XCTUnwrap(other.label.first)
+                    var points=centres.map{CGPoint(x:$0.cx,y:$0.cy)}
+                    points[i]=CGPoint(x:0.55*other.cx+0.45*intended.cx,y:0.55*other.cy+0.45*intended.cy)
+                    fixtures.append(("the",String(raw),word,points))
+                }
+            }
+        }
+        XCTAssertEqual(fixtures.count,166)
+        func rank(_ keys:[KeySpec],collapsedLayout:Bool)->[(String?,[String])] {
+            worker.setLetterCenters(keys)
+            return fixtures.map{ fixture in
+                let (context,raw,_,taps)=fixture
+                let points=collapsedLayout ? taps.map{CGPoint(x:$0.x,y:0.18+($0.y-top)*scale)} : taps
+                let visible=worker.suggestSync(token:raw,prevWord:context,points:points)
+                let boundary=worker.boundaryCandidate(token:raw,previous:context,points:points)?.word
+                return (boundary,visible.map{"\($0.word)|\($0.autoApply)"})
+            }
+        }
+        let base=rank(canonical,collapsedLayout:false)
+        let phone=rank(collapsed,collapsedLayout:true)
+        let restored=rank(canonical,collapsedLayout:false)
+        for i in fixtures.indices {
+            let raw=fixtures[i].1
+            XCTAssertEqual(phone[i].0,base[i].0,raw)
+            XCTAssertEqual(phone[i].1,base[i].1,raw)
+            XCTAssertEqual(restored[i].0,base[i].0,raw)
+            XCTAssertEqual(restored[i].1,base[i].1,raw)
+            if i<cases.count { XCTAssertEqual(base[i].0,fixtures[i].2,raw) }
+        }
+    }
+
     @MainActor func testMissingLengthModelFailsClosed() throws {
         let root = try XCTUnwrap(Bundle.main.builtInPlugInsURL).appendingPathComponent("GlassBoardKeyboard.appex")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
