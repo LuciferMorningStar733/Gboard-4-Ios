@@ -29,6 +29,7 @@
 #include "Bigram.hpp"
 #include "GlassBoardBridge.h"
 #include "GIFMediaSafety.hpp"
+#include "GIFMediaBudget.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -900,15 +901,23 @@ std::vector<Candidate> Engine::gap_seam_suggestion(const std::string& token,cons
     for(size_t i=0;i<n;++i)if(mask&(uint32_t(1)<<i)){
         if(std::string_view("zxcvbnm").find(token[i])==std::string_view::npos)return {};
     }
-    // Preserve any actual automatic decision and all primary candidates.
-    if(!boundary_candidate(token,prev_word,taps).empty())return {};
-    const auto baseline=suggest(token,prev_word,3,taps);
+    // The optional manual fallbacks in suggest_impl only add single-word
+    // items in spare positions; they neither remove an existing split nor
+    // change the canonical leading automatic decision. The guard above
+    // already excludes the preserved literal/shell lanes. Reuse one
+    // canonical width-three rank for both checks, instead of ranking twice.
+    const uint32_t interior=mask&(((uint32_t(1)<<(n-2))-1)&~uint32_t(3));
+    if(!interior)return {};
+    const auto baseline=suggest_impl(token,prev_word,3,taps,false);
+    if(!baseline.empty() && baseline.front().auto_apply)return {};
     std::string unique;
     for(size_t i=2;i+2<n;++i)if(mask&(uint32_t(1)<<i)){
         const auto left=token.substr(0,i),right=token.substr(i+1);
         auto stripped=left+right,expected=left+" "+right;
         auto points=taps;points.erase(points.begin()+i);
-        const auto ranked=suggest(stripped,prev_word,3,points);
+        // Manual-only expansions cannot add an exact two-word split or
+        // displace an existing leading split.
+        const auto ranked=suggest_impl(stripped,prev_word,3,points,false);
         if(ranked.empty() || to_lower_ascii(ranked.front().word)!=expected)continue;
         if(!unique.empty() && unique!=expected)return {}; // ambiguous seam
         unique=std::move(expected);
@@ -3026,4 +3035,20 @@ extern "C" void gb_engine_set_centers(GBEngineHandle* engine,const GBPoint* poin
 
 extern "C" bool gb_gif_plausible(const uint8_t* bytes, size_t size) {
     return gif_media::plausible(bytes,size);
+}
+
+
+// Lazy initialization: no network or budget state work on the typing path.
+static gif_media::Reservations& gifReservations() {
+    static gif_media::Reservations r;
+    return r;
+}
+extern "C" uint64_t gb_gif_reserve(size_t bytes,size_t headroom,bool unconstrained) {
+    try {return gifReservations().acquire(bytes,headroom,unconstrained);}catch(...){return 0;}
+}
+extern "C" bool gb_gif_can_continue(uint64_t token,size_t bytes,size_t headroom,bool unconstrained) {
+    try {return gifReservations().canContinue(token,bytes,headroom,unconstrained);}catch(...){return false;}
+}
+extern "C" void gb_gif_release(uint64_t token) {
+    try {gifReservations().release(token);}catch(...){}
 }

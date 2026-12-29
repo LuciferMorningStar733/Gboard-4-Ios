@@ -43,6 +43,43 @@ private final class GIFMediaStub: URLProtocol {
 }
 
 final class GIFMediaGuards:XCTestCase {
+    func testOverlappingMediaReservationsUseOneBudget() throws {
+        let mib=1024*1024
+        XCTAssertEqual(gb_gif_reserve(8*mib,0,false),0)
+        let preview=gb_gif_reserve(8*mib,20*mib,false)
+        XCTAssertNotEqual(preview,0)
+        defer {gb_gif_release(preview)}
+        let copy=gb_gif_reserve(12*mib,20*mib,false)
+        XCTAssertNotEqual(copy,0)
+        defer {gb_gif_release(copy)}
+        XCTAssertEqual(gb_gif_reserve(8*mib,20*mib,false),0)
+        XCTAssertTrue(gb_gif_can_continue(copy,8*mib,16*mib,false))
+        XCTAssertFalse(gb_gif_can_continue(copy,8*mib,16*mib-1,false))
+    }
+
+    func testPreviewAdmissionRetriesOnlyWhileHeadroomAvailable() async {
+        var attempts=0,pauses=0
+        let token=await GIFMediaValidation.reservePreview(
+            acquire:{attempts+=1;return attempts==3 ? UInt64(42):nil},
+            room:{true},pause:{pauses+=1})
+        XCTAssertEqual(token,42)
+        XCTAssertEqual(attempts,3);XCTAssertEqual(pauses,2)
+        attempts=0;pauses=0
+        let low=await GIFMediaValidation.reservePreview(
+            acquire:{attempts+=1;return nil},
+            room:{false},pause:{pauses+=1})
+        XCTAssertNil(low);XCTAssertEqual(attempts,1);XCTAssertEqual(pauses,0)
+        attempts=0;pauses=0
+        let exhausted=await GIFMediaValidation.reservePreview(
+            acquire:{attempts+=1;return nil},
+            room:{true},pause:{pauses+=1})
+        XCTAssertNil(exhausted);XCTAssertEqual(attempts,13);XCTAssertEqual(pauses,12)
+        attempts=0
+        let cancelled=await GIFMediaValidation.reservePreview(
+            acquire:{attempts+=1;return nil},
+            room:{true},pause:{throw CancellationError()})
+        XCTAssertNil(cancelled);XCTAssertEqual(attempts,1)
+    }
     func testMediaAccessAndBoundsWithoutNetwork() async throws {
         let config=URLSessionConfiguration.ephemeral
         config.protocolClasses=[GIFMediaStub.self]

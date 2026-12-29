@@ -15,6 +15,7 @@ func serviceMessage(_ error:Error) -> String {
     switch error as? GeminiFixError {
     case .noNetwork: return "Offline. Typing still works."
     case .timeout: return "Request timed out."
+    case .insufficientMemory: return "Keyboard memory is low. Try again after previews finish."
     case .quotaExceeded429: return "Quota reached. Try later."
     case .httpStatus(400): return "Request rejected (400). Check the copied key and request format."
     case .httpStatus(401): return "Authentication failed (401). Check or replace the provider key."

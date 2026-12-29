@@ -10,6 +10,7 @@ public enum GeminiFixError: Error, Equatable {
     case timeout
     case staleContext
     case invalidResponse
+    case insufficientMemory
     case httpStatus(Int)
 }
 
@@ -422,7 +423,7 @@ extension GeminiFixService {
     func searchGIF(_ query:String,access:Bool) async throws -> [GIFResult] {
         try await searchGIFPage(query,offset:0,access:access).items
     }
-    func searchGIFPage(_ query:String,offset:Int,access:Bool) async throws -> GIFSearchPage {
+    func searchGIFPage(_ query:String,offset:Int,access:Bool,reservation:UInt64?=nil) async throws -> GIFSearchPage {
         guard access,Self.permitted(query),query.count<=48 else {throw GeminiFixError.disclosureNotAccepted}
         guard (0...GIFSearchPage.maxOffset).contains(offset) else {throw GeminiFixError.invalidResponse}
         guard let key=loadAPIKeyFromKeychain(),!key.isEmpty else {throw GeminiFixError.missingCredentials}
@@ -432,6 +433,10 @@ extension GeminiFixService {
             URLQueryItem(name:"rating",value:"pg")]
         guard let url=components.url else {throw GeminiFixError.invalidResponse}
         let data=try await gifSearchResponse(url,access:access)
+        try Task.checkCancellation()
+        if let reservation,!GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024) {
+            throw GeminiFixError.insufficientMemory
+        }
         return try GIFSearchPage.decode(data,requestedOffset:offset)
     }
     // Apply the response bound while downloading, not after a potentially

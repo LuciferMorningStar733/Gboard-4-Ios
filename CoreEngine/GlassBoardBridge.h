@@ -21,6 +21,11 @@ extern "C" {
 
 // Bounded, allocation-free GIF container validation; no decoding.
 bool gb_gif_plausible(const uint8_t* bytes, size_t size);
+// Conservative overlapping online GIF request admission, only on drawer use.
+// A zero token means no reservation; release exactly once on every exit.
+uint64_t gb_gif_reserve(size_t bytes, size_t headroom, bool unconstrained);
+bool gb_gif_can_continue(uint64_t token, size_t bytes, size_t headroom, bool unconstrained);
+void gb_gif_release(uint64_t token);
 
 typedef struct GBEngineHandle GBEngineHandle;
 

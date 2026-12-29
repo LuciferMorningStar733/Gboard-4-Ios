@@ -564,8 +564,13 @@ private struct GIFSearch:View {
         let ticket=generation
         work=Task { @MainActor in
             defer {if generation==ticket {work=nil}}
+            guard !Task.isCancelled,generation==ticket else{return}
+            guard let reservation=GIFMediaValidation.reserveOnline(8*1024*1024) else {
+                message="Keyboard memory is low. Try again after previews finish.";return
+            }
+            defer {GIFMediaValidation.releaseOnline(reservation)}
             do {
-                let page=try await service.searchGIFPage(value,offset:offset,access:access)
+                let page=try await service.searchGIFPage(value,offset:offset,access:access,reservation:reservation)
                 guard !Task.isCancelled,generation==ticket else{return}
                 results=page.items;pageOffset=page.offset;nextOffset=page.nextOffset
                 message=page.items.isEmpty ? "No usable results on this page" : "Tap a result to copy the GIF"
@@ -574,15 +579,19 @@ private struct GIFSearch:View {
     }
     private func copy(_ item:GIFResult){
         guard access,work==nil else{return}
-        guard GIFMediaValidation.hasHeadroom(12*1024*1024) else {message="Keyboard memory is low. Reopen to copy a GIF.";return}
         message="Copying GIF…"
         let ticket=generation
         work=Task { @MainActor in
             defer {if generation==ticket {work=nil}}
+            guard !Task.isCancelled,generation==ticket else{return}
+            guard let reservation=GIFMediaValidation.reserveOnline(12*1024*1024) else {
+                message="Keyboard memory is low. Try again after previews finish.";return
+            }
+            defer {GIFMediaValidation.releaseOnline(reservation)}
             do {
                 let data=try await service.gifBytes(item.gifURL,access:access)
                 guard !Task.isCancelled,generation==ticket else{return}
-                guard GIFMediaValidation.hasHeadroom(8*1024*1024) else {message="Keyboard memory is low. Reopen to copy a GIF.";return}
+                guard GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024) else {message="Keyboard memory is low. Reopen to copy a GIF.";return}
                 UIPasteboard.general.setData(data,forPasteboardType:"com.compuserve.gif")
                 message="GIF copied — tap Paste in the host app"
             }catch{if !Task.isCancelled,generation==ticket {message=serviceMessage(error)}}
@@ -667,10 +676,13 @@ private struct GIFPreviewTile:View {
             if let thumbnail {Image(uiImage:thumbnail).resizable().scaledToFit()}
             else {Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)}
         }.task(id:url){
-            guard access,thumbnail==nil,let url,GIFMediaValidation.hasHeadroom(8*1024*1024) else{return}
+            guard access,thumbnail==nil,let url,!Task.isCancelled,
+                  let reservation=await GIFMediaValidation.reservePreview() else{return}
+            defer {GIFMediaValidation.releaseOnline(reservation)}
+            guard !Task.isCancelled else{return}
             do {
                 let data=try await service.gifThumbnailBytes(url,access:access)
-                guard !Task.isCancelled,GIFMediaValidation.hasHeadroom(8*1024*1024),
+                guard !Task.isCancelled,GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024),
                       let source=GIFMediaValidation.previewSource(data),
                       let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:128,kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else{return}
                 thumbnail=UIImage(cgImage:image)
