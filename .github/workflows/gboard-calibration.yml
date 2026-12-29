@@ -1,0 +1,25 @@
+name: Stock Android Gboard calibration (research)
+on:
+  push:
+    branches: ['development/2.0-synapse']
+permissions:
+  contents: read
+jobs:
+  calibration:
+    if: github.repository == 'LuciferMorningStar733/Gboard-4-Ios' && github.event.repository.private == false && startsWith(github.event.head_commit.message, '[OTA] ') && contains(github.event.head_commit.message, '[ANDROID-QA]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Enable access to hardware acceleration on this ephemeral runner
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+      - name: Calibrate the exact stock version if available
+        run: bash QA/AndroidCalibration/runner-preflight.sh

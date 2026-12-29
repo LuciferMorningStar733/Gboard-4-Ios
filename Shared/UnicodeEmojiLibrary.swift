@@ -40,6 +40,9 @@ final class UnicodeEmojiLibrary: Sendable {
         if #available(iOS 18.4, *) {return 160}
         return 151
     }()
+    // Unlike a recycled object address, this remains unique across quick
+    // drawer close/reopen while a previous search result is still settling.
+    let searchIdentity=UUID()
     let full:Catalog
     let entries:[Entry]
     private let byEmoji:[String:Entry]

@@ -76,6 +76,19 @@ struct KeyboardDrawerView: View {
     @State private var emojiQuery=""
     @State private var emojiSearching=false
     @State private var emojiLibrary:UnicodeEmojiLibrary?
+    @State private var emojiSearchWorker=EmojiSearchWorker()
+    @State private var emojiSearchSnapshot:EmojiSearchSnapshot?
+    private var emojiSearchRequest:EmojiSearchRequest? {
+        guard mode == .emojiAndGif,!showGifTab,!emojiQuery.isEmpty,
+              let library=emojiLibrary else{return nil}
+        return EmojiSearchRequest(query:emojiQuery,library:library)
+    }
+    // The view never exposes an older query's results while the current
+    // query is waiting, even before its new task begins.
+    private var currentEmojiSearch:EmojiSearchSnapshot? {
+        guard let snapshot=emojiSearchSnapshot,snapshot.matches(emojiSearchRequest) else{return nil}
+        return snapshot
+    }
     @State private var savedGIFPinnedOnly=false
     @State private var emojiCounts = UserDefaults.standard.dictionary(forKey:"emojiCounts") as? [String:Int] ?? [:]
     private var frequent:[String] {
@@ -227,7 +240,25 @@ struct KeyboardDrawerView: View {
                 emojiLibrary=snapshot
             }
         }
-        .onDisappear { emojiLibrary=nil;generation = UUID(); translationTask?.cancel(); translateService.gemini.cancelInFlight() }
+        .task(id:emojiSearchRequest) {
+            guard !Task.isCancelled else{return}
+            guard let request=emojiSearchRequest,let library=emojiLibrary else {
+                emojiSearchSnapshot=nil;return
+            }
+            if emojiSearchSnapshot?.matches(request)==true {return}
+            emojiSearchSnapshot=nil
+            // Rapid query edits cancel this delay before any worker call.
+            do {try await Task.sleep(nanoseconds:40_000_000)}catch{return}
+            guard !Task.isCancelled,emojiSearchRequest==request else{return}
+            let result=await emojiSearchWorker.search(request,in:library)
+            guard !Task.isCancelled,emojiSearchRequest==request,
+                  let result,result.matches(request) else{return}
+            emojiSearchSnapshot=result
+        }
+        .onDisappear {
+            emojiSearchSnapshot=nil;emojiLibrary=nil;generation = UUID()
+            translationTask?.cancel();translateService.gemini.cancelInFlight()
+        }
     }
 
     private var drawerTitle: String {
@@ -394,9 +425,11 @@ struct KeyboardDrawerView: View {
             }
             let shown=emojiQuery.isEmpty ?
                 (categories.indices.contains(selectedEmojiTab) ? categories[selectedEmojiTab].emojis : []) :
-                (emojiLibrary?.search(emojiQuery) ?? [])
+                (currentEmojiSearch?.results ?? [])
             if shown.isEmpty {
-                Text(emojiQuery.isEmpty ? "Choose an emoji to add it here." : (emojiLibrary==nil ? "Loading search index…" : "No matching emoji")).font(.caption).foregroundStyle(.secondary)
+                Text(emojiQuery.isEmpty ? "Choose an emoji to add it here." :
+                     (emojiLibrary==nil ? "Loading search index…" : (currentEmojiSearch==nil ? "Searching…" : "No matching emoji")))
+                    .font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength:0)
             } else {
                 ScrollView {
