@@ -393,7 +393,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var watching=false
     private var feedbackDocument:UUID?
 
-    private func captureCanvasScope()->CanvasInputScope? {
+    private func captureCanvasScope(seedFeedback:Bool=true)->CanvasInputScope? {
         guard readyForChanges,connected else {return nil}
         let epoch=appearanceEpoch
         let proxy=inputProxy
@@ -407,7 +407,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // A touch can precede the asynchronous presentation refresh. Seed
         // the observed identity so its first normal callback is not mistaken
         // for a handoff and allowed to cancel this fresh finger.
-        if visible,feedbackDocument==nil,let document {feedbackDocument=document}
+        if seedFeedback,visible,feedbackDocument==nil,let document {feedbackDocument=document}
         return CanvasInputScope(appearance:epoch,document:document,
                                 unknownRevision:document==nil ? contextRevision:nil,
                                 fieldMode:mode)
@@ -610,6 +610,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         visible=true
         let epoch=appearanceEpoch
         canvasView.resumeFeedback()
+        // The initial layout may precede the connected host. Refresh the
+        // accessibility snapshot now the actual presentation is live.
+        canvasView.setNeedsLayout()
         if !watching {
             NotificationCenter.default.addObserver(self,selector:#selector(pasteboardChanged(_:)),name:UIPasteboard.changedNotification,object:nil)
             watching=true
@@ -796,6 +799,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                         if floating != nil || draft != nil {dismissFloating()}
                         if activeDrawer != .none {closeDrawer()}
                         cachedToolPage=nil
+                        canvasView.setNeedsLayout()
                     }
                     deletionStart=nil
                     deletionMode=nil
@@ -830,6 +834,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasView = KeyboardCanvasView(spec: layoutSpec)
         canvasView.delegate = self
         canvasView.inputScope = { [weak self] in self?.captureCanvasScope() }
+        canvasView.accessibilityInputScope = { [weak self] in self?.captureCanvasScope(seedFeedback:false) }
         canvasView.inputScopeInvalidated = { [weak self] in self?.invalidateCanvasScope(syncIdentity:true) }
         let bottom=canvasView.bottomAnchor.constraint(equalTo:view.bottomAnchor)
         bottom.priority = .defaultHigh

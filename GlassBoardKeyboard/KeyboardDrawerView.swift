@@ -12,6 +12,26 @@ enum KeyboardDrawerMode: Equatable {
     case translate
 }
 
+// Only the drawer that displays saved history may load it. GIF surfaces
+// retain GIF metadata only, not independent private clipboard text or stills.
+enum DrawerHistoryScope:Equatable {
+    case none, clipboard, gifs
+
+    static func resolve(mode:KeyboardDrawerMode,showGIFTab:Bool,hasFullAccess:Bool)->Self {
+        if mode == .clipboard {return .clipboard}
+        if hasFullAccess && (mode == .gif || (mode == .emojiAndGif && showGIFTab)) {return .gifs}
+        return .none
+    }
+
+    func read(_ load:()->[ClipboardSnippet])->[ClipboardSnippet] {
+        switch self {
+        case .none:return []
+        case .clipboard:return load()
+        case .gifs:return load().filter(\.isGIF)
+        }
+    }
+}
+
 /// Offline native iOS Emoji catalog (Apple Color Emoji rendered natively by iOS, zero external assets).
 enum EmojiCatalog {
     static let quickCategories: [(name: String, icon: String, emojis: [String])] = [
@@ -70,6 +90,14 @@ struct KeyboardDrawerView: View {
     @State private var searchClips=""
     @State private var searching=false
     @State private var snippets: [ClipboardSnippet] = []
+    @State private var historyVisible=false
+    private var historyScope:DrawerHistoryScope {
+        .resolve(mode:mode,showGIFTab:showGifTab,hasFullAccess:hasFullAccess)
+    }
+    private func refreshHistory() {
+        guard historyVisible else {snippets=[];return}
+        snippets=historyScope.read{clipboard.loadSnippets()}
+    }
     @State private var selectedEmojiTab: Int = 0
     @State private var showGifTab: Bool = false
     @State private var recent = UserDefaults.standard.stringArray(forKey:"recentEmoji") ?? []
@@ -124,7 +152,7 @@ struct KeyboardDrawerView: View {
                 if mode == .clipboard {
                     Button("Capture") {
                         if let item = clipboard.captureSystemPasteboardOnTap(hasFullAccess: hasFullAccess) {
-                            snippets = clipboard.loadSnippets()
+                            refreshHistory()
                             onToast(item.kind == .image ? "Captured image from clipboard" : "Captured text")
                         } else {
                             onToast(hasFullAccess ? "Empty, sensitive or unavailable" : "Enable Full Access for system clipboard")
@@ -208,7 +236,7 @@ struct KeyboardDrawerView: View {
                         ForEach([1,6,24,72,168],id:\.self){h in
                             Button((clipboard.hours==h ? "✓ " : "")+"Unpinned • \(h) h"){
                                 clipboard.hours=h
-                                snippets=clipboard.loadSnippets()
+                                refreshHistory()
                             }
                         }
                     }
@@ -226,9 +254,17 @@ struct KeyboardDrawerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
         .padding(.horizontal,4)
-        .onReceive(NotificationCenter.default.publisher(for:.init("gbHistoryUpdated"))) { _ in snippets=clipboard.loadSnippets() }
+        .onReceive(NotificationCenter.default.publisher(for:.init("gbHistoryUpdated"))) { _ in
+            if historyVisible,historyScope != .none {refreshHistory()}
+        }
+        .onChange(of:historyScope) { _,_ in refreshHistory() }
         .environment(\.colorScheme,style.isLight ? .light : .dark)
-        .onAppear { snippets = clipboard.loadSnippets(); if recent.isEmpty { selectedEmojiTab = 2 }; endpoint = translateService.gemini.relayEndpointURL?.absoluteString ?? "" }
+        .onAppear {
+            historyVisible=true
+            refreshHistory()
+            if mode == .emojiAndGif,recent.isEmpty {selectedEmojiTab=2}
+            if mode == .translate {endpoint=translateService.gemini.relayEndpointURL?.absoluteString ?? ""}
+        }
         .task(id: mode == .emojiAndGif && !showGifTab) {
             guard mode == .emojiAndGif && !showGifTab else {emojiLibrary=nil;return}
             if emojiLibrary == nil {
@@ -256,6 +292,8 @@ struct KeyboardDrawerView: View {
             emojiSearchSnapshot=result
         }
         .onDisappear {
+            historyVisible=false
+            snippets=[]
             emojiSearchSnapshot=nil;emojiLibrary=nil;generation = UUID()
             translationTask?.cancel();translateService.gemini.cancelInFlight()
         }
@@ -319,7 +357,7 @@ struct KeyboardDrawerView: View {
                                             .foregroundStyle(item.pinned ? Color.yellow : Color.gray)
                                             .onTapGesture {
                                                 clipboard.togglePin(id: item.id)
-                                                snippets = clipboard.loadSnippets()
+                                                refreshHistory()
                                             }
                                         Spacer()
                                         Text(item.folder ?? "Inbox")
@@ -332,11 +370,11 @@ struct KeyboardDrawerView: View {
                             }.contextMenu {
                                 Menu("Move to") {
                                     ForEach(LocalClipboardStore.folders,id:\.self){name in
-                                        Button(name){clipboard.move(item.id,to:name);snippets=clipboard.loadSnippets()}
+                                        Button(name){clipboard.move(item.id,to:name);refreshHistory()}
                                     }
                                 }
-                                Button(item.pinned ? "Unpin" : "Pin") { clipboard.togglePin(id:item.id); snippets = clipboard.loadSnippets() }
-                                Button("Delete",role:.destructive) { clipboard.deleteItem(id:item.id); snippets = clipboard.loadSnippets() }
+                                Button(item.pinned ? "Unpin" : "Pin") { clipboard.togglePin(id:item.id); refreshHistory() }
+                                Button("Delete",role:.destructive) { clipboard.deleteItem(id:item.id); refreshHistory() }
                             }
                         }
                     }
@@ -457,7 +495,7 @@ struct KeyboardDrawerView: View {
                     guard clipboard.captureGIFOnTap(hasFullAccess:hasFullAccess) != nil else {
                         onToast("No usable GIF, or keyboard memory is low"); return
                     }
-                    snippets = clipboard.loadSnippets()
+                    refreshHistory()
                     savedGIFPinnedOnly=false
                 }
                 ScrollView(.horizontal) {
@@ -473,10 +511,10 @@ struct KeyboardDrawerView: View {
                                     .accessibilityLabel(item.pinned ? "Copy pinned GIF" : "Copy saved GIF")
                             }.contextMenu {
                                 Button(item.pinned ? "Unpin GIF" : "Pin GIF") {
-                                    clipboard.togglePin(id:item.id);snippets=clipboard.loadSnippets()
+                                    clipboard.togglePin(id:item.id);refreshHistory()
                                 }
                                 Button("Remove saved GIF",role:.destructive) {
-                                    clipboard.deleteItem(id:item.id);snippets=clipboard.loadSnippets()
+                                    clipboard.deleteItem(id:item.id);refreshHistory()
                                 }
                             }
                         }

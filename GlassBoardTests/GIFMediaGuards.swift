@@ -296,3 +296,33 @@ final class GIFMediaGuards:XCTestCase {
     }
 
 }
+
+extension GIFMediaGuards {
+    @MainActor func testDrawerHistoryReadsOnlyVisibleScopeAndGIFRetainsOnlyGIFs() {
+        let text=ClipboardSnippet(text:String(repeating:"x",count:8192))
+        let still=ClipboardSnippet(kind:.image,imageFilename:"still.png")
+        let gif=ClipboardSnippet(kind:.image,imageFilename:"saved.GIF",pinned:true)
+        let list=[text,still,gif]
+        let modes:[KeyboardDrawerMode]=[.tools,.personal,.gif,.fix,.settings,.none,.clipboard,.emojiAndGif,.translate]
+        var reads=0
+        for mode in modes {
+            for showGIF in [false,true] {
+                for access in [false,true] {
+                    let scope=DrawerHistoryScope.resolve(mode:mode,showGIFTab:showGIF,hasFullAccess:access)
+                    let before=reads
+                    let result=scope.read {reads+=1;return list}
+                    if mode == .clipboard {
+                        XCTAssertEqual(result,list)
+                        XCTAssertEqual(reads,before+1)
+                    } else if access && (mode == .gif || (mode == .emojiAndGif && showGIF)) {
+                        XCTAssertEqual(result,[gif])
+                        XCTAssertEqual(reads,before+1)
+                    } else {
+                        XCTAssertTrue(result.isEmpty)
+                        XCTAssertEqual(reads,before,"Hidden, tools, translations and plain emoji must not decode history")
+                    }
+                }
+            }
+        }
+    }
+}

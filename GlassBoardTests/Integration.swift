@@ -4424,3 +4424,101 @@ extension Integration {
         XCTAssertEqual(LocalProfile(defaults).value.rejected,before.rejected)
     }
 }
+
+extension ContactScopeTests {
+    @MainActor private func accessible(_ board:KeyboardViewController,_ label:String)throws->UIAccessibilityElement {
+        let canvas=board.testCanvas
+        canvas.layoutSubviews()
+        return try XCTUnwrap((canvas.accessibilityElements ?? []).compactMap{$0 as? UIAccessibilityElement}.first{$0.accessibilityLabel==label})
+    }
+
+    @MainActor func testAccessibilityRetainedKeyCannotCrossSilentDocumentOrTraitChange() throws {
+        let (board,first,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let old=try accessible(board,"a")
+        let second=Document()
+        second.text="new"
+        board.testProxy=second // UIKit has not announced the handoff yet.
+        XCTAssertFalse(old.accessibilityActivate())
+        XCTAssertTrue(first.text.isEmpty)
+        XCTAssertEqual(second.text,"new")
+        let current=try accessible(board,"b")
+        XCTAssertTrue(current.accessibilityActivate())
+        XCTAssertEqual(second.text,"newb")
+        // A same-UUID password trait change invalidates an old spoken key.
+        let prose=try accessible(board,"c")
+        second.isSecureTextEntry=true
+        XCTAssertFalse(prose.accessibilityActivate())
+        XCTAssertEqual(second.text,"newb")
+        let literal=try accessible(board,"c")
+        XCTAssertTrue(literal.accessibilityActivate())
+        XCTAssertEqual(second.text,"newbc","Fresh accessible literal keyboard input must still work")
+    }
+
+    @MainActor func testAccessibilityRetainedCustomActionCannotCrossDocumentOrPage() throws {
+        let (board,first,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas
+        canvas.page = .symbols
+        let slash=try accessible(board,"/")
+        let previous=try XCTUnwrap(slash.accessibilityCustomActions?.first{$0.name=="Type \\"})
+        let next=Document();next.text="other"
+        board.testProxy=next
+        XCTAssertFalse(try XCTUnwrap(previous.actionHandler)(previous))
+        XCTAssertEqual(next.text,"other")
+        XCTAssertTrue(first.text.isEmpty)
+        let fresh=try accessible(board,"/")
+        let action=try XCTUnwrap(fresh.accessibilityCustomActions?.first{$0.name=="Type \\"})
+        XCTAssertTrue(try XCTUnwrap(action.actionHandler)(action))
+        XCTAssertEqual(next.text,"other\\")
+        canvas.page = .letters // No layout yet: old symbol actions must not survive.
+        XCTAssertFalse(try XCTUnwrap(action.actionHandler)(action))
+        XCTAssertFalse(fresh.accessibilityActivate())
+        XCTAssertEqual(next.text,"other\\")
+    }
+
+    @MainActor func testAccessibilityStaleShiftAndSameMeaningRelayout() throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas
+        let lower=try accessible(board,"q")
+        canvas.shiftState=1
+        XCTAssertFalse(lower.accessibilityActivate())
+        XCTAssertEqual(doc.text,"")
+        let upper=try accessible(board,"Q")
+        XCTAssertTrue(upper.accessibilityActivate())
+        XCTAssertEqual(doc.text,"Q")
+        XCTAssertEqual(canvas.shiftState,0)
+        XCTAssertFalse(upper.accessibilityActivate())
+        let held=try accessible(board,"q")
+        let current=try accessible(board,"q")
+        // A geometry-only layout has not changed the spoken meaning.
+        XCTAssertTrue(held.accessibilityActivate())
+        XCTAssertTrue(current.accessibilityActivate())
+        XCTAssertEqual(doc.text,"Qqq")
+        canvas.page = .symbols
+        canvas.page = .letters
+        // Returning to the same page is still a new semantic presentation.
+        XCTAssertFalse(current.accessibilityActivate())
+        XCTAssertEqual(doc.text,"Qqq")
+    }
+}
+
+extension ContactScopeTests {
+    @MainActor func testAccessibilityPresentationInvalidationAndNoTextReadOnLayout() throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas
+        let reads=doc.contextReads
+        let held=try accessible(board,"a")
+        XCTAssertEqual(doc.contextReads,reads,"Accessibility labels need host identity, not text")
+        canvas.suspendFeedback()
+        XCTAssertFalse(held.accessibilityActivate())
+        canvas.resumeFeedback()
+        XCTAssertFalse(held.accessibilityActivate(),"A retired presentation cannot become active again")
+        XCTAssertTrue(doc.text.isEmpty)
+        let current=try accessible(board,"a")
+        XCTAssertTrue(current.accessibilityActivate())
+        XCTAssertEqual(doc.text,"a")
+    }
+}

@@ -132,6 +132,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     // The controller exposes only an identity; no text is read on touch-down.
     // Standalone canvases without a provider retain their local behaviour.
     var inputScope: (() -> CanvasInputScope?)?
+    // Accessibility snapshots must not seed a physical contact’s host identity.
+    var accessibilityInputScope: (() -> CanvasInputScope?)?
     var inputScopeInvalidated: (() -> Void)?
     private var contactScope: CanvasInputScope?
     private var languageActionsAllowedForContact:Bool {
@@ -185,7 +187,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         }
     }
 
-    public var page: KeyboardPage = .letters { didSet { if oldValue != page { setNeedsLayout() } } }
+    public var page: KeyboardPage = .letters { didSet { if oldValue != page { accessibilityLayoutSerial &+= 1; setNeedsLayout() } } }
     public var swipeEnabled = true
     var hapticStrength: CGFloat = 0.6 {
         didSet { if oldValue != hapticStrength { prepareImpact() } }
@@ -338,6 +340,54 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     // Keep overlap arbitration independent of the visual swipe trail.
     private var rollover = TouchRollover<ObjectIdentifier>()
     private let sequence = TapSequence()
+    // VoiceOver and other assistive technologies can retain an element
+    // while the keyboard changes page, input traits, or document. A held
+    // accessibility element is an explicit action for its spoken key, not
+    // authority to type a stale key into a new surface.
+    private var accessibilityLayoutSerial:UInt64=0
+    private struct AccessibilitySnapshot {
+        let layout:UInt64
+        let contacts:UInt64
+        let page:KeyboardPage
+        let shift:Int
+        let returnType:UIReturnKeyType
+        let scoped:Bool
+        let scope:CanvasInputScope?
+    }
+
+    private func accessibilitySnapshot()->AccessibilitySnapshot {
+        let provider=accessibilityInputScope ?? inputScope
+        return AccessibilitySnapshot(layout:accessibilityLayoutSerial,contacts:contactSerial,
+                                     page:page,shift:shiftState,returnType:returnKeyType,
+                                     scoped:provider != nil,scope:provider?())
+    }
+
+    private func permitsAccessibility(_ snapshot:AccessibilitySnapshot,key:KeySpec)->Bool {
+        guard !suspended,isUserInteractionEnabled,!isHidden,
+              snapshot.layout==accessibilityLayoutSerial,snapshot.contacts==contactSerial,
+              snapshot.page==page,snapshot.shift==shiftState,snapshot.returnType==returnKeyType,
+              spec.keys(for:page).contains(key),delegate != nil else {return false}
+        let provider=accessibilityInputScope ?? inputScope
+        if snapshot.scoped {
+            guard let expected=snapshot.scope,let provider,provider()==expected,
+                  snapshot.layout==accessibilityLayoutSerial,snapshot.contacts==contactSerial,
+                  snapshot.page==page,snapshot.shift==shiftState,snapshot.returnType==returnKeyType,
+                  !suspended,isUserInteractionEnabled,!isHidden,delegate != nil else {return false}
+        } else if provider != nil {return false}
+        return true
+    }
+
+    private func activateAccessible(_ key:KeySpec,snapshot:AccessibilitySnapshot,alternate:String?=nil)->Bool {
+        guard permitsAccessibility(snapshot,key:key) else {setNeedsLayout();return false}
+        pulse()
+        // Feedback or a host identity read can synchronously change the
+        // surface. Revalidate before delivering either key or custom action.
+        guard permitsAccessibility(snapshot,key:key),let delegate else {setNeedsLayout();return false}
+        if let alternate {delegate.canvasDidLongPressKey(key,accent:alternate)}
+        else {delegate.canvasDidTapKey(key)}
+        return true
+    }
+
     public override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width >= 60, bounds.height >= 48, bounds.width.isFinite, bounds.height.isFinite else { return }
@@ -345,34 +395,34 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         CATransaction.setDisableActions(true)
         layoutCaps()
         CATransaction.commit()
+        // Layout-only frame refreshes keep the spoken meaning valid. Only
+        // semantic page/shift/return/layout transitions invalidate it.
+        let snapshot=accessibilitySnapshot()
         accessibilityElements = spec.keys(for:page).map { key in
             let item = AccessibleKey(accessibilityContainer:self)
             item.accessibilityTraits = .keyboardKey
             let names = ["space":"Space","backspace":"Delete","shift":"Shift","return_action":returnKeyType == .search ? "Search":"Return","mode_numpad":"Number pad","mode_emoji":"Emoji","mode_symbols2":"More symbols"]
             item.accessibilityLabel = names[key.id] ?? displayLabel(for:key)
             item.accessibilityFrameInContainerSpace = key.rect(in:bounds)
-            item.activate = { [weak self] in self?.pulse(); self?.delegate?.canvasDidTapKey(key) }
+            item.activate = { [weak self] in self?.activateAccessible(key,snapshot:snapshot) ?? false }
             let alternatives=Options.quickHolds[key.label].map{[$0]} ?? Options.quoteHolds[key.label] ?? (key.label=="." ? Options.periodHolds:[])
             if !alternatives.isEmpty {
                 item.accessibilityCustomActions=alternatives.map { alternate in
                     UIAccessibilityCustomAction(name:"Type "+alternate,actionHandler:{ [weak self] _ in
-                        guard let self else { return false }
-                        self.pulse()
-                        self.delegate?.canvasDidLongPressKey(key,accent:alternate)
-                        return true
+                        self?.activateAccessible(key,snapshot:snapshot,alternate:alternate) ?? false
                     })
                 }
             }
             return item
         }
     }
-    public var shiftState: Int = 0 { didSet { if oldValue != shiftState { setNeedsLayout() } } } // 0=lower, 1=shift, 2=caps
-    public var returnKeyType: UIReturnKeyType = .default { didSet { if oldValue != returnKeyType { setNeedsLayout() } } }
+    public var shiftState: Int = 0 { didSet { if oldValue != shiftState { accessibilityLayoutSerial &+= 1; setNeedsLayout() } } } // 0=lower, 1=shift, 2=caps
+    public var returnKeyType: UIReturnKeyType = .default { didSet { if oldValue != returnKeyType { accessibilityLayoutSerial &+= 1; setNeedsLayout() } } }
     var theme: KeyboardTheme = .graphite { didSet { if oldValue != theme { setNeedsLayout() } } }
     var glassStrength: Double = 0.7 { didSet { if oldValue != glassStrength { setNeedsLayout() } } }
 
     private var spec: LayoutSpec { didSet { leftKeys=nil; setNeedsLayout() } }
-    func updateLayout(_ spec: LayoutSpec) { self.spec = spec }
+    func updateLayout(_ spec: LayoutSpec) { accessibilityLayoutSerial &+= 1; self.spec = spec }
     private var activeTouches: [ObjectIdentifier: (key: KeySpec, start: CGPoint, startTime: CFTimeInterval, path: [CGPoint], times:[Double], burst:Bool)] = [:]
     private var backspaceTimer: Timer?
     private var swipeTrail: [CGPoint] = []
@@ -981,11 +1031,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
 
 private final class AccessibleKey: UIAccessibilityElement {
-    var activate: (() -> Void)?
-    override func accessibilityActivate() -> Bool {
-        activate?()
-        return true
-    }
+    var activate: (() -> Bool)?
+    override func accessibilityActivate() -> Bool { activate?() ?? false }
 }
 
 private final class FeedbackOverlay: UIView {
