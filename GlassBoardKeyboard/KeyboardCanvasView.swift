@@ -47,7 +47,11 @@ public extension KeyboardCanvasDelegate {
 // appearance epoch catches an old keyboard presentation, while a nil UIKit
 // document identifier is conservatively scoped to its current context revision.
 enum CanvasFieldMode:Equatable {
-    case prose, literal, sensitive
+    case prose, manualProse, literal, sensitive
+    // A host may disable automatic correction without disabling deliberate
+    // swipe input, explicit suggestions or normal language tools.
+    var allowsLanguageActions:Bool {self == .prose || self == .manualProse}
+    var allowsAutomaticCorrection:Bool {self == .prose}
 }
 struct CanvasInputScope: Equatable {
     let appearance: UInt64
@@ -137,7 +141,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     var inputScopeInvalidated: (() -> Void)?
     private var contactScope: CanvasInputScope?
     private var languageActionsAllowedForContact:Bool {
-        contactScope.map{$0.fieldMode == .prose} ?? true
+        contactScope.map{$0.fieldMode.allowsLanguageActions} ?? true
     }
     private var diagnosticsAllowedForContact:Bool {contactScope?.fieldMode != .sensitive}
     private var contactSerial: UInt64 = 0

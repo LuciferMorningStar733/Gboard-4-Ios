@@ -28,6 +28,7 @@ private final class Document: NSObject, UITextDocumentProxy {
     var hasText:Bool { !text.isEmpty }
     var returnKeyType:UIReturnKeyType = .search
     var keyboardType:UIKeyboardType = .default
+    var autocorrectionType:UITextAutocorrectionType = .default
     var isSecureTextEntry=false
     var textContentType:UITextContentType! = nil
     func insertText(_ value:String) {
@@ -370,7 +371,7 @@ final class Integration: XCTestCase {
         doc.selectedText=String(repeating:"hello yaar ",count:300)
         let snap=try XCTUnwrap(SelectionSnapshot(doc,revision:0))
         XCTAssertTrue(GeminiFixService.safeSelection(snap.text))
-        XCTAssertNotEqual(snap,SelectionSnapshot(doc,revision:1))
+        XCTAssertNotEqual(snap,try XCTUnwrap(SelectionSnapshot(doc,revision:1)))
         doc.selectedText="other text"
         XCTAssertNotEqual(snap,SelectionSnapshot(doc,revision:0))
         for unsafe in ["OTP 123456","password hello",String(repeating:"a",count:40)] {
@@ -4520,5 +4521,166 @@ extension ContactScopeTests {
         let current=try accessible(board,"a")
         XCTAssertTrue(current.accessibilityActivate())
         XCTAssertEqual(doc.text,"a")
+    }
+}
+
+// UIKit's host autocorrection opt-out is independent of literal/sensitive
+// input types and independent of explicit word selection or swipe input.
+extension ContactScopeTests {
+    @MainActor func testHostAutocorrectionOptOutKeepsLiteralAndManualChoice() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let local=LocalProfile(defaults)
+        local.value.shortcuts=["omw":"on my way"]
+        local.value.rememberFix("receivable","receivables")
+        board.useTestDefaults(defaults)
+        func type(_ word:String)throws {
+            for c in word {board.canvasDidTapKey(try key("char_"+String(c)))}
+        }
+        func tap(_ id:String)throws {board.canvasDidTapKey(try key(id))}
+        for trait in [UITextAutocorrectionType.no,.default,.yes] {
+            doc.text="it ";doc.autocorrectionType=trait;board.textDidChange(nil)
+            XCTAssertEqual(KeyboardViewController.fieldMode(doc),trait == .no ? .manualProse:.prose)
+            try type("hasnt")
+            if trait == .no {
+                XCTAssertTrue(board.testSuggestions.contains{$0.word=="hasn't" && !$0.autoApply})
+                XCTAssertFalse(board.testSuggestions.contains{$0.autoApply})
+            }
+            try tap("space")
+            XCTAssertEqual(doc.text,trait == .no ? "it hasnt ":"it hasn't ")
+            XCTAssertTrue(board.testCanvas.swipeEnabled,"The opt-out does not disable explicit swipe input")
+        }
+        doc.text="";doc.autocorrectionType = .no;board.textDidChange(nil)
+        try type("omw");try tap("space")
+        XCTAssertEqual(doc.text,"omw ","Automatic shortcuts must not rewrite host opt-out text")
+        XCTAssertNil(LocalProfile(defaults).value.words["omw"])
+        try type("receivable");try tap("space")
+        XCTAssertEqual(doc.text,"omw receivable ","Reviewed fixes are also manual under host opt-out")
+        doc.text="it ";board.textDidChange(nil)
+        try type("hasnt")
+        let choice=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        choice.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasn't ","A deliberate manual correction remains available")
+        doc.selectedText="it"
+        let snap=try XCTUnwrap(SelectionSnapshot(doc,revision:1))
+        doc.autocorrectionType = .yes
+        XCTAssertNotEqual(snap,try XCTUnwrap(SelectionSnapshot(doc,revision:1)))
+        doc.selectedText=nil
+        XCTAssertNotNil(WritingOrigin(doc,revision:1))
+    }
+
+    @MainActor func testHostAutocorrectionTraitChangeRetiresOldContactAndRanking() throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        let canvas=board.testCanvas
+        doc.text="it ";board.textDidChange(nil)
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        let old=try XCTUnwrap(board.testStrip.first{$0.currentTitle=="hasn't"})
+        old.sendActions(for:.touchDown)
+        let a=NSObject(),b=NSObject()
+        down(canvas,ObjectIdentifier(a),try key("space"),1)
+        let id=doc.documentIdentifier
+        doc.autocorrectionType = .no
+        canvas.simulateContactUp(ObjectIdentifier(a))
+        old.sendActions(for:.touchUpInside)
+        XCTAssertEqual(doc.text,"it hasnt")
+        XCTAssertEqual(doc.documentIdentifier,id)
+        down(canvas,ObjectIdentifier(b),try key("space"),2)
+        canvas.simulateContactUp(ObjectIdentifier(b))
+        XCTAssertEqual(doc.text,"it hasnt ")
+        // Enabling correction cannot retrospectively rewrite a token that
+        // was entered under the manual-only host policy.
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        doc.autocorrectionType = .yes
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it hasnt hasnt ")
+        for c in "hasnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it hasnt hasnt hasn't ")
+    }
+
+    @MainActor func testHostAutocorrectionOptOutBlocksDelayedDotAndEchoRepair() async throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        func type(_ word:String)throws {for c in word {board.canvasDidTapKey(try key("char_"+String(c)))}}
+        func tap(_ id:String)throws{board.canvasDidTapKey(try key(id))}
+        doc.text="it ";board.textDidChange(nil)
+        try type("hasnt");try tap("punct_period")
+        XCTAssertEqual(doc.text,"it hasnt.")
+        doc.autocorrectionType = .no
+        try tap("space")
+        XCTAssertEqual(doc.text,"it hasnt. ")
+        doc.text="it ";doc.autocorrectionType = .yes;board.textDidChange(nil)
+        try type("wasn")
+        doc.reportsLater=true
+        try tap("char_t")
+        doc.onInsert={ [weak doc] value in
+            if value==" " {doc?.autocorrectionType = .no;doc?.acknowledge();doc?.reportsLater=false}
+        }
+        try tap("space")
+        doc.onInsert=nil
+        doc.acknowledge();doc.reportsLater=false
+        try await Task.sleep(nanoseconds:60_000_000)
+        XCTAssertEqual(doc.text,"it wasnt ","No late correction can cross a same-UUID opt-out")
+        XCTAssertNil(LocalProfile(defaults).value.words["wasnt"])
+    }
+
+    @MainActor func testHostAutocorrectionOptOutKeepsFreshSwipeButRetiresOldQueue() async throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        board.waitForTestEngine()
+        let gate=DispatchSemaphore(value:0)
+        board.holdTestEngine(gate)
+        defer{gate.signal()}
+        try swipeScreen(board)
+        board.canvasDidTapKey(try key("char_a"))
+        XCTAssertEqual(doc.text,"")
+        doc.autocorrectionType = .no
+        board.canvasDidTapKey(try key("char_b"))
+        XCTAssertEqual(doc.text,"b")
+        gate.signal()
+        try await Task.sleep(nanoseconds:300_000_000)
+        XCTAssertEqual(doc.text,"b","Neither old swipe nor queued old literal crosses a host opt-out")
+        doc.text="";board.textDidChange(nil)
+        try swipeScreen(board)
+        for _ in 0..<100 {
+            if !doc.text.isEmpty {break}
+            try await Task.sleep(nanoseconds:20_000_000)
+        }
+        XCTAssertFalse(doc.text.isEmpty,"Fresh explicit swipe still decodes when correction is off")
+        XCTAssertTrue(board.testCanvas.swipeEnabled)
+    }
+}
+
+extension ContactScopeTests {
+    @MainActor func testHostAutocorrectionOptOutWarmRankingAndProtectedModes() async throws {
+        let (board,doc,defaults,suite)=try rig(learn:true,correct:true)
+        defer{defaults.removePersistentDomain(forName:suite)}
+        for trait in [UITextAutocorrectionType.default,.yes,.no] {
+            doc.autocorrectionType=trait
+            doc.keyboardType = .URL
+            XCTAssertEqual(KeyboardViewController.fieldMode(doc),.literal)
+            doc.isSecureTextEntry=true
+            XCTAssertEqual(KeyboardViewController.fieldMode(doc),.sensitive)
+            doc.isSecureTextEntry=false
+            doc.keyboardType = .default
+            doc.textContentType = .oneTimeCode
+            XCTAssertEqual(KeyboardViewController.fieldMode(doc),.sensitive)
+            doc.textContentType=nil
+        }
+        doc.autocorrectionType = .no
+        doc.text="it "
+        board.textDidChange(nil)
+        board.waitForTestEngine()
+        for c in "environmnt" {board.canvasDidTapKey(try key("char_"+String(c)))}
+        for _ in 0..<100 {
+            if board.testSuggestions.contains(where:{$0.word=="environment"}) {break}
+            try await Task.sleep(nanoseconds:20_000_000)
+        }
+        XCTAssertTrue(board.testSuggestions.contains{$0.word=="environment"},"Warm native correction stays a manual choice")
+        XCTAssertFalse(board.testSuggestions.contains{$0.autoApply})
+        board.canvasDidTapKey(try key("space"))
+        XCTAssertEqual(doc.text,"it environmnt ")
+        XCTAssertNil(LocalProfile(defaults).value.words["environmnt"])
     }
 }

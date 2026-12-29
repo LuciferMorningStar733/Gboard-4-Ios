@@ -177,6 +177,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // the intended result only for one bounded interval. A real edit, field
     // change, unrelated context or expired ticket cancels the memory event.
     private struct PendingHostConfirmation {
+        let mode:CanvasFieldMode
         let epoch:UInt64
         let ticket:Int
         let target:CursorStamp
@@ -196,14 +197,14 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func settleHostConfirmation(final:Bool) {
         guard let task=pendingHostConfirmation else {return}
-        guard languageFieldAllowed,connected,appearanceEpoch==task.epoch,generation==task.ticket,
+        guard task.mode.allowsLanguageActions,fieldMode==task.mode,connected,appearanceEpoch==task.epoch,generation==task.ticket,
               CACurrentMediaTime()<=task.deadline,documentID==task.target.id else {
             pendingHostConfirmation=nil
             return
         }
         let live=cursor()
         if let live,Self.matchesCommit(live,task.target,suffix:task.suffix),
-           appearanceEpoch==task.epoch,generation==task.ticket,languageFieldAllowed {
+           appearanceEpoch==task.epoch,generation==task.ticket,fieldMode==task.mode {
             pendingHostConfirmation=nil
             task.finish(live)
         } else if final || !isConfirmationEcho(live,echoes:task.echoes,document:task.target.id) {
@@ -212,11 +213,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     private func confirmHostEdit(_ target:CursorStamp,suffix:String,epoch:UInt64,echoes:[CursorStamp],
                                  finish:@escaping (CursorStamp)->Void) {
-        guard languageFieldAllowed,connected,appearanceEpoch==epoch,documentID==target.id else {return}
-        if let live=acknowledgedCursor(target,suffix:suffix,epoch:epoch),languageFieldAllowed {finish(live);return}
-        guard isConfirmationEcho(cursor(),echoes:echoes,document:target.id) else {return}
+        let mode=fieldMode
+        guard mode.allowsLanguageActions,connected,appearanceEpoch==epoch,documentID==target.id else {return}
+        if let live=acknowledgedCursor(target,suffix:suffix,epoch:epoch),fieldMode==mode {finish(live);return}
+        guard isConfirmationEcho(cursor(),echoes:echoes,document:target.id),fieldMode==mode else {return}
         let ticket=generation
-        pendingHostConfirmation=PendingHostConfirmation(epoch:epoch,ticket:ticket,target:target,suffix:suffix,
+        pendingHostConfirmation=PendingHostConfirmation(mode:mode,epoch:epoch,ticket:ticket,target:target,suffix:suffix,
                                                          echoes:echoes,deadline:CACurrentMediaTime()+0.06,finish:finish)
         // Let the normal host callback resolve immediately; this one retry
         // handles a host that updates its context without a callback.
@@ -234,6 +236,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         case repeatDelete
     }
     private struct PendingGlide {
+        let mode:CanvasFieldMode
         let ticket:Int
         let document:UUID
         let anchor:CursorStamp?
@@ -250,8 +253,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var drainingInputDepth=0
     private func interruptInput() {interruptedInputSerial &+= 1}
     private func glideContextValid(_ task:PendingGlide)->Bool {
-        guard languageFieldAllowed,task.document==documentID,inputProxy.selectedText?.isEmpty != false,floating==nil else {return false}
+        guard task.mode.allowsLanguageActions,fieldMode==task.mode,task.document==documentID,inputProxy.selectedText?.isEmpty != false,floating==nil else {return false}
         let live=cursor()
+        guard fieldMode==task.mode else{return false}
         if live==task.anchor {return true}
         guard let intended=task.acknowledgement else {return false}
         return (task.extraEcho != nil && live==task.extraEcho) || Self.matchesCommit(live,intended,suffix:task.suffix)
@@ -714,7 +718,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         updateHeightConstraint()
         resetEditing()
     }
-    private var canLearn:Bool { profile.value.learn && safeProse }
+    private var canLearn:Bool { profile.value.learn && fieldMode.allowsAutomaticCorrection && documentID != nil }
     private var safeProse:Bool { languageFieldAllowed && documentID != nil }
     private func learn(_ word:String, prev:String, explicit:Bool = false) {
         guard canLearn, Profile.allowed(word) else { return }
@@ -772,15 +776,20 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if type == .emailAddress || type == .telephoneNumber || type == .URL {return .literal}
         switch proxy.keyboardType ?? .default {
         case .URL,.emailAddress,.numberPad,.decimalPad,.phonePad,.asciiCapableNumberPad,.namePhonePad:return .literal
-        default:return .prose
+        default:
+            // UIKit's explicit .no disables unsolicited replacement, not
+            // manual word selection. A silent trait transition is a new
+            // scope even if the host keeps its document UUID and cursor.
+            return proxy.autocorrectionType == .no ? .manualProse : .prose
         }
     }
     private var fieldMode:CanvasFieldMode { Self.fieldMode(inputProxy) }
-    private var languageFieldAllowed:Bool { fieldMode == .prose }
+    private var languageFieldAllowed:Bool { fieldMode.allowsLanguageActions }
+    private var automaticCorrectionAllowed:Bool { fieldMode.allowsAutomaticCorrection }
     private var priorFieldMode:CanvasFieldMode?
     @discardableResult private func reconcileLanguageField()->Bool {
         let mode=fieldMode
-        let allowed=mode == .prose
+        let allowed=mode.allowsLanguageActions
         if priorFieldMode != mode {
             let changed=priorFieldMode != nil
             priorFieldMode=mode
@@ -1170,7 +1179,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasView.pulse()
         guard let button=sender as? CandidateTouchButton else {return}
         button.press = .invalid
-        guard let scope=captureCanvasScope(),scope.fieldMode == .prose,let document=scope.document,
+        guard let scope=captureCanvasScope(),scope.fieldMode.allowsLanguageActions,let document=scope.document,
               !editingHost,let meaning=candidateMeaning(button) else {return}
         var restingCursor:CursorStamp?
         var restingEmpty=false
@@ -1226,7 +1235,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard candidateButtons.count == 3 else {return}
         let style=effectiveTheme
         let o=profile.value.options
-        let correcting = !manualOnly && automatic?.autoApply==true && profile.value.correct && !isSwipeResult && permitsCorrection(currentToken,autoInitial ? currentToken.lowercased() : currentToken)
+        let correcting = !manualOnly && automatic?.autoApply==true && profile.value.correct && automaticCorrectionAllowed && !isSwipeResult && permitsCorrection(currentToken,autoInitial ? currentToken.lowercased() : currentToken)
         let literal=suggestions.firstIndex{$0.word==currentToken}
         let center=correcting || isSwipeResult || currentToken.isEmpty ? 0 : (literal==0 && suggestions.count>1 ? 1 : 0)
         let left=literal.flatMap{$0 != center ? $0 : nil} ?? (center==0 ? 1 : 0)
@@ -1532,12 +1541,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         inputProxy.insertText(separator)
         func finish(_ controller:KeyboardViewController)->Bool {
             guard controller.generation==ticket,controller.appearanceEpoch==epoch,
-                  controller.profile.value.correct,controller.languageFieldAllowed,controller.activeDrawer == .none,
+                  controller.profile.value.correct,controller.automaticCorrectionAllowed,controller.activeDrawer == .none,
                   controller.floating==nil,controller.pendingEcho==nil,
                   let live=controller.acknowledgedCursor(terminated,suffix:suffix,epoch:epoch) else {return false}
             let intended=controller.replacing(suffix,with:replacement+separator,at:live)
             controller.resetEditing()
-            guard controller.replaceSuffix(suffix,with:replacement+separator,at:live) else {return true}
+            guard controller.replaceSuffix(suffix,with:replacement+separator,at:live,automaticEdit:true) else {return true}
             controller.undoStamp=controller.verifiedResult(intended,suffix:replacement+separator)
             controller.lastAutoUndo=UndoRecord(originalTyped:typed,appliedWord:replacement,trailingSeparator:separator,contextFingerprint:controller.currentContextFingerprint())
             controller.count{$0.words+=1;$0.corrections+=1;$0.taps+=1}
@@ -1630,12 +1639,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         if let period=pendingPeriod {
             pendingPeriod=nil
-            if key.id=="space",languageFieldAllowed,profile.value.correct,cursor()==period.stamp,
+            if key.id=="space",automaticCorrectionAllowed,profile.value.correct,cursor()==period.stamp,
                period.stamp.before.hasSuffix(period.typed+".") {
                 blockQuickPeriod(spaceScope)
                 let prefix=String(period.stamp.before.dropLast(period.typed.count+1))
                 resetEditing()
-                guard replaceSuffix(period.typed+".",with:period.replacement+". ",at:period.stamp) else {return}
+                guard replaceSuffix(period.typed+".",with:period.replacement+". ",at:period.stamp,automaticEdit:true) else {return}
                 undoStamp=CursorStamp(id:period.stamp.id,before:prefix,after:period.stamp.after).appending(period.replacement+". ")
                 lastAutoUndo=UndoRecord(originalTyped:period.typed,appliedWord:period.replacement,trailingSeparator:". ",contextFingerprint:currentContextFingerprint())
                 count { $0.corrections+=1; $0.words+=1; $0.taps+=1 }
@@ -1863,8 +1872,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
 
     @objc private func reviewSwipe() {
         let token=currentToken
-        let revision=contextRevision
-        guard languageFieldAllowed,isSwipeResult, let opening=stamp, opening==cursor(), opening.permits(token),
+        let revision=contextRevision, mode=fieldMode
+        guard mode.allowsLanguageActions,isSwipeResult, let opening=stamp, opening==cursor(), opening.permits(token),
               inputProxy.selectedText?.isEmpty != false, floating==nil else {
             showToast("Swipe again to review"); return
         }
@@ -1872,7 +1881,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         guard !sample.isEmpty else {showToast("No spelling to review");return}
         let valid:()->Bool = { [weak self] in
             guard let self, self.hasFullAccess, self.safeProse, self.floating != nil else {return false}
-            return self.contextRevision==revision && self.cursor()==opening &&
+            return self.contextRevision==revision && self.cursor()==opening && self.fieldMode==mode &&
                 self.inputProxy.selectedText?.isEmpty != false && self.currentToken==token && self.isSwipeResult
         }
         let panel=RewritePreview(sample:sample,tone:"Swipe repair",access:hasFullAccess,
@@ -1901,7 +1910,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         if enqueue(.glide(points,durationMs,times,aspect)) {return}
         endQuickPeriodChain()
         settleHostConfirmation(final:true)
+        let requestMode=fieldMode
         let start = cursor()
+        guard fieldMode==requestMode else {return}
         // The previous swipe is already in the proxy, even without trailing space.
         let words = (start?.before ?? "").lowercased().split(whereSeparator:{ !$0.isLetter }).suffix(2)
         let prev = words.joined(separator:" ")
@@ -1914,7 +1925,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         generation += 1
         let ticket = generation
         let epoch=appearanceEpoch
-        pendingGlide=PendingGlide(ticket:ticket,document:document,anchor:start)
+        pendingGlide=PendingGlide(mode:requestMode,ticket:ticket,document:document,anchor:start)
         let decoder = engine
         DispatchQueue.global(qos:.userInitiated).async {
             let began=CACurrentMediaTime()
@@ -1935,7 +1946,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard let self, self.pendingGlide?.ticket==ticket,self.reconcileLanguageField() else {return}
                 let batch=self.following
                 self.cancelGlide()
-                guard ticket==self.generation, self.appearanceEpoch==epoch, start==self.cursor(), self.floating==nil,
+                guard ticket==self.generation, self.appearanceEpoch==epoch, start==self.cursor(), self.fieldMode==requestMode, self.floating==nil,
                       self.documentID==document,
                       self.inputProxy.selectedText?.isEmpty != false else {return}
                 if self.profile.value.options.diagnostics && self.canLearn {
@@ -1970,7 +1981,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                    self.cursor()==opening {
                     let old=self.currentToken
                     let replacementText=replacement+insertion
-                    guard self.exchangeSwipe(old,for:replacementText,at:opening) else {
+                    guard self.exchangeSwipe(old,for:replacementText,at:opening,automaticEdit:true) else {
                         self.resetEditing()
                         return
                     }
@@ -1990,7 +2001,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                     self.inputProxy.insertText(insertion)
                 }
                 guard self.connected,self.appearanceEpoch==epoch,self.documentID==document,
-                      self.languageFieldAllowed,let intended else {
+                      self.fieldMode==requestMode,let intended else {
                     self.resetEditing()
                     return
                 }
@@ -1999,13 +2010,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 let live=self.cursor()
                 guard self.connected,self.appearanceEpoch==epoch else {return}
                 if Self.matchesCommit(live,intended,suffix:insertion),let live {
-                    self.publishSwipe(word:word,insertion:insertion,revision:revision,results:results,live:live,batch:batch)
+                    self.publishSwipe(word:word,insertion:insertion,revision:revision,results:results,live:live,batch:batch,mode:requestMode)
                 } else if live==beforeWrite || live==start {
                     // Preserve already released keys and new input order for
                     // one bounded delayed acknowledgement; no stale cursor
                     // authorizes an automatic replacement or an implicit gap.
                     let ackTicket=self.generation
-                    self.pendingGlide=PendingGlide(ticket:ackTicket,document:document,anchor:beforeWrite,
+                    self.pendingGlide=PendingGlide(mode:requestMode,ticket:ackTicket,document:document,anchor:beforeWrite,
                                                    acknowledgement:intended,suffix:insertion,extraEcho:start)
                     self.following=batch
                     let choices=results,finalRevision=revision
@@ -2013,12 +2024,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                         guard let self,self.pendingGlide?.ticket==ackTicket,self.pendingGlide?.acknowledgement != nil else {return}
                         let queued=self.following
                         self.cancelGlide()
-                        guard self.generation==ackTicket,self.languageFieldAllowed,
-                              let live=self.acknowledgedCursor(intended,suffix:insertion,epoch:epoch) else {
+                        guard self.generation==ackTicket,self.fieldMode==requestMode,
+                              let live=self.acknowledgedCursor(intended,suffix:insertion,epoch:epoch),self.fieldMode==requestMode else {
                             self.resetEditing()
                             return
                         }
-                        self.publishSwipe(word:word,insertion:insertion,revision:finalRevision,results:choices,live:live,batch:queued)
+                        self.publishSwipe(word:word,insertion:insertion,revision:finalRevision,results:choices,live:live,batch:queued,mode:requestMode)
                     }
                 }
                 // A demonstrably unrelated same-UUID context is neither an
@@ -2028,8 +2039,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     private func publishSwipe(word:String,insertion:String,revision:(original:String,replacement:String)?,
-                              results:[SuggestionItem],live:CursorStamp,batch:[FollowingInput]) {
-        guard languageFieldAllowed,connected,documentID==live.id else {return}
+                              results:[SuggestionItem],live:CursorStamp,batch:[FollowingInput],mode:CanvasFieldMode) {
+        guard mode.allowsLanguageActions,fieldMode==mode,connected,documentID==live.id else {return}
         swipeRevision=revision
         gapSeamMask=0
         currentToken=word
@@ -2038,7 +2049,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         swipeInsertion=insertion
         suggestions=results
         rebuildToolbar()
-        if documentID==live.id {resumeInput(batch)}
+        if documentID==live.id,fieldMode==mode {resumeInput(batch)}
     }
 
     private static func matchesCommit(_ live:CursorStamp?,_ intended:CursorStamp,suffix:String)->Bool {
@@ -2063,11 +2074,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     // A proxy may synchronously change the active app or selection inside
     // deleteBackward(). Never finish the replacement in a different field.
     private func replaceSuffix(_ old:String, with new:String, at anchor:CursorStamp,
-                               manualDeletion:Bool=false) -> Bool {
+                               manualDeletion:Bool=false,automaticEdit:Bool=false) -> Bool {
         let mode=fieldMode
         // Word-drag remains a deliberate operation in e.g. a URL, but
         // cannot display or traverse a sensitive field or change policy.
-        guard (mode == .prose || (manualDeletion && new.isEmpty && mode == .literal)),
+        guard (!automaticEdit || mode.allowsAutomaticCorrection),
+              (mode.allowsLanguageActions || (manualDeletion && new.isEmpty && mode == .literal)),
               !editingHost,connected,old.count<=96,anchor.before.hasSuffix(old),cursor()==anchor else {return false}
         let epoch=appearanceEpoch
         editingHost=true
@@ -2126,9 +2138,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         return false
     }
 
-    private func exchangeSwipe(_ old:String,for new:String,at anchor:CursorStamp)->Bool {
+    private func exchangeSwipe(_ old:String,for new:String,at anchor:CursorStamp,automaticEdit:Bool=false)->Bool {
         guard anchor.permits(old),anchor==cursor(), old.count<=57 else {return false}
-        return replaceSuffix(old,with:new,at:anchor)
+        return replaceSuffix(old,with:new,at:anchor,automaticEdit:automaticEdit)
     }
     private func handleBackspace() {
         guard languageFieldAllowed else {
@@ -2352,7 +2364,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let p=profile.value
         let sentenceCapital=isSentenceCapital(token)
         let lookup=sentenceCapital ? token.lowercased() : token
-        guard !manualOnly,p.correct,languageFieldAllowed,!isSwipeResult,!token.isEmpty,token.count<=28,
+        guard !manualOnly,p.correct,automaticCorrectionAllowed,!isSwipeResult,!token.isEmpty,token.count<=28,
               permitsCorrection(token,lookup) else {return nil}
         if let saved=p.approvedFixes?[lookup] {return present(saved)}
         if !sentenceCapital && token.contains(where:{$0.isUppercase}) {return nil}
@@ -2423,14 +2435,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let previous=history.lowercased().split(separator:" ").dropLast().last.map(String.init) ?? ""
         let localFirst=MixedWords.roman.contains(previous) || MixedWords.roman.contains(word.lowercased()) ||
             MixedWords.telugu.contains(word.lowercased())
-        let ticket=generation
+        let ticket=generation, requestMode=fieldMode
+        guard requestMode.allowsLanguageActions else {return}
         // Keep taps tied to this exact cursor even before the worker returns.
         let fallback=["I","the","and","to"].filter{$0.lowercased() != word.lowercased()}
         stamp=expected
         suggestions=fallback.prefix(3).map{SuggestionItem(word:$0,score:0,autoApply:false)}
         rebuildToolbar()
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
-            guard let self,self.languageFieldAllowed,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected else {return}
+            guard let self,self.fieldMode==requestMode,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected,self.fieldMode==requestMode else {return}
             var seen=Set<String>()
             let general=items.map{$0.word}
             let choices=learned+(localFirst ? mixed+general : general+mixed)+fallback
@@ -2458,7 +2471,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let safe = !manualOnly && languageFieldAllowed && expected != nil && expected == cursor() && expected?.permits(token) == true
         let keepStrip=safe && separator==" " && profile.value.options.suggestions && profile.value.shortcuts?[token]==nil
         if safe && !isSwipeResult && !token.isEmpty { count { $0.words+=1 } }
-        let shortcut=isSwipeResult ? nil : profile.value.shortcuts?[token]
+        let shortcut=isSwipeResult || !automaticCorrectionAllowed ? nil : profile.value.shortcuts?[token]
         if safe, separator != "\n", let expected,
            let replacement = shortcut ?? correction(for:token,previous:prev), cursor() == expected {
             if shortcut == nil { count { $0.corrections+=1 } }
@@ -2467,7 +2480,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             let alternatives=suggestions.map{$0.word}
             let epoch=appearanceEpoch
             resetEditing(keepStrip:keepStrip)
-            guard replaceSuffix(token,with:replacement+separator,at:expected) else {return nil}
+            guard replaceSuffix(token,with:replacement+separator,at:expected,automaticEdit:true) else {return nil}
             priorChoices=alternatives
             undoStamp = verifiedResult(result,suffix:replacement+separator)
             if separator==" " && shortcut==nil {predictNext(replacement)}
@@ -2572,7 +2585,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let titleCase=token.first?.isUppercase==true && token.dropFirst().allSatisfy({$0.isLowercase})
         let manualCase=token.contains(where:{$0.isUppercase}) && !isSentenceCapital(token)
         let lookup=titleCase ? token.lowercased() : token
-        guard languageFieldAllowed,token.count <= 28, let expected else {resetEditing();return}
+        let requestMode=fieldMode
+        guard requestMode.allowsLanguageActions,token.count <= 28, let expected else {resetEditing();return}
         if !expected.permits(token) {
             guard expected.compoundTail(token) else {resetEditing();return}
             manualOnly=true
@@ -2586,9 +2600,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         suggestions=[SuggestionItem(word:token,score:0,autoApply:false)]
         if !manualCase,let fixed=profile.value.approvedFixes?[lookup] ?? Self.instant(lookup),permitsCorrection(token,lookup),
            (profile.value.options.mixed == false || profile.value.approvedFixes?[lookup] != nil || !MixedWords.preserves(lookup,after:prev)) {
-            let immediate=SuggestionItem(word:present(fixed),score:12,autoApply:profile.value.correct && !manualOnly)
+            let immediate=SuggestionItem(word:present(fixed),score:12,autoApply:profile.value.correct && requestMode.allowsAutomaticCorrection && !manualOnly)
             suggestions.insert(immediate,at:0)
-            automatic=immediate
+            automatic=requestMode.allowsAutomaticCorrection ? immediate : nil
         }
         rebuildToolbar()
         let span=prev+" "+token
@@ -2607,7 +2621,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             permitsCorrection(token,lookup) ? gapSeamMask : 0
         engine.suggestAsync(token:lookup,prevWord:history.joined(separator:" "),points:contacts,
                             joinLeft:mayJoin ? prev : nil,gapSeamMask:seamMask) { [weak self] items in
-            guard let self,self.languageFieldAllowed, self.generation == ticket, self.stamp == expected else { return }
+            guard let self,self.fieldMode==requestMode, self.generation == ticket, self.stamp == expected else { return }
             var ranked = items.filter{$0.replacesSuffix==nil && !$0.isGapSeam}.map{ SuggestionItem(word:self.present($0.word),score:$0.score,autoApply:$0.autoApply) }
             if titleCase && manualCase {
                 ranked=ranked.map { SuggestionItem(word:String($0.word.prefix(1)).uppercased()+String($0.word.dropFirst()),score:$0.score,autoApply:false) }
@@ -2664,11 +2678,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 ranked.insert(SuggestionItem(word:token,score:10,autoApply:false),at:0)
             }
             let actual=self.cursor()
+            guard self.fieldMode==requestMode else {return}
             guard actual == expected || self.awaitingEcho(actual,expected:expected) else {
                 if !self.reanchor(actual,from:expected) { self.resetEditing() }
                 return
             }
-            self.automatic = self.manualOnly ? nil : ranked.first
+            // Keep the same ranked manual choices; never display or
+            // cache an automatic replacement in a host opting out.
+            if !requestMode.allowsAutomaticCorrection {
+                ranked=ranked.map{SuggestionItem(word:$0.word,score:$0.score,autoApply:false)}
+            }
+            self.automatic = self.manualOnly || !requestMode.allowsAutomaticCorrection ? nil : ranked.first
             var list = ranked
             if let shortcut=self.profile.value.shortcuts?[token] {
                 list.removeAll{$0.word==shortcut}

@@ -6,8 +6,10 @@ struct SelectionSnapshot:Equatable {
     let text:String
     let after:String?
     let revision:Int
+    let mode:CanvasFieldMode
     @MainActor init?(_ proxy:UITextDocumentProxy,revision:Int) {
-        guard KeyboardViewController.fieldMode(proxy) == .prose,
+        let currentMode=KeyboardViewController.fieldMode(proxy)
+        guard currentMode.allowsLanguageActions,
               let identity=KeyboardViewController.safeID(proxy) else {return nil}
         guard let selected=proxy.selectedText,!selected.isEmpty,selected.utf8.count<=24000 else {return nil}
         document=identity
@@ -15,8 +17,9 @@ struct SelectionSnapshot:Equatable {
         after=proxy.documentContextAfterInput.map{String($0.prefix(64))}
         text=selected
         self.revision=revision
+        mode=currentMode
         guard KeyboardViewController.safeID(proxy)==identity,
-              KeyboardViewController.fieldMode(proxy) == .prose else {return nil}
+              KeyboardViewController.fieldMode(proxy) == currentMode else {return nil}
     }
 }
 
