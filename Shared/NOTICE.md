@@ -686,3 +686,5 @@ Beta42 additional exact tool spelling facts: systemd and related alphabetic syst
 
 # Offline Unicode emoji catalogue
 Unicode Emoji 17.0 emoji-test.txt (https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt), CLDR 48 English annotations and derived annotations (https://github.com/unicode-org/cldr/tree/release-48/common); Unicode License v3, full copyright and permission notice in Unicode-Emoji-LICENSE.txt. Generated via Tests/build_emoji_catalog.py with three pinned SHA-256 inputs. Only Unicode sequences, names and CLDR keywords; no Apple image assets.
+
+Additional exact offline Hindi (Latin) fallback uses Unicode CLDR 48 common/annotations/hi_Latn.xml (https://github.com/unicode-org/cldr/blob/release-48/common/annotations/hi_Latn.xml), Unicode License v3, same notice above. Input SHA-256 09f8e2fef728ccbbabc847d355538770f7c910ae93618c6c1a6e6c835ccea46a. Only explicit non-inherited base glyph phrases, separate exact fallback after every existing nonempty search result; English catalogue unchanged.

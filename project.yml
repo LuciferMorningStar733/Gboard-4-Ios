@@ -25,8 +25,10 @@ targets:
       - path: GlassBoardKeyboard
         excludes: [Info.plist]
       - path: Shared
-        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt, emoji_catalog.json, Unicode-Emoji-LICENSE.txt, length-language.bin, Length-Model-NOTICE.md]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt, emoji_catalog.json, emoji_hinglish.json, Unicode-Emoji-LICENSE.txt, length-language.bin, Length-Model-NOTICE.md]
       - path: Shared/emoji_catalog.json
+        buildPhase: resources
+      - path: Shared/emoji_hinglish.json
         buildPhase: resources
       - path: Shared/Unicode-Emoji-LICENSE.txt
         buildPhase: resources
@@ -53,7 +55,7 @@ targets:
     sources:
       - path: GlassBoardKeyboard
       - path: Shared
-        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt, emoji_catalog.json, Unicode-Emoji-LICENSE.txt, length-language.bin, Length-Model-NOTICE.md]
+        excludes: [lexicon_en_in.tsv, dialogue.tsv, deletes.gbidx, swipe-model.bin, NOTICE.md, Swipe-MIT.txt, FUTO-SWIPE-DATA-LICENSE.txt, emoji_catalog.json, emoji_hinglish.json, Unicode-Emoji-LICENSE.txt, length-language.bin, Length-Model-NOTICE.md]
       - path: Shared/swipe-model.bin
         buildPhase: resources
       - path: Shared/length-language.bin
@@ -75,6 +77,8 @@ targets:
       - path: Shared/lexicon_en_in.tsv
         buildPhase: resources
       - path: Shared/emoji_catalog.json
+        buildPhase: resources
+      - path: Shared/emoji_hinglish.json
         buildPhase: resources
       - path: Shared/Unicode-Emoji-LICENSE.txt
         buildPhase: resources

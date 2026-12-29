@@ -122,4 +122,34 @@ final class UnicodeEmojiLibraryTests:XCTestCase {
         XCTAssertEqual(library.search("grinning face").first,"😀")
     }
 
+    func testHinglishFallbackPreservesEveryExistingNonemptyResult() throws {
+        let url=try XCTUnwrap(Bundle.main.url(forResource:"emoji_hinglish",withExtension:"json") ??
+            Bundle(for:UnicodeEmojiLibrary.self).url(forResource:"emoji_hinglish",withExtension:"json"))
+        let bytes=try Data(contentsOf:url)
+        XCTAssertLessThan(bytes.count,64_000)
+        let phrases=try JSONDecoder().decode([String:[String]].self,from:bytes)
+        XCTAssertEqual(phrases.count,492)
+        // Compare against the exact production algorithm with the optional
+        // map off, not a weaker reference or an English-only guess.
+        for version in [151,160,170] {
+            let before=UnicodeEmojiLibrary(version:version,includeHinglish:false)
+            let after=UnicodeEmojiLibrary(version:version)
+            let available=Set(after.baseEntries.map(\.e))
+            var newlyVisible=0
+            for key in phrases.keys.sorted() {
+                let original=before.search(key)
+                let expected=original.isEmpty ? phrases[key]!.filter{available.contains($0)} : original
+                XCTAssertEqual(after.search(key),expected,key)
+                if original.isEmpty && !expected.isEmpty {newlyVisible+=1}
+            }
+            XCTAssertGreaterThan(newlyVisible,300)
+            for query in ["lol","chai","thums up","angyr","skin tone","xyzzy","pyaaaaar","👍🏽","grinning face","goodmorning"] {
+                XCTAssertEqual(after.search(query),before.search(query),query)
+            }
+            XCTAssertEqual(after.categories.map{$0.emojis},before.categories.map{$0.emojis})
+            XCTAssertEqual(after.packedSearchMetrics().payloadBytes,before.packedSearchMetrics().payloadBytes)
+            print("CLDR Hindi Latin exact fallback version \(version): \(newlyVisible) newly visible queries")
+        }
+    }
+
 }

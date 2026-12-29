@@ -35,6 +35,26 @@ final class UnicodeEmojiLibrary: Sendable {
         // The legacy quick categories remain usable.
         return Catalog(version:"unavailable",groups:[],entries:[])
     }
+    // Optional, separately bounded CLDR 48 Hindi (Latin) exact fallback.
+    // Do not add its phrases to the primary English/casual search index.
+    private static func loadHinglish()->[String:[String]] {
+        for bundle in [Bundle.main,Bundle(for:ResourceToken.self)] {
+            guard let url=bundle.url(forResource:"emoji_hinglish",withExtension:"json"),
+                  let props=try? url.resourceValues(forKeys:[.fileSizeKey]),
+                  let size=props.fileSize,size>0,size<=64_000,
+                  let bytes=try? Data(contentsOf:url,options:.mappedIfSafe),bytes.count<=64_000,
+                  let decoded=try? JSONDecoder().decode([String:[String]].self,from:bytes),
+                  decoded.count<=1024 else{continue}
+            if decoded.allSatisfy({ pair in
+                let key=pair.key,values=pair.value
+                return (3...64).contains(key.utf8.count) && key==normalize(key) &&
+                    key.utf8.allSatisfy{isASCIIWord($0) || $0==32} &&
+                    !values.isEmpty && values.count<=16 && Set(values).count==values.count &&
+                    values.allSatisfy{!$0.isEmpty && $0.utf8.count<=128}
+            }) {return decoded}
+        }
+        return [:]
+    }
     static let supportedVersion:Int = {
         if #available(iOS 26.4, *) {return 170}
         if #available(iOS 18.4, *) {return 160}
@@ -57,6 +77,7 @@ final class UnicodeEmojiLibrary: Sendable {
         let aliases:[String]
     }
     private let searchRows:[SearchRow]
+    private let hinglish:[String:[String]]
     // Sparse postings store base row IDs only; variants are searched by the
     // explicit skin-tone path. Every posting is in original catalogue order.
     private struct Posting:Sendable {
@@ -111,18 +132,18 @@ final class UnicodeEmojiLibrary: Sendable {
     private let fuzzyStarts:[Int]
     /// Owned by the visible emoji drawer, not retained by the extension.
     /// Loading and index construction are performed off the main thread.
-    convenience init(version:Int = UnicodeEmojiLibrary.supportedVersion,indexPairLimit:Int = 200_000) {
+    convenience init(version:Int = UnicodeEmojiLibrary.supportedVersion,indexPairLimit:Int = 200_000,includeHinglish:Bool = true) {
         // Synchronous construction is used by deterministic catalogue tests.
         // The interactive drawer uses the cancellable factory below.
-        self.init(catalog:Self.loadCatalog(),version:version,indexPairLimit:indexPairLimit,shouldCancel:{false})!
+        self.init(catalog:Self.loadCatalog(),version:version,indexPairLimit:indexPairLimit,includeHinglish:includeHinglish,shouldCancel:{false})!
     }
     static func loadForDrawer(version:Int = UnicodeEmojiLibrary.supportedVersion,
                               shouldCancel:@Sendable ()->Bool)->UnicodeEmojiLibrary? {
         guard !shouldCancel() else{return nil}
         let catalog=Self.loadCatalog()
-        return UnicodeEmojiLibrary(catalog:catalog,version:version,indexPairLimit:200_000,shouldCancel:shouldCancel)
+        return UnicodeEmojiLibrary(catalog:catalog,version:version,indexPairLimit:200_000,includeHinglish:true,shouldCancel:shouldCancel)
     }
-    private init?(catalog:Catalog,version:Int,indexPairLimit:Int,shouldCancel:@Sendable ()->Bool) {
+    private init?(catalog:Catalog,version:Int,indexPairLimit:Int,includeHinglish:Bool,shouldCancel:@Sendable ()->Bool) {
         // JSONDecoder cannot be interrupted midway through its synchronous
         // decode. A canceled drawer skips the subsequent index work and does
         // not publish/retain a partial catalogue.
@@ -144,6 +165,11 @@ final class UnicodeEmojiLibrary: Sendable {
         }
         guard !shouldCancel() else{return nil}
         let baseSet=Set(base.map(\.e))
+        hinglish=includeHinglish ? Self.loadHinglish().compactMapValues { glyphs -> [String]? in
+            let visible=glyphs.filter{baseSet.contains($0)}
+            return visible.isEmpty ? nil:visible
+        } : [:]
+        guard !shouldCancel() else{return nil}
         var index=[SearchRow]();index.reserveCapacity(available.count)
         var pairs=[UInt64](),joined=[String:[UInt16]](),words=Set<String>()
         // Bound the temporary sorted pairs even if the resource is unusually
@@ -403,11 +429,11 @@ final class UnicodeEmojiLibrary: Sendable {
             }
         }
         var tokens=q.split(separator:" ").map(String.init)
-        guard tokens.count<=4 else{return []}
+        guard tokens.count<=4 else{return hinglish[q] ?? []}
         let unknown=tokens.indices.filter{!vocabulary.contains(tokens[$0])}
-        guard unknown.count==1,let i=unknown.first else{return []}
+        guard unknown.count==1,let i=unknown.first else{return hinglish[q] ?? []}
         let word=Array(tokens[i].utf8)
-        guard (4...20).contains(word.count),word.allSatisfy(Self.isASCIIWord) else{return []}
+        guard (4...20).contains(word.count),word.allSatisfy(Self.isASCIIWord) else{return hinglish[q] ?? []}
         struct Offer {let kind:Int;let initialMismatch:Int;let word:String}
         var offers=[Offer]()
         let first=fuzzyStarts[word.count-1],last=fuzzyStarts[word.count+2]
@@ -428,6 +454,6 @@ final class UnicodeEmojiLibrary: Sendable {
                 out.append(emoji);if out.count==64 {return out}
             }
         }
-        return out
+        return out.isEmpty ? (hinglish[q] ?? []) : out
     }
 }
