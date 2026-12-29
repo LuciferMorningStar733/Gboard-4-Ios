@@ -165,7 +165,15 @@ public final class LocalClipboardStore {
     // Preserve the original pixels. ImageIO reads metadata here, and the
     // drawer requests a small thumbnail only when one is on screen.
     func saveEncodedImage(_ data:Data)->ClipboardSnippet? {
+        guard let reservation=GIFMediaValidation.reserveOnline(12*1024*1024) else{return nil}
+        defer {GIFMediaValidation.releaseOnline(reservation)}
+        return saveEncodedImage(data,reservation:reservation)
+    }
+
+    // Callers holding a media reservation reuse it; no double admission.
+    private func saveEncodedImage(_ data:Data,reservation:UInt64)->ClipboardSnippet? {
         guard !data.isEmpty,data.count<=4_000_000,
+              GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024),
               !GIFMediaValidation.hasGIFHeader(data) || GIFMediaValidation.validGIF(data),
               let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
               let raw=CGImageSourceGetType(source),let type=UTType(raw as String),
@@ -187,7 +195,7 @@ public final class LocalClipboardStore {
             // Filename is app-generated. Verify bytes instead of trusting
             // stale metadata; if the local file was purged, restore the same
             // explicit capture without losing its pin or folder.
-            let existing=try? Data(contentsOf:url,options:.mappedIfSafe)
+            let existing=boundedEncodedData(name)
             if existing != data {
                 do {try data.write(to:url,options:[.atomic,.completeFileProtection])}
                 catch {return nil}
@@ -225,10 +233,11 @@ public final class LocalClipboardStore {
         // Ask only for an advertised encoded representation. Asking for
         // UIImage then jpegData can inflate a screenshot into multiple buffers.
         if board.hasImages || available.contains(UTType.gif.identifier) {
-            guard GIFMediaValidation.hasHeadroom(12*1024*1024),
-                  let type=Self.preferredCaptureType(available,allowGIF:allowGIF),
-                  let data=board.data(forPasteboardType:type.identifier) else {return nil}
-            return saveEncodedImage(data)
+            guard let type=Self.preferredCaptureType(available,allowGIF:allowGIF),
+                  let reservation=GIFMediaValidation.reserveOnline(12*1024*1024) else{return nil}
+            defer {GIFMediaValidation.releaseOnline(reservation)}
+            guard let data=board.data(forPasteboardType:type.identifier) else{return nil}
+            return saveEncodedImage(data,reservation:reservation)
         }
         if let txt = board.string, txt.utf8.count<=32768, !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard Self.saveable(txt) else { return nil }
@@ -241,12 +250,13 @@ public final class LocalClipboardStore {
     /// Explicit GIF drawer capture: ask only for advertised GIF bytes.
     /// Never fall back to another image representation or clipboard text.
     func captureGIFOnTap(hasFullAccess:Bool)->ClipboardSnippet? {
-        guard hasFullAccess,GIFMediaValidation.hasHeadroom(12*1024*1024) else{return nil}
+        guard hasFullAccess,let reservation=GIFMediaValidation.reserveOnline(12*1024*1024) else{return nil}
+        defer {GIFMediaValidation.releaseOnline(reservation)}
         let board=UIPasteboard.general
         guard board.contains(pasteboardTypes:[UTType.gif.identifier]),
               let data=board.data(forPasteboardType:UTType.gif.identifier),
               GIFMediaValidation.validGIF(data) else{return nil}
-        return saveEncodedImage(data)
+        return saveEncodedImage(data,reservation:reservation)
     }
 
     /// Places a stored image back onto UIPasteboard so the user can tap Paste in the host app.
@@ -254,12 +264,27 @@ public final class LocalClipboardStore {
         guard hasFullAccess else { return false }
         guard item.kind == .image,let name=item.imageFilename,
               let type=UTType(filenameExtension:(name as NSString).pathExtension),type.conforms(to:.image),
-              GIFMediaValidation.hasHeadroom(12*1024*1024),
-              let data=try? Data(contentsOf:imageDir.appendingPathComponent(name),options:.mappedIfSafe),
-              !data.isEmpty,data.count<=4_000_000,
-              type != .gif || GIFMediaValidation.validGIF(data) else {return false}
+              let reservation=GIFMediaValidation.reserveOnline(12*1024*1024) else{return false}
+        defer {GIFMediaValidation.releaseOnline(reservation)}
+        guard let data=boundedEncodedData(name),
+              type != .gif || GIFMediaValidation.validGIF(data),
+              GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024) else{return false}
         UIPasteboard.general.setData(data,forPasteboardType:type.identifier)
         return true
+    }
+
+    // Check the on-disk size before a bounded read and afterwards.
+    // A purged, replaced or oversized cache file falls back to its label.
+    private func boundedEncodedData(_ name:String)->Data? {
+        let url=imageDir.appendingPathComponent(name)
+        guard let values=try? url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey]),
+              values.isRegularFile==true,let size=values.fileSize,(1...4_000_000).contains(size),
+              let handle=try? FileHandle(forReadingFrom:url) else{return nil}
+        defer {try? handle.close()}
+        // Never ask Foundation for an unbounded read if the file grows after
+        // the size check; reject a short or changed-length read.
+        guard let data=try? handle.read(upToCount:size+1),data.count==size else{return nil}
+        return data
     }
 
     private func trimAndPersist(_ list: inout [ClipboardSnippet]) {
@@ -286,12 +311,21 @@ public final class LocalClipboardStore {
 import ImageIO
 extension LocalClipboardStore {
     func thumbnail(_ item:ClipboardSnippet) -> UIImage? {
-        guard let name=item.imageFilename,GIFMediaValidation.hasHeadroom(8*1024*1024),
-              let data=try? Data(contentsOf:imageDir.appendingPathComponent(name),options:.mappedIfSafe),
-              !data.isEmpty,data.count<=4_000_000,
+        guard let reservation=GIFMediaValidation.reserveOnline(8*1024*1024) else{return nil}
+        defer {GIFMediaValidation.releaseOnline(reservation)}
+        return thumbnail(item,reservation:reservation)
+    }
+
+    // Visible tiles may briefly wait for admission, then reuse their token.
+    func thumbnail(_ item:ClipboardSnippet,reservation:UInt64) -> UIImage? {
+        guard item.kind == .image,let name=item.imageFilename,
+              GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024),
+              let data=boundedEncodedData(name),
               !GIFMediaValidation.hasGIFHeader(data) || GIFMediaValidation.validGIF(data),
+              GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024),
               let source=CGImageSourceCreateWithData(data as CFData,[kCGImageSourceShouldCache:false] as CFDictionary),
               GIFMediaValidation.boundedProperties(source,maxPixels:6_000_000),
+              GIFMediaValidation.canContinueOnline(reservation,bytes:8*1024*1024),
               let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceCreateThumbnailWithTransform:true,

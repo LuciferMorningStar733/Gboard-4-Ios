@@ -265,15 +265,13 @@ struct KeyboardDrawerView: View {
                                     if clipboard.copyImageToPasteboard(item, hasFullAccess: hasFullAccess) {
                                         onToast("Image copied — tap Paste in app")
                                     } else {
-                                        onToast("Enable Full Access to copy images")
+                                        onToast(hasFullAccess ? "Image unavailable or keyboard memory is low" : "Enable Full Access to copy images")
                                     }
                                 }
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    if item.kind == .image, let uiImg = clipboard.thumbnail(item) {
-                                        Image(uiImage: uiImg)
-                                            .resizable()
-                                            .scaledToFill()
+                                    if item.kind == .image {
+                                        LocalMediaPreviewTile(item:item,store:clipboard,fill:true)
                                             .frame(height: 58)
                                             .clipped()
                                             .cornerRadius(6)
@@ -436,7 +434,7 @@ struct KeyboardDrawerView: View {
                                 if clipboard.copyImageToPasteboard(item,hasFullAccess:hasFullAccess) {onToast("GIF copied — tap Paste")}
                                 else {onToast("Saved GIF unavailable or keyboard memory is low")}
                             } label: {
-                                LocalGIFPreviewTile(item:item,store:clipboard)
+                                LocalMediaPreviewTile(item:item,store:clipboard)
                                     .frame(width:80,height:55)
                                     .overlay(alignment:.topTrailing){if item.pinned {Image(systemName:"pin.fill").padding(3)}}
                                     .accessibilityLabel(item.pinned ? "Copy pinned GIF" : "Copy saved GIF")
@@ -687,24 +685,6 @@ private struct GIFPreviewTile:View {
                       let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:128,kCGImageSourceShouldCacheImmediately:true] as CFDictionary) else{return}
                 thumbnail=UIImage(cgImage:image)
             } catch { /* Accessible title remains available without preview. */ }
-        }.onDisappear{thumbnail=nil}
-    }
-}
-
-/// Saved GIF tiles lazily decode one bounded still, never the animation.
-private struct LocalGIFPreviewTile:View {
-    let item:ClipboardSnippet
-    let store:LocalClipboardStore
-    @State private var thumbnail:UIImage?
-    var body:some View {
-        Group {
-            if let thumbnail {Image(uiImage:thumbnail).resizable().scaledToFit()}
-            else {Label("GIF",systemImage:"photo").font(.caption2)}
-        }.task(id:item.id){
-            guard !Task.isCancelled,thumbnail==nil else{return}
-            let image=store.thumbnail(item)
-            guard !Task.isCancelled else{return}
-            thumbnail=image
         }.onDisappear{thumbnail=nil}
     }
 }

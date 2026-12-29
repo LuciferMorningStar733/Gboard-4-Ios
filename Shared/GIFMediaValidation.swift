@@ -12,7 +12,7 @@ enum GIFMediaValidation {
         // fail closed rather than attempting an extra image allocation.
         return available>=bytes || (available==0 && Bundle.main.bundleURL.pathExtension != "appex")
     }
-    // Reserve before network suspension and retain the token through decoding
+    // Reserve before network suspension or local media reads and retain through decoding
     // or pasteboard copy. Headroom can change, so recheck with other in-flight
     // reservations before the final allocation. A hosted app's unknown
     // headroom retains its existing test-only allowance, not the extension's.

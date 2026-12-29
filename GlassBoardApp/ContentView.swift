@@ -146,8 +146,10 @@ struct ContentView: View {
                     Button("Capture text or image") { _=store.captureSystemPasteboardOnTap(hasFullAccess:true);clips=store.loadSnippets() }
                     ForEach(clips) { clip in
                         HStack {
-                            if let image=store.thumbnail(clip) {
-                                Button { _=store.copyImageToPasteboard(clip,hasFullAccess:true) } label: { Image(uiImage:image).resizable().scaledToFit().frame(height:48) }
+                            if clip.kind == .image {
+                                Button { _=store.copyImageToPasteboard(clip,hasFullAccess:true) } label: {
+                                    LocalMediaPreviewTile(item:clip,store:store).frame(height:48)
+                                }
                             } else { Button(clip.text ?? "") { UIPasteboard.general.string = clip.text } }
                             Spacer()
                             Button(clip.pinned ? "Unpin" : "Pin") { store.togglePin(id:clip.id); clips = store.loadSnippets() }

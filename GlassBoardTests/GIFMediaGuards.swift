@@ -200,6 +200,74 @@ final class GIFMediaGuards:XCTestCase {
         XCTAssertTrue(decoded.isGIF)
         XCTAssertTrue(LocalClipboardStore.matches(second,"Pinned","gif"))
     }
+    @MainActor func testSavedMediaSharesOnlineBudgetWithoutChangingLocalItems() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let store=LocalClipboardStore(defaults:defaults)
+        defer {store.loadSnippets().forEach{store.deleteItem(id:$0.id)}}
+        let bytes=GIFMediaStub.goodGIF
+        let saved=try XCTUnwrap(store.saveEncodedImage(bytes))
+        store.togglePin(id:saved.id)
+        store.move(saved.id,to:"Personal")
+        let before=store.loadSnippets()
+        let mib=1024*1024
+        var tokens=[UInt64]()
+        defer {tokens.forEach{gb_gif_release($0)}}
+        for _ in 0..<16 {
+            let token=gb_gif_reserve(8*mib,0,true)
+            XCTAssertNotEqual(token,0)
+            if token != 0 {tokens.append(token)}
+        }
+        XCTAssertEqual(tokens.count,16)
+        XCTAssertNil(store.thumbnail(saved))
+        XCTAssertNil(store.saveEncodedImage(bytes))
+        XCTAssertNil(store.captureGIFOnTap(hasFullAccess:true))
+        XCTAssertFalse(store.copyImageToPasteboard(saved,hasFullAccess:true))
+        XCTAssertEqual(store.loadSnippets(),before)
+        tokens.forEach{gb_gif_release($0)};tokens=[]
+        XCTAssertNotNil(store.thumbnail(saved))
+        let refreshed=try XCTUnwrap(store.saveEncodedImage(bytes))
+        XCTAssertEqual(refreshed.id,saved.id)
+        XCTAssertTrue(refreshed.pinned)
+        XCTAssertEqual(refreshed.folder,"Personal")
+        XCTAssertNil(store.thumbnail(saved,reservation:0))
+    }
+
+    @MainActor func testLocalMediaOversizeCacheFileAndFailedDecodeReleaseAdmission() throws {
+        let suite=UUID().uuidString
+        let defaults=try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let store=LocalClipboardStore(defaults:defaults)
+        defer {store.loadSnippets().forEach{store.deleteItem(id:$0.id)}}
+        let bytes=GIFMediaStub.goodGIF
+        let saved=try XCTUnwrap(store.saveEncodedImage(bytes))
+        let caches=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let name=try XCTUnwrap(saved.imageFilename)
+        let path=caches.appendingPathComponent("GlassBoardClipboardImages",isDirectory:true).appendingPathComponent(name)
+        try Data(repeating:0,count:4_000_001).write(to:path,options:.atomic)
+        XCTAssertNil(store.thumbnail(saved))
+        XCTAssertFalse(store.copyImageToPasteboard(saved,hasFullAccess:true))
+        for _ in 0..<40 {
+            XCTAssertNil(store.saveEncodedImage(Data("GIF89a".utf8)))
+            XCTAssertNil(store.thumbnail(saved))
+        }
+        // Re-capture repairs the bounded, corrupt cache entry, preserving ID.
+        let refreshed=try XCTUnwrap(store.saveEncodedImage(bytes))
+        XCTAssertEqual(refreshed.id,saved.id)
+        XCTAssertNotNil(store.thumbnail(refreshed))
+        let mib=1024*1024
+        var tokens=[UInt64]()
+        defer {tokens.forEach{gb_gif_release($0)}}
+        for _ in 0..<16 {
+            let token=gb_gif_reserve(8*mib,0,true)
+            XCTAssertNotEqual(token,0)
+            if token != 0 {tokens.append(token)}
+        }
+        XCTAssertEqual(tokens.count,16)
+    }
+
     func testForegroundCaptureCannotSaveGIFOrItsStillRepresentation() {
         let types:Set<String>=[UTType.gif.identifier,UTType.png.identifier,UTType.jpeg.identifier]
         XCTAssertEqual(LocalClipboardStore.preferredCaptureType(types,allowGIF:true),UTType.gif)

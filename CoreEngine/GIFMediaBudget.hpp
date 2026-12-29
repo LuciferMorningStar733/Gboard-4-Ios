@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <mutex>
 
-// A conservative admission budget for overlapping online GIF operations.
+// A conservative admission budget for overlapping online and saved media operations.
 // This is not a memory allocator or an RSS measurement. Headroom must still be
-// checked before decoding/copying. Only explicit drawer operations touch it.
+// checked before decoding/copying. Only media operations touch it; the typing path is unchanged.
 namespace gif_media {
 class Reservations {
     struct Slot { uint64_t token=0; size_t bytes=0; };
