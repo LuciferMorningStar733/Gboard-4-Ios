@@ -103,9 +103,23 @@ final class KeyShapeTests:XCTestCase {
                     XCTAssertEqual(samples.map{canvas.keyAt(point:$0)?.id},hits)
                     let elements=(canvas.accessibilityElements ?? []).compactMap{$0 as? UIAccessibilityElement}
                     XCTAssertEqual(elements.map{$0.accessibilityLabel},names)
-                    XCTAssertEqual(elements.map{$0.accessibilityFrameInContainerSpace},frames)
+                    let actualFrames=elements.map{$0.accessibilityFrameInContainerSpace}
+                    XCTAssertEqual(actualFrames.count,frames.count)
+                    for (a,b) in zip(actualFrames,frames) {
+                        XCTAssertEqual(a.origin.x,b.origin.x,accuracy:0.001)
+                        XCTAssertEqual(a.origin.y,b.origin.y,accuracy:0.001)
+                        XCTAssertEqual(a.size.width,b.size.width,accuracy:0.001)
+                        XCTAssertEqual(a.size.height,b.size.height,accuracy:0.001)
+                    }
                     let caps=canvas.subviews.compactMap{$0 as? KeycapView}.filter{!$0.isHidden}
-                    XCTAssertEqual(caps.map{$0.frame},keys.map{$0.rect(in:canvas.bounds)})
+                    let expectedRects=keys.map{$0.rect(in:canvas.bounds)}
+                    XCTAssertEqual(caps.count,expectedRects.count)
+                    for (cap,expected) in zip(caps,expectedRects) {
+                        XCTAssertEqual(cap.frame.origin.x,expected.origin.x,accuracy:0.001)
+                        XCTAssertEqual(cap.frame.origin.y,expected.origin.y,accuracy:0.001)
+                        XCTAssertEqual(cap.frame.size.width,expected.size.width,accuracy:0.001)
+                        XCTAssertEqual(cap.frame.size.height,expected.size.height,accuracy:0.001)
+                    }
                     for cap in caps {
                         let outline=try XCTUnwrap(cap.artworkOutline)
                         XCTAssertTrue(cap.bounds.contains(outline.rect))

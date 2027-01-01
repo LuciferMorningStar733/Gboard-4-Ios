@@ -279,5 +279,36 @@ int main(){
  for(const auto& candidate:precise.decode_swipe(outside,360,"",3))
    assert(std::isfinite(candidate.score));
  std::cout<<"Corrupt finite swipe coordinates rejected, ordinary off-key drag allowed\n";
+ // Free-running long fast-swipe sentence: feed actual decoder output into prev_word.
+ {
+   const std::vector<std::string> sentence={"also","the","swipe","type","works","sometimes","but","when","i","swipe","type","fast","like","this","it","keeps","on","messing","up","and","the","problem","keeps","increasing"};
+   auto keyCenter=[](char c){
+     const std::string rows[]={"qwertyuiop","asdfghjkl","zxcvbnm"};
+     for(int r=0;r<3;++r)if(auto j=rows[r].find(c);j!=std::string::npos)
+       return Point2D{.058f+(j+(r==0?0:r==1?.5f:1.5f))*.0982f,.409f+r*.162f};
+     return Point2D{.5f,.5f};
+   };
+   std::string prev1,prev2;
+   size_t matched=0;
+   for(const auto& w:sentence){
+     if(w.size()<2){prev2=prev1;prev1=w;matched++;continue;}
+     std::vector<Point2D> pts;std::vector<double> times;
+     const int N=22;
+     for(int i=0;i<N;++i){
+       double t=i*(w.size()-1.)/(N-1.);auto j=size_t(t);
+       auto a=keyCenter(w[j]),b=keyCenter(w[std::min(j+1,w.size()-1)]);
+       float f=float(t-j);
+       float jx=((i%3==0)?0.008f:-0.006f),jy=((i%2==0)?0.009f:-0.007f);
+       pts.push_back({a.x+f*(b.x-a.x)+jx,a.y+f*(b.y-a.y)+jy});
+       times.push_back(240.0*i/(N-1.));
+     }
+     auto cands=precise.decode_swipe(pts,240.0,prev2.empty()?prev1:prev2+" "+prev1,3,times.data(),.62f);
+     std::string got=cands.empty()?"":Engine::to_lower_ascii(cands.front().word);
+     if(got==w)matched++;
+     prev2=prev1;prev1=got.empty()?w:got;
+   }
+   std::cout<<"Free-running fast-swipe long sentence: "<<matched<<"/"<<sentence.size()<<"\n";
+   assert(matched>=22);
+ }
  std::cout<<"Unique timed swipe and rejection regressions passed\n";
 }

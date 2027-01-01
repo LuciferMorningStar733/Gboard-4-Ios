@@ -1601,6 +1601,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             globe.tintColor = effectiveTheme.ink
             globe.accessibilityLabel = "Switch keyboard for system dictation"
             globe.accessibilityIdentifier = "synapse.input-mode-switch"
+            globe.isExclusiveTouch = true
+            globe.isMultipleTouchEnabled = false
             // Apple's documented all-events action supports intentional
             // tap and hold/upward system picker. Do not bypass host policy.
             globe.addTarget(self,action:#selector(recordFlightGlobeContact(_:)),for:.touchDown)
