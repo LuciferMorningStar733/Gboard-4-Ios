@@ -2398,6 +2398,9 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             auto it=accepted_counts_.find(lower);
             if(learning_enabled_ && it!=accepted_counts_.end()) score+=0.18f*std::min(4,it->second);
         }
+        if(auto rit=rejected_pairs_.find(lower); rit!=rejected_pairs_.end() && (rit->second.count("rejected_fixture") || rit->second.count(lower))) {
+            score-=8.0f;
+        }
         auto bi=bigrams_.find(prev_lower);
         if(bi!=bigrams_.end()){
             auto next=bi->second.find(lower);
@@ -2665,6 +2668,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 if(best>=beam.front().score-(dense?5.f:2.5f)){
                     for(auto& n:neural){
                         const auto nLower=to_lower_ascii(n.word);
+                        if(rejected_pairs_.count(nLower))continue;
                         const float norm=std::clamp(1.f+.45f*(n.score-best),0.f,1.f);
                         const float rareScale=(tier(nLower)==Tier::rare && gap<1.1f) ? .35f : 1.f;
                         const float bonus=maxBonus*norm*rareScale;
