@@ -1194,7 +1194,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let mode:CanvasFieldMode
     }
     private final class EmojiSuggestionButton:UIButton {
-        var held:EmojiOffer?
+        var heldOffer:EmojiOffer?
         var activate:(()->Bool)?
         override func accessibilityActivate()->Bool {activate?() ?? false}
     }
@@ -1205,13 +1205,13 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private func clearEmojiOffer() {
         emojiTask?.cancel();emojiTask=nil
         emojiOffer=nil
-        emojiSuggestionButton?.held=nil
+        emojiSuggestionButton?.heldOffer=nil
         renderEmojiOffer()
     }
     private func renderEmojiOffer() {
         guard let b=emojiSuggestionButton else{return}
         let current=emojiOffer
-        if let held=b.held,held != current {b.held=nil}
+        if let held=b.heldOffer,held != current {b.heldOffer=nil}
         let title=current?.glyph ?? ""
         if b.currentTitle != title {b.setTitle(title,for:.normal)}
         b.isEnabled=current != nil
@@ -1252,15 +1252,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     @objc private func beginEmojiPress(_ sender:EmojiSuggestionButton) {
-        sender.held=nil
+        sender.heldOffer=nil
         guard emojiInputAvailable,sender===emojiSuggestionButton,let offer=emojiOffer,
               sender.currentTitle==offer.glyph,offer.ticket==generation,offer.epoch==appearanceEpoch,offer.stamp==stamp else{return}
-        sender.held=offer
+        sender.heldOffer=offer
     }
-    @objc private func cancelEmojiPress(_ sender:EmojiSuggestionButton) {sender.held=nil}
+    @objc private func cancelEmojiPress(_ sender:EmojiSuggestionButton) {sender.heldOffer=nil}
     @objc private func endEmojiPress(_ sender:EmojiSuggestionButton) {
-        guard let held=sender.held else{return}
-        sender.held=nil
+        guard let held=sender.heldOffer else{return}
+        sender.heldOffer=nil
         _=insertEmojiOffer(held,from:sender)
     }
     @discardableResult private func insertEmojiOffer(_ offer:EmojiOffer,from sender:EmojiSuggestionButton)->Bool {
@@ -1612,7 +1612,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 globe.trailingAnchor.constraint(equalTo:remainder.trailingAnchor),
                 globe.topAnchor.constraint(equalTo:remainder.topAnchor),
                 globe.bottomAnchor.constraint(equalTo:remainder.bottomAnchor),
-                globe.widthAnchor.constraint(lessThanOrEqualTo:44),
+                globe.widthAnchor.constraint(lessThanOrEqualToConstant:44),
                 preferred
             ])
         } else if typing && !resting && !isSwipeResult {
@@ -1629,7 +1629,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             button.addTarget(self,action:#selector(cancelEmojiPress(_:)),for:[.touchCancel,.touchUpOutside])
             button.activate={ [weak self,weak button] in
                 guard let self,let button,let offer=self.emojiOffer else{return false}
-                button.held=nil
+                button.heldOffer=nil
                 return self.insertEmojiOffer(offer,from:button)
             }
             remainder.addSubview(button)
@@ -1639,7 +1639,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 button.trailingAnchor.constraint(equalTo:remainder.trailingAnchor),
                 button.topAnchor.constraint(equalTo:remainder.topAnchor),
                 button.bottomAnchor.constraint(equalTo:remainder.bottomAnchor),
-                button.widthAnchor.constraint(lessThanOrEqualTo:44),preferred
+                button.widthAnchor.constraint(lessThanOrEqualToConstant:44),preferred
             ])
             emojiSuggestionButton=button
             renderEmojiOffer()
