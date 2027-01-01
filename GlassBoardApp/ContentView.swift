@@ -52,7 +52,7 @@ struct ContentView: View {
                         }
                     }
                 }
-                if (query.isEmpty && [0,1,2,3].contains(index)) || (!query.isEmpty && matches("profile transfer height size keys theme glass colour custom drag")) {
+                if (query.isEmpty && [0,1,2,3].contains(index)) || (!query.isEmpty && matches("profile transfer height size keys theme glass colour custom drag key shape rounded capsule oval circle soft square squared")) {
                     Section("Profile and transfer") { SettingsPanel(profile:profile,transfer:true,apply:{}) }
                 }
                 if query.isEmpty && index==0 { dictionary }

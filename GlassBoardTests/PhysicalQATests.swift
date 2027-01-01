@@ -102,3 +102,41 @@ final class PhysicalQATests:XCTestCase {
         XCTAssertNil(delayed.result(control.target+" "))
     }
 }
+
+
+extension PhysicalQATests {
+    func testSpeedPracticeFixturesAreDistinctBoundedAndShortControls() throws {
+        let speed=PhysicalQA.PracticeSuite.shortSwipe.prompts
+        XCTAssertEqual(PhysicalQA.PracticeSuite.general.prompts.map(\.id),PhysicalQA.prompts.map(\.id))
+        XCTAssertEqual(speed.count,8)
+        XCTAssertEqual(Set(speed.map(\.id)).count,8)
+        XCTAssertTrue(Set(speed.map(\.id)).isDisjoint(with:Set(PhysicalQA.prompts.map(\.id))))
+        XCTAssertTrue(speed.prefix(3).allSatisfy { prompt in
+            prompt.text.split(whereSeparator:{$0.isWhitespace}).allSatisfy{$0.count<=3}
+        })
+        XCTAssertTrue(speed.allSatisfy{$0.text.count<=512})
+        for prompt in speed {
+            let result=try XCTUnwrap(PhysicalQA.score(prompt,text:prompt.text,seconds:10))
+            XCTAssertEqual(result.wordEdits,0)
+            XCTAssertTrue(result.exact)
+            let serialized=String(decoding:try JSONEncoder().encode(result),as:UTF8.self)
+            XCTAssertFalse(serialized.contains(prompt.text))
+        }
+    }
+    func testSpeedPracticeModeLabelsAndAggregatePrivacy() throws {
+        XCTAssertEqual(Set(PhysicalQA.practiceModes).count,5)
+        XCTAssertTrue(PhysicalQA.practiceModes.contains("Swipe fast"))
+        let prompt=PhysicalQA.speedPrompts[0]
+        let userKnownPromptOutput="some off target synthetic result"
+        let result=try XCTUnwrap(PhysicalQA.score(prompt,text:userKnownPromptOutput,seconds:8))
+        let report=PhysicalQA.Report(protocolVersion:"practice-2",keyboardLabel:"Synapse",
+            mode:"Swipe fast",practiceSuite:PhysicalQA.PracticeSuite.shortSwipe.rawValue,appVersion:"test",
+            osVersion:"test",calibration:[],calibrationInvalidAttempts:0,calibrationPassed:false,
+            practice:[result],practiceInvalidAttempts:0,disclaimer:"Synthetic test")
+        let encoded=String(decoding:try JSONEncoder().encode(report),as:UTF8.self)
+        XCTAssertTrue(encoded.contains("practiceSuite"))
+        XCTAssertTrue(encoded.contains("wordEdits"))
+        XCTAssertFalse(encoded.contains(userKnownPromptOutput))
+        XCTAssertFalse(encoded.contains(prompt.text))
+    }
+}

@@ -4684,3 +4684,114 @@ extension ContactScopeTests {
         XCTAssertNil(LocalProfile(defaults).value.words["environmnt"])
     }
 }
+
+// Private latency candidate: these are authored queue/geometry probes, not
+// device timing, real UITouch samples, Gboard scores or physical WPM.
+extension Integration {
+    @MainActor func testQueueDrainCompactionRetainsReentrantAndRecycledOrder() {
+        let a=NSObject(),b=NSObject(),c=NSObject()
+        let first=ObjectIdentifier(a),second=ObjectIdentifier(b),third=ObjectIdentifier(c)
+        let sequence=TapSequence()
+        var output=[Int]()
+        sequence.begin(first)
+        for i in 1...1024 {
+            sequence.begin(second)
+            sequence.finish(second) {output.append(i)}
+        }
+        sequence.begin(third) // pending suffix must survive compaction
+        XCTAssertTrue(output.isEmpty)
+        sequence.finish(first) {
+            output.append(0)
+            sequence.begin(second)
+            sequence.finish(second) {output.append(1026)}
+        }
+        XCTAssertEqual(output,Array(0...1024))
+        sequence.finish(third) {output.append(1025)}
+        XCTAssertEqual(output,Array(0...1026))
+        sequence.finish(first) {output.append(-1)} // unknown late release
+        XCTAssertEqual(output,Array(0...1026))
+
+        // Clear inside a callback: old released slots cannot run, new
+        // contacts may finish reentrantly but must drain under the new queue.
+        sequence.begin(first)
+        sequence.begin(second)
+        sequence.finish(second) {output.append(-2)}
+        sequence.finish(first) {
+            output.append(1027)
+            sequence.clear()
+            sequence.begin(second)
+            sequence.finish(second) {output.append(1028)}
+        }
+        XCTAssertEqual(output,Array(0...1028))
+        sequence.clear()
+        sequence.begin(third)
+        sequence.finish(third) {output.append(1029)}
+        XCTAssertEqual(output,Array(0...1029))
+    }
+
+    @MainActor func testOffCentreSlowAndExtremelyFastSwipeIntentControl() throws {
+        let spec=LayoutSpec.loadBundled(),canvas=KeyboardCanvasView(spec:spec)
+        canvas.frame=CGRect(x:0,y:0,width:428,height:248)
+        let keys=spec.keys(for:.letters)
+        let route=try ["q","e","t","u"].map { id in try XCTUnwrap(keys.first{$0.id=="char_"+id}) }
+        let path=route.enumerated().map { i,k in
+            CGPoint(x:k.cx+CGFloat(i%2==0 ? 0.009 : -0.009),y:k.cy+CGFloat(i%2==0 ? -0.012 : 0.012))
+        }
+        for ms in [88.0,540.0] {
+            for burst in [false,true] {
+                XCTAssertTrue(canvas.isSwipe(path,durationMs:ms,multi:false,key:route[0],burst:burst))
+                XCTAssertFalse(canvas.isSwipe(path,durationMs:ms,multi:true,key:route[0],burst:burst))
+            }
+        }
+        XCTAssertFalse(canvas.isSwipe(path,durationMs:45,multi:false,key:route[0],burst:true))
+        let origin=path[0]
+        let drift=(0...7).map { i in CGPoint(x:origin.x+CGFloat(i)*0.002,y:origin.y+CGFloat(i)*0.001) }
+        XCTAssertFalse(canvas.isSwipe(drift,durationMs:88,multi:false,key:route[0],burst:true))
+        XCTAssertFalse(canvas.isSwipe(drift,durationMs:540,multi:false,key:route[0],burst:false))
+    }
+}
+
+extension ContactScopeTests {
+    @MainActor func testAdaptiveOffCentreNormalAndRapidReverseRelease() throws {
+        let (board,doc,defaults,suite)=try rig()
+        defer {defaults.removePersistentDomain(forName:suite)}
+        let original=Metrics.shared.value
+        defer {Metrics.shared.value=original}
+        var learned=LocalCounts()
+        learned.accept(Array(repeating:TapPoint(id:"char_w",x:0.3,y:0),count:35))
+        Metrics.shared.value=try XCTUnwrap(LocalCounts.read(learned.export))
+        let canvas=board.testCanvas
+        let e=try key("char_e"),y=try key("char_y")
+        let a=NSObject(),b=NSObject()
+        let first=ObjectIdentifier(a),second=ObjectIdentifier(b)
+        for (index,dwell) in [120.0,45.0].enumerated() {
+            doc.documentIdentifier=UUID()
+            doc.text=""
+            board.textDidChange(nil)
+            canvas.options.adapt=true
+            let er=e.rect(in:canvas.bounds),yr=y.rect(in:canvas.bounds)
+            // Source fixture matches the known safe learned w→e edge bias;
+            // the center control must remain the chosen key.
+            let edge=CGPoint(x:er.minX+1,y:er.midY)
+            let center=CGPoint(x:yr.midX,y:yr.midY)
+            let firstKey=try XCTUnwrap(canvas.calibrated(edge))
+            let secondKey=try XCTUnwrap(canvas.calibrated(center))
+            XCTAssertEqual(firstKey.id,"char_w")
+            XCTAssertEqual(secondKey.id,"char_y")
+            var expected=""
+            for n in 0..<64 {
+                let t=Double(index)*30+1+Double(n)*0.2
+                canvas.simulateContactDown(first,key:firstKey,at:edge,timestamp:t)
+                canvas.simulateContactDown(second,key:secondKey,at:center,timestamp:t+0.01)
+                canvas.simulateContactUp(second,durationMs:dwell/2)
+                XCTAssertEqual(doc.text,expected)
+                canvas.simulateContactUp(first,durationMs:dwell)
+                expected+="wy"
+                XCTAssertEqual(doc.text,expected)
+                canvas.simulateContactUp(first,durationMs:dwell)
+                canvas.simulateContactUp(second,durationMs:dwell/2)
+                XCTAssertEqual(doc.text,expected)
+            }
+        }
+    }
+}

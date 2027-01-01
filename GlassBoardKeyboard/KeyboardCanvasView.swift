@@ -25,22 +25,34 @@ public extension KeyboardCanvasDelegate {
         var action: (() -> Void)?
     }
     private var slots = [Slot]()
+    private var head = 0
     private var draining = false
     func begin(_ id:ObjectIdentifier) {
         slots.append(Slot(finger:id,action:nil))
     }
     func finish(_ id:ObjectIdentifier, _ action:@escaping () -> Void = {}) {
-        guard let i=slots.firstIndex(where:{$0.finger==id}) else { return }
+        // Reentrant callbacks can append/finish new contacts or clear this
+        // queue. Search only the unconsumed suffix, preserving first-match
+        // behavior even if a released touch identity is recycled.
+        guard let i=slots[head...].firstIndex(where:{$0.finger==id}) else { return }
         slots[i]=Slot(finger:nil,action:action)
         guard !draining else {return}
         draining=true
-        defer {draining=false}
-        while let next=slots.first?.action {
-            slots.removeFirst()
+        defer {
+            // One compaction per outer drain, not one per ordered release.
+            // A callback may have cleared the queue and reset head.
+            if head>0 {slots.removeFirst(head)}
+            head=0
+            draining=false
+        }
+        while head<slots.count,let next=slots[head].action {
+            // Detach the action before calling out, preserving reentrancy.
+            slots[head]=Slot(finger:nil,action:nil)
+            head+=1
             next()
         }
     }
-    func clear() { slots.removeAll() }
+    func clear() { slots.removeAll();head=0 }
 }
 
 // Bind deferred touch actions to the host observed on touch-down. The
@@ -123,6 +135,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             contact=CGPoint(x:min(1,max(0,x)),y:min(1,max(0,y)))
         }
         let mayRecord=diagnosticsAllowedForContact
+        let flightScope=contactScope
+        flightEvent(.delivered)
         delegate?.canvasDidTapKey(key)
         contact=nil
         gapSeamContact=false
@@ -131,6 +145,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         if mayRecord,diagnosticsAllowedForContact,options.diagnostics, key.kind=="char",let contactMs {
             Metrics.shared.recordLatency(.contactDuration,ms:contactMs)
         }
+        if contactScope==flightScope,let contactMs {flightLatency(.contactDuration,contactMs)}
     }
     public weak var delegate: KeyboardCanvasDelegate?
     // The controller exposes only an identity; no text is read on touch-down.
@@ -144,6 +159,19 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         contactScope.map{$0.fieldMode.allowsLanguageActions} ?? true
     }
     private var diagnosticsAllowedForContact:Bool {contactScope?.fieldMode != .sensitive}
+    // Recorder closure receives only a transient scope to verify ownership;
+    // payload accepts a typed event or duration, never a key, point or text.
+    var flightRecorderEnabled:(()->Bool)?
+    var flightRecorderLatency:((FlightRecorderAggregate.Stage,Double,CanvasInputScope)->Void)?
+    var flightRecorderEvent:((FlightRecorderAggregate.Event,CanvasInputScope)->Void)?
+    private func flightLatency(_ stage:FlightRecorderAggregate.Stage,_ ms:Double) {
+        guard let scope=contactScope,scope.document != nil,scope.fieldMode.allowsLanguageActions else{return}
+        flightRecorderLatency?(stage,ms,scope)
+    }
+    private func flightEvent(_ event:FlightRecorderAggregate.Event) {
+        guard let scope=contactScope,scope.document != nil,scope.fieldMode.allowsLanguageActions else{return}
+        flightRecorderEvent?(event,scope)
+    }
     private var contactSerial: UInt64 = 0
 
     private func prepareContactScope() -> Bool {
@@ -304,8 +332,8 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         var last=origin
         for point in points.dropFirst() {
             // Ignore sensor noise and repeated touch-up coordinates.
-            guard distance(point,last)>0.055 else {continue}
             let step=distance(point,last)
+            guard step>0.055 else {continue}
             travel+=step
             longest=max(longest,step)
             distinct+=1
@@ -597,6 +625,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
         guard cursorTouch == nil, activeTouches[id]==nil else {return}
         let norm = CGPoint(x:pt.x/max(bounds.width,1),y:pt.y/max(bounds.height,1))
         activeTouches[id] = (key,pt,timestamp,[norm],[0],beginsInBurst(at:timestamp))
+        flightEvent(.contact)
         if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
         pulse()
         sequence.begin(id)
@@ -630,7 +659,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let began=options.diagnostics ? CACurrentMediaTime():nil
+        let began=(options.diagnostics || flightRecorderEnabled?()==true) ? CACurrentMediaTime():nil
         guard prepareContactScope() else {return}
         let serial=contactSerial
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
@@ -643,8 +672,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             beginContact(ObjectIdentifier(touch),key:key,at:pt,timestamp:touch.timestamp)
         }
         refreshFeedback()
-        if let began,diagnosticsAllowedForContact {
-            Metrics.shared.recordLatency(.feedback,ms:(CACurrentMediaTime()-began)*1000)
+        if let began {
+            let ms=(CACurrentMediaTime()-began)*1000
+            if options.diagnostics && diagnosticsAllowedForContact {Metrics.shared.recordLatency(.feedback,ms:ms)}
+            flightLatency(.downHandling,ms)
         }
     }
 
@@ -708,7 +739,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let releasedAt=options.diagnostics ? CACurrentMediaTime():nil
+        let releasedAt=(options.diagnostics || flightRecorderEnabled?()==true) ? CACurrentMediaTime():nil
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             let id = ObjectIdentifier(touch)
             guard let entry = activeTouches.removeValue(forKey: id) else { continue }
@@ -754,8 +785,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             let aspect=Float(bounds.height/max(1,bounds.width))
             let path=samples
             finishOrdered(id) { canvas in
-                if let releasedAt,canvas.diagnosticsAllowedForContact {
-                    Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
+                if let releasedAt {
+                    let ms=(CACurrentMediaTime()-releasedAt)*1000
+                    if canvas.options.diagnostics && canvas.diagnosticsAllowedForContact {Metrics.shared.recordLatency(.orderedRelease,ms:ms)}
+                    canvas.flightLatency(.orderedRelease,ms)
                 }
                 if canvas.isSwipe(path,durationMs:durationMs,multi:multi,key:entry.key,burst:entry.burst) {
                     canvas.delegate?.canvasDidCommitSwipe(points:path,durationMs:durationMs,times:times,aspect:aspect)
@@ -786,8 +819,10 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
 
     private func finishLiteral(_ id:ObjectIdentifier,key:KeySpec,point:CGPoint,durationMs:Double,startedAt:CFTimeInterval,releasedAt:CFTimeInterval?) {
         finishOrdered(id) { canvas in
-            if let releasedAt,canvas.diagnosticsAllowedForContact {
-                Metrics.shared.recordLatency(.orderedRelease,ms:(CACurrentMediaTime()-releasedAt)*1000)
+            if let releasedAt {
+                let ms=(CACurrentMediaTime()-releasedAt)*1000
+                if canvas.options.diagnostics && canvas.diagnosticsAllowedForContact {Metrics.shared.recordLatency(.orderedRelease,ms:ms)}
+                canvas.flightLatency(.orderedRelease,ms)
             }
             canvas.deliver(key,at:point,contactMs:durationMs,startedAt:startedAt)
         }
@@ -824,7 +859,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         var changed=false
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
-            if cancelContact(ObjectIdentifier(touch)) {changed=true}
+            if cancelContact(ObjectIdentifier(touch)) {changed=true;flightEvent(.rejectedOrCancelled)}
         }
         guard changed else {return}
         swipeTrail.removeAll()
@@ -859,7 +894,7 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
     private let feedback = FeedbackOverlay()
 
     // GlassSurfaceBackdrop in the controller is the only glass surface.
-    private let pressOverlay = CALayer()
+    private let pressOverlay = CAShapeLayer()
     var usesSystemGlass:Bool { false }
     func releaseGlassPlane() {
         pressOverlay.isHidden=true
@@ -934,9 +969,11 @@ public final class KeyboardCanvasView: UIView, UIInputViewAudioFeedback {
             cap.pressed = cap.keyID == active
             if cap.pressed && cap.alpha == 1 && !suspended {
                 pressOverlay.frame=cap.frame
-                pressOverlay.cornerRadius=cap.layer.cornerRadius
-                pressOverlay.backgroundColor=cap.highlight.cgColor
-                pressOverlay.isHidden=false
+                // Reuse the path cached during layout; never rebuild artwork
+                // or move a hit target while a finger is down.
+                pressOverlay.path=cap.feedbackPath
+                pressOverlay.fillColor=cap.highlight.cgColor
+                pressOverlay.isHidden=cap.feedbackPath == nil
             }
         }
         CATransaction.commit()
@@ -1055,6 +1092,30 @@ final class KeycapView: UIView {
     private var lightCap = false
     private var shine:CGFloat = 0
     private var edgeColor = UIColor.clear
+    private var artwork: UIBezierPath?
+    private var artworkStyle: KeyShapeStyle?
+    private var artworkFrame: CGRect = .null
+    private(set) var artworkOutline: KeycapOutline?
+    private(set) var feedbackPath: CGPath?
+    #if DEBUG
+    var testArtworkIdentity:ObjectIdentifier? { artwork.map{ObjectIdentifier($0)} }
+    var testArtworkPath:CGPath? { artwork?.cgPath }
+    #endif
+    private func updateArtwork(_ key:KeySpec)->KeycapOutline {
+        let style=options.shapeStyle
+        let outline=style.outline(in:bounds,radius:CGFloat(options.radius),kind:key.kind)
+        if artworkOutline != outline || artworkFrame != frame || artworkStyle != style {
+            artworkOutline=outline;artworkFrame=frame;artworkStyle=style
+            let positioned=outline.offsetBy(dx:frame.minX-bounds.minX,dy:frame.minY-bounds.minY)
+            // Match the legacy draw/press dimensions for Classic, and keep
+            // new shape highlights on precisely their painted silhouettes.
+            let paint=UIBezierPath(cgPath:positioned.path(inset:0.3))
+            paint.lineWidth=0.55
+            artwork=paint
+            feedbackPath=outline.path(inset:style == .classic ? 0 : 0.3)
+        }
+        return outline
+    }
     func finish(amount:CGFloat, light:Bool) {
         lightCap=light
         shine=amount
@@ -1063,12 +1124,11 @@ final class KeycapView: UIView {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.setAlpha(alpha)
-        let path=UIBezierPath(roundedRect:frame.insetBy(dx:0.3,dy:0.3),cornerRadius:layer.cornerRadius)
+        guard let path=artwork else{return}
         base.setFill()
         path.fill()
         if options.edge || UIAccessibility.isDarkerSystemColorsEnabled {
             edgeColor.setStroke()
-            path.lineWidth=0.55
             path.stroke()
         }
         if shine>0,let gradient=CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),
@@ -1120,11 +1180,13 @@ final class KeycapView: UIView {
             layer.removeAnimation(forKey:"keyDepth")
         }
         keyID = key.id
-        let h = bounds.height
-        let w = bounds.width
-        let pill = key.kind == "pill_modifier" || key.kind == "action"
         let primary=key.id=="return_action" && display != "↵" && !options.custom
-        layer.cornerRadius = pill ? min(w,h)/2 : min(CGFloat(options.radius),min(w,h)/2)
+        let style=options.shapeStyle
+        let outline=updateArtwork(key)
+        let visual=outline.rect
+        let contentW=visual.width
+        let contentH=visual.height
+        layer.cornerRadius = outline.radius
         edgeColor = palette.rimHighlight
         switch key.kind {
         case "action": base = palette.actionFill
@@ -1132,9 +1194,19 @@ final class KeycapView: UIView {
         default: base = palette.regularFill
         }
         hint.text = Options.quickHolds[key.label] ?? Options.quoteHolds[key.label]?.joined() ?? (key.label=="." ? "…" : (options.hints ? Options.symbols[key.label] : nil))
-        hint.font = .systemFont(ofSize:min(10,h*0.27))
+        hint.font = .systemFont(ofSize:min(10,contentH*0.27))
         hint.textColor = palette.labelColor.withAlphaComponent(0.68)
-        hint.frame = CGRect(x:w-12,y:1,width:11,height:h*0.31)
+        let centredHint=style != .classic && style != .squared && !(hint.text ?? "").isEmpty
+        if centredHint {
+            // A corner hint would sit outside an oval/circle. Centre it
+            // near the top and reserve a short band for the main legend.
+            let width=min(18,contentW*0.58)
+            hint.textAlignment = .center
+            hint.frame=CGRect(x:visual.midX-width/2,y:visual.minY+1,width:width,height:contentH*0.29)
+        }else{
+            hint.textAlignment = .natural
+            hint.frame=CGRect(x:visual.maxX-12,y:visual.minY+1,width:11,height:contentH*0.31)
+        }
         if options.native {
             base = lightCap ? .white : UIColor(white:0.31,alpha:1)
         } else if options.custom {
@@ -1154,8 +1226,8 @@ final class KeycapView: UIView {
         case "return_action": symbol = display == "⌕" ? "magnifyingglass" : (display == "↵" ? "return" : nil)
         default: symbol = nil
         }
-        let side = min(23,min(w*0.69,h*0.64))
-        icon.frame = CGRect(x:(w-side)/2,y:(h-side)/2,width:side,height:side)
+        let side = min(23,min(contentW*0.69,contentH*0.64))
+        icon.frame = CGRect(x:visual.midX-side/2,y:visual.midY-side/2,width:side,height:side)
         icon.tintColor = primary ? .white : palette.labelColor
         icon.image = symbol.flatMap { UIImage(systemName:$0,withConfiguration:UIImage.SymbolConfiguration(pointSize:side,weight:.medium)) }
         icon.isHidden = icon.image == nil
@@ -1166,13 +1238,16 @@ final class KeycapView: UIView {
         title.numberOfLines = twoLines ? 2 : 1
         title.adjustsFontSizeToFitWidth = !twoLines
         let size:CGFloat
-        if twoLines { size = min(13,h*0.37) }
-        else if display.count > 2 { size = min(14,h*0.52) }
-        else if key.kind == "digit_wide" { size = min(27,h*0.69) }
-        else { size = min(options.native ? 23 : CGFloat(options.size),min(h*0.72,w*0.8)) }
+        let legendHeight=centredHint ? contentH*0.76 : contentH
+        if twoLines { size = min(13,legendHeight*0.37) }
+        else if display.count > 2 { size = min(14,legendHeight*0.52) }
+        else if key.kind == "digit_wide" { size = min(27,legendHeight*0.69) }
+        else { size = min(options.native ? 23 : CGFloat(options.size),min(legendHeight*0.72,contentW*0.8)) }
         let font=UIFont.systemFont(ofSize:size,weight:display.count > 2 || lightCap ? .medium : .regular)
         title.font = options.native ? font : UIFont(descriptor:font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor,size:size)
-        title.frame = bounds.insetBy(dx:1,dy:0)
+        let inset=style == .classic || style == .squared ? 1 : max(1,contentW*0.05)
+        title.frame=CGRect(x:visual.minX+inset,y:visual.minY+(centredHint ? contentH*0.24 : 0),
+                           width:max(1,contentW-inset*2),height:legendHeight)
         title.setNeedsDisplay()
     }
 }

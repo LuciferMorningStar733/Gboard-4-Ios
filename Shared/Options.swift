@@ -22,6 +22,13 @@ enum Finish:String,Codable,CaseIterable { case drawn = "Drawn", frosted = "Frost
 enum Mode:String,Codable,CaseIterable { case theme = "Theme", auto = "Auto", light = "Light", dark = "Dark" }
 enum Setup:String,Codable,CaseIterable { case phone = "Like iPhone", board = "GlassBoard", mine = "Mine" }
 struct Options: Codable,Equatable {
+    // Optional stable identifier preserves pre-shape profile decoding and
+    // exports. Unknown future IDs fall back to Classic without losing data.
+    var keyShape:String?
+    var shapeStyle:KeyShapeStyle {
+        get{KeyShapeStyle(rawValue:keyShape ?? "") ?? .classic}
+        set{keyShape=newValue == .classic ? nil : newValue.rawValue}
+    }
     var cursorStep:Double?
     var flickSymbols:Bool?
     var deleteDrag:Bool?
@@ -127,7 +134,7 @@ extension Profile {
         hapticStrength = nil
         var o=options
         o.custom=false; o.native=false; o.edge=true; o.finish = .frosted; o.mode = .theme
-        o.hue=hue; o.size=21; o.barSize=17; o.radius=7.5; o.animations=true; o.click=false
+        o.hue=hue; o.size=21; o.barSize=17; o.radius=7.5; o.shapeStyle = .classic; o.animations=true; o.click=false
         o.highlight=true; o.warm=false; o.popup=true
         options=o
     }

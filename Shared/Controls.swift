@@ -18,11 +18,11 @@ enum ControlGroup:String,CaseIterable,Identifiable {
     var keywords:String {
         switch self {
         case .typing:return "autocorrect undo quick period capitalize learning"
-        case .layout:return "number row height hints radius corners keyboard setup"
+        case .layout:return "number row height hints radius corners keyboard setup key shape rounded capsule oval circle soft square squared"
         case .hold:return "swipe typing delay symbol cursor space trackpad"
         case .emoji:return "quick recent columns"
         case .bar:return "menu left default toolbar ai copilot clipboard gif font"
-        case .style:return "dark light auto custom colour font glass edge heat clear frosted drawn native"
+        case .style:return "dark light auto custom colour font glass edge heat clear frosted drawn native key shape rounded capsule oval circle soft square squared"
         case .effects:return "sound click animations feedback popups"
         case .data:return "where you tap taps heat map offset adaptive statistics diagnostics stalls reset"
         }
@@ -57,6 +57,10 @@ struct Controls:View {
                 Toggle("Show alternate symbols",isOn:opt.hints)
                 Text("Corner radius  \(Int(profile.value.options.radius)) pt")
                 Slider(value:opt.radius,in:2...18,step:1)
+                    .disabled(profile.value.options.shapeStyle != .classic)
+                if profile.value.options.shapeStyle != .classic {
+                    Text("Corner radius applies to Classic Rounded keys. Choose Key shape in Appearance below.").font(.caption)
+                }
                 Text("Key font  \(Int(profile.value.options.size)) pt")
                 Slider(value:opt.size,in:14...26,step:1)
             case .hold:

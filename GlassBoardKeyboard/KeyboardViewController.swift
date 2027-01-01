@@ -23,6 +23,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     var testRequiresAppearance=false
     var testMemoryHeadroom: Int?
     var testThermalState: ProcessInfo.ThermalState?
+    var testNeedsInputModeSwitchKey: Bool?
+    var testEmojiSuggestionControl:UIButton? {emojiSuggestionButton}
+    var testEmojiSuggestionGlyph:String? {emojiOffer?.glyph}
+    // Invoke only the telemetry target; hosted tests must not request an OS input-mode switch.
+    func testRecordFlightGlobeContact(_ sender:UIButton) {recordFlightGlobeContact(sender)}
+    var testGlobeSwitchControl: UIButton? {
+        func find(_ v:UIView)->UIButton? {
+            if let b=v as? UIButton,b.accessibilityIdentifier=="synapse.input-mode-switch" {return b}
+            for child in v.subviews {if let b=find(child){return b}}
+            return nil
+        }
+        return toolbarContainer.flatMap{find($0)}
+    }
     var testIdentity:UUID? { documentID }
     func waitForTestEngine() { _ = engine.suggestSync(token:"ready") }
     func holdTestEngine(_ gate:DispatchSemaphore) {engine.holdWorkerForTest(gate)}
@@ -107,6 +120,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     private var lowMemory: Bool { memoryHeadroom < 8 * 1024 * 1024 }
     private func enterPressureFallback() {
         pressureFallback = true
+        flight.event(.pressureFallback,allowed:flightScopeAllowed)
         engine.trimMemory()
         guard isViewLoaded, canvasView != nil else { return }
         refreshMaterial()
@@ -114,6 +128,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
     public override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        flight.event(.memoryWarning,allowed:flightScopeAllowed)
         enterPressureFallback()
     }
     private let clipboard = LocalClipboardStore()
@@ -286,7 +301,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             switch event {
             case let .tap(key,contact,tap,queuedAt,spaceTapAt,gapSeam):
                 if let queuedAt {
-                    metrics.recordLatency(.swipeBarrier,ms:(CACurrentMediaTime()-queuedAt)*1000)
+                    let ms=(CACurrentMediaTime()-queuedAt)*1000
+                    if profile.value.options.diagnostics {metrics.recordLatency(.swipeBarrier,ms:ms)}
+                    flight.record(stage:.swipeBarrier,ms:ms,allowed:flightScopeAllowed && mode.allowsLanguageActions)
                 }
                 applyKey(key,contact:contact,tap:tap,spaceTapAt:spaceTapAt,gapSeam:gapSeam)
             case let .glide(points,ms,times,aspect): canvasDidCommitSwipe(points:points,durationMs:ms,times:times,aspect:aspect)
@@ -348,6 +365,17 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             before.withCString{gb_engine_shell_literal_context($0)}
     }
     private let metrics=Metrics.shared
+    private let flight=FlightRecorderRuntime.shared
+    // Do not read the host again on the fast path or retain its identity in
+    // the recorder. Use the already verified transient contact/scope policy.
+    private var flightScopeAllowed:Bool {
+        visible && connected && activeDrawer == .none && floating==nil && !showingSelection &&
+            feedbackDocument != nil && priorFieldMode?.allowsLanguageActions==true
+    }
+    private func flightAllows(_ scope:CanvasInputScope)->Bool {
+        flightScopeAllowed && scope.appearance==appearanceEpoch && scope.document != nil &&
+            scope.document==feedbackDocument && scope.fieldMode==priorFieldMode
+    }
     private var monitor:Timer?
     private func count(_ change:(inout LocalCounts)->Void) {
         guard profile.value.options.stats,fieldMode != .sensitive else { return }
@@ -355,7 +383,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         metrics.schedule()
     }
     private func sampleExtensionMemory() {
-        guard profile.value.options.diagnostics else{return}
+        guard profile.value.options.diagnostics || (flight.enabled && flightScopeAllowed) else{return}
         let value=GBReadProcessMemory()
         guard value.valid else{return}
         let stage:ExtensionMemoryStage = activeDrawer == .none ? .typing : activeDrawer == .emojiAndGif ? .emojiGIF : .otherDrawer
@@ -364,8 +392,11 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         #else
         let simulated=false
         #endif
-        metrics.recordExtensionMemory(stage,rss:UInt64(value.resident),footprint:UInt64(value.footprint),
-                                      osVersion:UIDevice.current.systemVersion,simulator:simulated)
+        if profile.value.options.diagnostics {
+            metrics.recordExtensionMemory(stage,rss:UInt64(value.resident),footprint:UInt64(value.footprint),
+                                          osVersion:UIDevice.current.systemVersion,simulator:simulated)
+        }
+        flight.memory(rss:UInt64(value.resident),footprint:UInt64(value.footprint),allowed:flightScopeAllowed)
     }
     private func startMonitor() {
         monitor?.invalidate()
@@ -631,6 +662,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             self.canvasView.returnKeyType=self.inputProxy.returnKeyType ?? .default
             self.reconcileLanguageField()
             self.selectionState()
+            self.flight.begin(allowed:self.flightScopeAllowed)
+            if !self.profile.value.options.diagnostics {self.sampleExtensionMemory()}
             self.resumeSuggestions()
             self.canvasView.canClick=self.profile.value.options.click && self.hasFullAccess
         }
@@ -640,6 +673,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     private func resetEditing(keepStrip:Bool=false) {
+        clearEmojiOffer()
         cancelGlide()
         pendingHostConfirmation=nil
         manualOnly=false
@@ -791,6 +825,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let mode=fieldMode
         let allowed=mode.allowsLanguageActions
         if priorFieldMode != mode {
+            if !allowed {flight.close()}
             let changed=priorFieldMode != nil
             priorFieldMode=mode
             if readyForChanges {
@@ -845,6 +880,15 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         canvasView.inputScope = { [weak self] in self?.captureCanvasScope() }
         canvasView.accessibilityInputScope = { [weak self] in self?.captureCanvasScope(seedFeedback:false) }
         canvasView.inputScopeInvalidated = { [weak self] in self?.invalidateCanvasScope(syncIdentity:true) }
+        canvasView.flightRecorderEnabled={ [weak self] in self?.flight.enabled==true }
+        canvasView.flightRecorderLatency={ [weak self] stage,ms,scope in
+            guard let self else{return}
+            self.flight.record(stage:stage,ms:ms,allowed:self.flightAllows(scope))
+        }
+        canvasView.flightRecorderEvent={ [weak self] event,scope in
+            guard let self else{return}
+            self.flight.event(event,allowed:self.flightAllows(scope))
+        }
         let bottom=canvasView.bottomAnchor.constraint(equalTo:view.bottomAnchor)
         bottom.priority = .defaultHigh
         canvasView.translatesAutoresizingMaskIntoConstraints = false
@@ -939,6 +983,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     public override func viewWillDisappear(_ animated:Bool) {
+        clearEmojiOffer()
+        flight.close()
         leaving=true
         visible=false
         appearanceEpoch &+= 1
@@ -960,6 +1006,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     public override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         if resizeBar == nil, heightConstraint != nil { updateHeightConstraint() }
+        // Face ID normally supplies the switcher itself. Re-evaluate the
+        // documented system property across layout/host transitions.
+        if readyForChanges,cachedSwitchRequirement != requiresOwnSwitchKey { rebuildToolbar() }
     }
 
     private func updateHeightConstraint() {
@@ -1127,8 +1176,116 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     private var cachedToolPage: KeyboardPage?
+    private var cachedSwitchRequirement:Bool?
+    private var requiresOwnSwitchKey:Bool {
+        #if DEBUG
+        if let supplied=testNeedsInputModeSwitchKey {return supplied}
+        #endif
+        return needsInputModeSwitchKey
+    }
     private var swipeStrip=false
     private var candidateButtons=[UIButton]()
+    private struct EmojiOffer:Equatable {
+        let glyph:String
+        let phrase:String
+        let stamp:CursorStamp
+        let ticket:Int
+        let epoch:UInt64
+        let mode:CanvasFieldMode
+    }
+    private final class EmojiSuggestionButton:UIButton {
+        var held:EmojiOffer?
+        var activate:(()->Bool)?
+        override func accessibilityActivate()->Bool {activate?() ?? false}
+    }
+    private let emojiWorker=ContextualEmojiWorker()
+    private var emojiTask:Task<Void,Never>?
+    private var emojiOffer:EmojiOffer?
+    private weak var emojiSuggestionButton:EmojiSuggestionButton?
+    private func clearEmojiOffer() {
+        emojiTask?.cancel();emojiTask=nil
+        emojiOffer=nil
+        emojiSuggestionButton?.held=nil
+        renderEmojiOffer()
+    }
+    private func renderEmojiOffer() {
+        guard let b=emojiSuggestionButton else{return}
+        let current=emojiOffer
+        if let held=b.held,held != current {b.held=nil}
+        let title=current?.glyph ?? ""
+        if b.currentTitle != title {b.setTitle(title,for:.normal)}
+        b.isEnabled=current != nil
+        b.isAccessibilityElement=current != nil
+        b.accessibilityLabel=current.map{"Insert emoji "+$0.glyph+" for "+$0.phrase}
+        b.accessibilityHint=current==nil ? nil:"Appends the emoji; keeps your typed text"
+        b.alpha=current==nil ? 0:1
+    }
+    // A queued literal may request a suggestion during the synchronous drain.
+    // The main-actor task cannot publish until that drain yields, and the
+    // existing ticket/stamp guards invalidate any request superseded by input.
+    private var emojiRequestAvailable:Bool {
+        connected && !editingHost && pendingGlide==nil && floating==nil && activeDrawer == .none && !showingSelection
+    }
+    private var emojiInputAvailable:Bool {
+        emojiRequestAvailable && drainingInputDepth==0
+    }
+    private func requestEmojiOffer(_ expected:CursorStamp,mode:CanvasFieldMode,shellLiteral:Bool=false) {
+        clearEmojiOffer()
+        guard emojiRequestAvailable,mode.allowsLanguageActions,!requiresOwnSwitchKey,
+              profile.value.options.suggestions,!manualOnly,!isSwipeResult,
+              expected.id==feedbackDocument,stamp==expected,
+              expected.after?.isEmpty != false || expected.after?.first?.isWhitespace==true else{return}
+        let token=currentToken
+        if !token.isEmpty {
+            guard expected.permits(token),!shellLiteral,
+                  !profile.value.pins.contains(token),!profile.hasRejection(token) else{return}
+        }
+        let ticket=generation,epoch=appearanceEpoch,before=String(expected.before.suffix(96))
+        emojiTask=Task { [weak self,worker=self.emojiWorker] in
+            let match=await worker.suggestion(before:before,version:UnicodeEmojiLibrary.supportedVersion)
+            guard !Task.isCancelled,let self,self.emojiInputAvailable,self.generation==ticket,
+                  self.appearanceEpoch==epoch,self.stamp==expected,self.priorFieldMode==mode,
+                  self.feedbackDocument==expected.id,!self.requiresOwnSwitchKey,
+                  self.profile.value.options.suggestions,let match else{return}
+            self.emojiOffer=EmojiOffer(glyph:match.glyph,phrase:match.phrase,stamp:expected,ticket:ticket,epoch:epoch,mode:mode)
+            self.renderEmojiOffer()
+        }
+    }
+    @objc private func beginEmojiPress(_ sender:EmojiSuggestionButton) {
+        sender.held=nil
+        guard emojiInputAvailable,sender===emojiSuggestionButton,let offer=emojiOffer,
+              sender.currentTitle==offer.glyph,offer.ticket==generation,offer.epoch==appearanceEpoch,offer.stamp==stamp else{return}
+        sender.held=offer
+    }
+    @objc private func cancelEmojiPress(_ sender:EmojiSuggestionButton) {sender.held=nil}
+    @objc private func endEmojiPress(_ sender:EmojiSuggestionButton) {
+        guard let held=sender.held else{return}
+        sender.held=nil
+        _=insertEmojiOffer(held,from:sender)
+    }
+    @discardableResult private func insertEmojiOffer(_ offer:EmojiOffer,from sender:EmojiSuggestionButton)->Bool {
+        guard emojiInputAvailable,sender===emojiSuggestionButton,sender.isDescendant(of:toolbarContainer),
+              emojiOffer==offer,sender.currentTitle==offer.glyph,stamp==offer.stamp,
+              generation==offer.ticket,appearanceEpoch==offer.epoch,
+              reconcileLanguageField(),emojiInputAvailable else{return false}
+        settleHostConfirmation(final:true)
+        guard emojiInputAvailable,emojiOffer==offer,stamp==offer.stamp,
+              generation==offer.ticket,appearanceEpoch==offer.epoch,fieldMode==offer.mode,
+              cursor()==offer.stamp,inputProxy.selectedText?.isEmpty != false,
+              documentID==offer.stamp.id,emojiInputAvailable,emojiOffer==offer,
+              generation==offer.ticket,appearanceEpoch==offer.epoch else{return false}
+        let value=(offer.stamp.before.last?.isWhitespace==true ? "":" ")+offer.glyph
+        endQuickPeriodChain()
+        clearEmojiOffer()
+        guard emojiInputAvailable,generation==offer.ticket,appearanceEpoch==offer.epoch else{return false}
+        sendingLiteral=true
+        inputProxy.insertText(value)
+        sendingLiteral=false
+        if emojiInputAvailable,connected,generation==offer.ticket,appearanceEpoch==offer.epoch,
+           documentID==offer.stamp.id,fieldMode==offer.mode,emojiInputAvailable,
+           generation==offer.ticket,appearanceEpoch==offer.epoch {resetEditing()}
+        return true
+    }
     // The same three UIKit buttons deliberately survive ranking callbacks.
     // Their labels/tags may change while a finger is down. A physical tap
     // must select the semantic target seen at touch-down, never the label
@@ -1274,6 +1431,19 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
     }
     @objc private func hideKeyboardNow() { dismissKeyboard() }
+    @objc private func recordFlightGlobeContact(_ sender:UIButton) {
+        // Only our current required system control can report a breadcrumb.
+        // The host can change to a sensitive field before delivering a
+        // selection callback. Verify transient traits/identity on this
+        // occasional globe contact, never read text or persist the scope.
+        guard flight.enabled,flightScopeAllowed,requiresOwnSwitchKey,
+              sender.accessibilityIdentifier=="synapse.input-mode-switch",
+              sender.isDescendant(of:toolbarContainer),
+              let scope=captureCanvasScope(seedFeedback:false),scope.fieldMode.allowsLanguageActions,
+              flightAllows(scope) else{return}
+        // This is a touch-down breadcrumb, not evidence of an OS mode switch.
+        flight.event(.switchRequest,allowed:true)
+    }
     private func rebuildToolbar() {
         guard readyForChanges, !updatingToolbar, floating==nil, resizeBar==nil else {return}
         updatingToolbar=true
@@ -1294,14 +1464,18 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // Repeated host notifications and non-letter keys should not tear
         // down the idle stack while a second finger is already touching it.
         let idle = !typing && !showingSelection && activeDrawer == .none
-        if idle && cachedToolPage == canvasView.page && !toolbarContainer.subviews.isEmpty { return }
+        let requiresSwitch=requiresOwnSwitchKey
+        let switchChanged=cachedSwitchRequirement != requiresSwitch
+        if !switchChanged && idle && cachedToolPage == canvasView.page && !toolbarContainer.subviews.isEmpty { return }
         cachedToolPage = idle ? canvasView.page : nil
-        if typing && !resting && swipeStrip==isSwipeResult && candidateButtons.count==3 {
+        if !switchChanged && typing && !resting && swipeStrip==isSwipeResult && candidateButtons.count==3 {
             updateCandidates()
             return
         }
+        cachedSwitchRequirement=requiresSwitch
         swipeStrip=isSwipeResult
         candidateButtons.removeAll()
+        emojiSuggestionButton=nil
         candidateStyles.removeAll()
         toolbarContainer.subviews.forEach { $0.removeFromSuperview() }
         let stack = UIStackView()
@@ -1413,12 +1587,63 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         }
         if !o.leftMenu { menu() }
         }
-        let globe = UIButton(type:.system)
-        globe.setImage(UIImage(systemName:"globe"),for:.normal)
-        globe.tintColor = effectiveTheme.ink
-        globe.accessibilityLabel = "Switch keyboard for system dictation"
-        globe.addTarget(self,action:#selector(handleInputModeList(from:with:)),for:.allTouchEvents)
-        stack.addArrangedSubview(globe)
+        // Preserve the old flexible residual width without turning the
+        // entire residual region into a keyboard-switch target.
+        let remainder=UIView()
+        remainder.isUserInteractionEnabled=requiresSwitch || (typing && !resting && !isSwipeResult)
+        remainder.isAccessibilityElement=false
+        remainder.setContentHuggingPriority(.defaultLow,for:.horizontal)
+        stack.addArrangedSubview(remainder)
+        if requiresSwitch {
+            let globe = UIButton(type:.system)
+            globe.translatesAutoresizingMaskIntoConstraints=false
+            globe.setImage(UIImage(systemName:"globe"),for:.normal)
+            globe.tintColor = effectiveTheme.ink
+            globe.accessibilityLabel = "Switch keyboard for system dictation"
+            globe.accessibilityIdentifier = "synapse.input-mode-switch"
+            // Apple's documented all-events action supports intentional
+            // tap and hold/upward system picker. Do not bypass host policy.
+            globe.addTarget(self,action:#selector(recordFlightGlobeContact(_:)),for:.touchDown)
+            globe.addTarget(self,action:#selector(handleInputModeList(from:with:)),for:.allTouchEvents)
+            remainder.addSubview(globe)
+            let preferred=globe.widthAnchor.constraint(equalTo:remainder.widthAnchor)
+            preferred.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                globe.trailingAnchor.constraint(equalTo:remainder.trailingAnchor),
+                globe.topAnchor.constraint(equalTo:remainder.topAnchor),
+                globe.bottomAnchor.constraint(equalTo:remainder.bottomAnchor),
+                globe.widthAnchor.constraint(lessThanOrEqualTo:44),
+                preferred
+            ])
+        } else if typing && !resting && !isSwipeResult {
+            // Face ID system globe below keyboard makes the residual width
+            // available to one explicit emoji. Existing word widths unchanged.
+            let button=EmojiSuggestionButton(type:.custom)
+            button.translatesAutoresizingMaskIntoConstraints=false
+            button.titleLabel?.font = .systemFont(ofSize:CGFloat(o.barSize)+3)
+            button.titleLabel?.adjustsFontSizeToFitWidth=true
+            button.titleLabel?.minimumScaleFactor=0.6
+            button.accessibilityIdentifier="synapse.emoji-suggestion"
+            button.addTarget(self,action:#selector(beginEmojiPress(_:)),for:.touchDown)
+            button.addTarget(self,action:#selector(endEmojiPress(_:)),for:.touchUpInside)
+            button.addTarget(self,action:#selector(cancelEmojiPress(_:)),for:[.touchCancel,.touchUpOutside])
+            button.activate={ [weak self,weak button] in
+                guard let self,let button,let offer=self.emojiOffer else{return false}
+                button.held=nil
+                return self.insertEmojiOffer(offer,from:button)
+            }
+            remainder.addSubview(button)
+            let preferred=button.widthAnchor.constraint(equalTo:remainder.widthAnchor)
+            preferred.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                button.trailingAnchor.constraint(equalTo:remainder.trailingAnchor),
+                button.topAnchor.constraint(equalTo:remainder.topAnchor),
+                button.bottomAnchor.constraint(equalTo:remainder.bottomAnchor),
+                button.widthAnchor.constraint(lessThanOrEqualTo:44),preferred
+            ])
+            emojiSuggestionButton=button
+            renderEmojiOffer()
+        }
         if !candidateButtons.isEmpty {updateCandidates()}
     }
 
@@ -1570,7 +1795,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         // pending-swipe barrier needs to invalidate before enqueueing.
         if pendingGlide != nil {reconcileLanguageField()}
         let point=canvasView.contact, tap=canvasView.lastTap, gapSeam=canvasView.gapSeamContact
-        let queuedAt=pendingGlide != nil && profile.value.options.diagnostics ? CACurrentMediaTime():nil
+        let queuedAt=pendingGlide != nil && (profile.value.options.diagnostics || flight.enabled) ? CACurrentMediaTime():nil
         // Capture at physical touch-down, not when an ordered release or
         // a delayed swipe finally drains. Accessibility/direct actions
         // still use their actual dispatch time. Long contacts are not taps.
@@ -1598,7 +1823,8 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             endQuickPeriodChain()
         }
         let measure=allowed && profile.value.options.diagnostics && key.kind=="char" && key.label.first?.isLetter==true
-        let began=measure ? CACurrentMediaTime():nil
+        let measureFlight=allowed && flight.enabled && flightScopeAllowed && key.kind=="char" && key.label.first?.isLetter==true
+        let began=(measure || measureFlight) ? CACurrentMediaTime():nil
         if resizeBar != nil {return}
         if let draft {liveKey(key,draft);return}
         if restoredChoice != nil {resetEditing()}
@@ -1790,18 +2016,26 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         sendingLiteral = true
         inputProxy.insertText(ch)
         sendingLiteral = false
-        if let began, let insertingAt {
-            let returned=CACurrentMediaTime()
+        let returnedAt=began.map{_ in CACurrentMediaTime()}
+        if measure,let began,let insertingAt,let returnedAt {
             metrics.recordLatency(.beforeInsert,ms:(insertingAt-began)*1000)
-            metrics.recordLatency(.proxyInsert,ms:(returned-insertingAt)*1000)
+            metrics.recordLatency(.proxyInsert,ms:(returnedAt-insertingAt)*1000)
         }
         lastAutoUndo = nil
         undoStamp = nil
-        let allowedAfter=languageFieldAllowed
+        let afterMode=fieldMode
+        let allowedAfter=afterMode.allowsLanguageActions
         guard allowed && allowedAfter else {
             if key.kind=="char",canvasView.shiftState==1 {canvasView.shiftState=0}
             if allowed != allowedAfter {reconcileLanguageField()}
             return
+        }
+        // Reuse the existing post-insertion field check; no extra proxy reads
+        // on the latency path solely for the non-text recorder.
+        if measureFlight,afterMode==actionMode,prior?.id==feedbackDocument,
+           let began,let insertingAt,let returnedAt {
+            flight.record(stage:.beforeInsert,ms:(insertingAt-began)*1000,allowed:flightScopeAllowed)
+            flight.record(stage:.proxyInsert,ms:(returnedAt-insertingAt)*1000,allowed:flightScopeAllowed)
         }
         if key.kind == "char" && ch.first?.isLetter == true {
             if currentToken.isEmpty { clearContactTrace() }
@@ -1829,8 +2063,9 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             // intended suffix, then require an exact live match before deleting.
             let observed = cursor()
             let expected = prior?.appending(ch) ?? observed
-            if measure,let expected,prior != nil {
-                metrics.recordEchoMatch(observed==expected)
+            if measure,let expected,prior != nil {metrics.recordEchoMatch(observed==expected)}
+            if measureFlight,let expected,let observed,prior?.id==feedbackDocument,observed.id==feedbackDocument,afterMode==actionMode,connected {
+                flight.event(observed==expected ? .echoMatch:.echoMismatch,allowed:flightScopeAllowed)
             }
             let behind = outstanding != nil && observed == acknowledged
             pendingEcho = behind ? acknowledged : ((observed == nil || observed == prior) ? prior : nil)
@@ -1922,6 +2157,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         let sentenceStart = profile.value.options.capitalize && languageFieldAllowed &&
             inputProxy.autocapitalizationType != UITextAutocapitalizationType.none &&
             (start?.before.isEmpty != false || [". ","? ","! ","\n"].contains{start?.before.hasSuffix($0)==true})
+        clearEmojiOffer()
         generation += 1
         let ticket = generation
         let epoch=appearanceEpoch
@@ -1949,6 +2185,12 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
                 guard ticket==self.generation, self.appearanceEpoch==epoch, start==self.cursor(), self.fieldMode==requestMode, self.floating==nil,
                       self.documentID==document,
                       self.inputProxy.selectedText?.isEmpty != false else {return}
+                let permitted=self.flightScopeAllowed && self.feedbackDocument==document && requestMode.allowsLanguageActions
+                self.flight.record(stage:.decode,ms:elapsed,allowed:permitted)
+                self.flight.event(decoded.isEmpty ? .swipeNoResult:.swipeResult,allowed:permitted)
+                if route&1 != 0 {self.flight.event(.denseRoute,allowed:permitted)}
+                if route&2 != 0 {self.flight.event(.fastRoute,allowed:permitted)}
+                if route&64 != 0 {self.flight.event(.neuralForward,allowed:permitted)}
                 if self.profile.value.options.diagnostics && self.canLearn {
                     var r=self.metrics.value.routes ?? RouteCounts()
                     r.add(route,samples:points.count,elapsed:elapsed,missed:decoded.isEmpty)
@@ -2442,6 +2684,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
         stamp=expected
         suggestions=fallback.prefix(3).map{SuggestionItem(word:$0,score:0,autoApply:false)}
         rebuildToolbar()
+        requestEmojiOffer(expected,mode:requestMode)
         engine.suggestAsync(token:"",prevWord:history) { [weak self] items in
             guard let self,self.fieldMode==requestMode,self.generation==ticket,self.currentToken.isEmpty,self.cursor()==expected,self.fieldMode==requestMode else {return}
             var seen=Set<String>()
@@ -2578,6 +2821,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
     }
 
     private func refreshSuggestionsAsync(expected:CursorStamp?) {
+        clearEmojiOffer()
         automatic = nil
         generation += 1
         let ticket = generation
@@ -2605,6 +2849,7 @@ public final class KeyboardViewController: UIInputViewController, KeyboardCanvas
             automatic=requestMode.allowsAutomaticCorrection ? immediate : nil
         }
         rebuildToolbar()
+        requestEmojiOffer(expected,mode:requestMode,shellLiteral:shellLiteral)
         let span=prev+" "+token
         let leftContext=expected.before.dropLast(span.count)
         let mayJoin = !shellLiteral && !manualOnly && !autoInitial && token.count>=2 && prev.count>=2 &&

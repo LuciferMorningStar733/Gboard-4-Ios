@@ -82,6 +82,33 @@ enum PhysicalQA {
         .init(id:"cas1",category:"Casual",text:"bro that's wild lol, I'll call you later when I'm free"),
         .init(id:"mix1",category:"Mixed",text:"haan bhai the build is working now, kal test karenge together")
     ]
+    // Independent, explicit practice suite for the short-swipe intent stage.
+    // These are known prompts, not a blind corpus or real touch traces.
+    enum PracticeSuite:String,CaseIterable,Identifiable {
+        case general="General", shortSwipe="Short swipe and speed"
+        var id:String {rawValue}
+        var prompts:[Prompt] {self == .general ? PhysicalQA.prompts : PhysicalQA.speedPrompts}
+    }
+    static let speedPrompts:[Prompt] = [
+        .init(id:"speed-short1",category:"Short words",text:"as we go we can see it is on the map"),
+        .init(id:"speed-short2",category:"Short words",text:"do not let me go yet as it may be wet"),
+        .init(id:"speed-short3",category:"Short words",text:"if you sit by me we can get up and go"),
+        .init(id:"speed-mixed1",category:"Short and long transitions",text:"we are checking the weather before we go outside"),
+        .init(id:"speed-mixed2",category:"Short and long transitions",text:"can you collect the package and put it beside the laptop"),
+        .init(id:"speed-long1",category:"Long word control",text:"bright sunlight reveals colourful patterns beside ancient buildings"),
+        .init(id:"speed-offset1",category:"Tap offsets and rollover",text:"quick brown fox jumps over the lazy dog then types a short note"),
+        .init(id:"speed-offset2",category:"Tap offsets and rollover",text:"keep moving swiftly but write every letter in the proper order")
+    ]
+    static let practiceModes=["Tap", "Tap fast / natural offset", "Swipe slow", "Swipe fast", "Mixed"]
+    static func instruction(for mode:String)->String {
+        switch mode {
+        case "Tap fast / natural offset":return "Type quickly with your usual grip, including natural off-centre taps. Do not deliberately type a different letter."
+        case "Swipe slow":return "Glide each word deliberately. Lift between words; do not choose a suggestion or fix mistakes until the prompt ends."
+        case "Swipe fast":return "Glide continuously at your natural fast pace, lifting between words. Do not choose a suggestion or fix mistakes until the prompt ends."
+        case "Mixed":return "Use your ordinary mix of taps and glides. Do not paste or dictate."
+        default:return "Tap each letter at a comfortable pace. Do not paste or dictate."
+        }
+    }
     // A two-row exact Levenshtein scorer. Work is bounded by explicit
     // synthetic practice field limits. No source text leaves the view.
     static func editDistance<T:Equatable>(_ a:[T],_ b:[T])->Int {
@@ -126,6 +153,7 @@ enum PhysicalQA {
         let protocolVersion:String
         let keyboardLabel:String
         let mode:String
+        let practiceSuite:String
         let appVersion:String
         let osVersion:String
         let calibration:[Outcome]
@@ -141,6 +169,7 @@ struct PhysicalQAView:View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var keyboardLabel="Synapse"
     @State private var mode="Tap"
+    @State private var practiceSuite=PhysicalQA.PracticeSuite.general
     @State private var calibrationIndex=0
     @State private var calibrationText=""
     @State private var calibrationTrial=PhysicalQA.Trial(control:PhysicalQA.controls[0])
@@ -166,7 +195,7 @@ struct PhysicalQAView:View {
     @FocusState private var practiceFocus:Bool
     private var hasRecorded:Bool {!calibrationResults.isEmpty || !practiceResults.isEmpty || !calibrationText.isEmpty || calibrationTrial.armed || practiceStarted != nil || invalidControls>0 || practiceInvalid>0}
     private var report:PhysicalQA.Report {
-        PhysicalQA.Report(protocolVersion:"practice-1",keyboardLabel:keyboardLabel,mode:mode,
+        PhysicalQA.Report(protocolVersion:"practice-2",keyboardLabel:keyboardLabel,mode:mode,practiceSuite:practiceSuite.rawValue,
                           appVersion:Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "",
                           osVersion:UIDevice.current.systemVersion,
                           calibration:calibrationResults,calibrationInvalidAttempts:invalidControls,
@@ -190,9 +219,14 @@ struct PhysicalQAView:View {
                     Text("Synapse").tag("Synapse");Text("Apple keyboard").tag("Apple");Text("Other keyboard").tag("Other")
                 }.disabled(hasRecorded)
                 Picker("Practice mode (your label)",selection:$mode){
-                    Text("Tap").tag("Tap");Text("Swipe").tag("Swipe");Text("Mixed").tag("Mixed")
+                    ForEach(PhysicalQA.practiceModes,id:\.self){Text($0).tag($0)}
                 }.disabled(practiceStarted != nil || !practiceResults.isEmpty || practiceInvalid>0)
                     .onChange(of:mode){_,_ in refreshReport()}
+                Picker("Practice suite",selection:$practiceSuite){
+                    ForEach(PhysicalQA.PracticeSuite.allCases){Text($0.rawValue).tag($0)}
+                }.disabled(practiceStarted != nil || !practiceResults.isEmpty || practiceInvalid>0)
+                    .onChange(of:practiceSuite){_,_ in practiceIndex=0;refreshReport()}
+                Text(PhysicalQA.instruction(for:mode)).font(.caption).foregroundStyle(.secondary)
                 Text("Use English (India), correction ON, normal keyboard mode. Do not tap suggested words in calibration. No paste, dictation or editing shortcuts in the speed exercise. Keyboard selection and behaviour are self-reported.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -261,9 +295,9 @@ struct PhysicalQAView:View {
     }
     private var practiceSection:some View {
         Section("2. Copy practice") {
-            Text("Prompt \(practiceResults.count)/\(PhysicalQA.prompts.count)")
-            if practiceIndex<PhysicalQA.prompts.count {
-                let prompt=PhysicalQA.prompts[practiceIndex]
+            Text("Prompt \(practiceResults.count)/\(practiceSuite.prompts.count)")
+            if practiceIndex<practiceSuite.prompts.count {
+                let prompt=practiceSuite.prompts[practiceIndex]
                 Text(prompt.category).font(.caption.bold())
                 Text(prompt.text).font(.body).textSelection(.disabled)
                 TextField("Type the prompt here",text:$practiceText,axis:.vertical)

@@ -15,6 +15,7 @@ struct SettingsPanel: View {
                 ForEach(ControlGroup.allCases) { group in
                     DisclosureGroup(group.rawValue) {
                         Controls(profile:profile,group:group)
+                        if group == .data && Bundle.main.bundleURL.pathExtension == "appex" { FlightRecorderReportView(canCopy:transfer) }
                         if transfer && group == .data {
                             Button("Copy counts and tap map for 60 seconds") {
                                 UIPasteboard.general.setItems([["public.utf8-plain-text":Metrics.shared.value.export]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(60)])
@@ -119,8 +120,14 @@ private struct AppearanceSettings: View {
                     Text(option.rawValue).tag(option)
                 }
             }.pickerStyle(.menu)
+            Picker("Key shape",selection:Binding(get:{profile.value.options.shapeStyle},set:{profile.value.options.shapeStyle=$0})) {
+                ForEach(KeyShapeStyle.allCases) { style in Text(style.title).tag(style) }
+            }.pickerStyle(.menu)
+            Text("Shapes change the visible keycaps, not tap or swipe targets. Circle and Soft Square keep wide control keys full width.")
+                .font(.caption).foregroundStyle(.secondary)
             Group {
-                if #available(iOS 26.0,*),theme.isGlass,amount>0,!reduced,contrast != .increased,
+                if #available(iOS 26.0,*),profile.value.options.shapeStyle == .classic,
+                   theme.isGlass,amount>0,!reduced,contrast != .increased,
                    profile.value.options.finish != .drawn,profile.value.options.allowsGlass(ProcessInfo.processInfo.thermalState) {
                     GlassEffectContainer(spacing:0) {
                         HStack(spacing:5) {
@@ -138,11 +145,13 @@ private struct AppearanceSettings: View {
                 } else {
             HStack(spacing:5) {
                 ForEach(["Q","W","E","R","T","↵"],id:\.self) { label in
+                    let shape=KeycapPreviewShape(style:profile.value.options.shapeStyle,radius:CGFloat(profile.value.options.radius),
+                                                 kind:label == "↵" ? "action" : "char")
                     Text(label).font(.system(size:18,weight:.medium))
                         .foregroundStyle(Color(uiColor:colors.labelColor))
                         .frame(maxWidth:.infinity,minHeight:33)
-                        .background(Color(uiColor:label == "↵" ? colors.actionFill : colors.regularFill),in:RoundedRectangle(cornerRadius:7))
-                        .overlay(RoundedRectangle(cornerRadius:7).stroke(Color(uiColor:colors.rimHighlight),lineWidth:0.75))
+                        .background(Color(uiColor:label == "↵" ? colors.actionFill : colors.regularFill),in:shape)
+                        .overlay(shape.stroke(Color(uiColor:colors.rimHighlight),lineWidth:0.75))
                 }
             }
                 }
