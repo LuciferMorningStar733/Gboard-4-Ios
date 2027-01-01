@@ -2659,19 +2659,24 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 float anchor=hits.empty()?0:hits.front().score;
                 float best=neural.front().score;
 
-                auto rival=std::find_if(neural.begin(),neural.end(),[&](const auto& n){return n.word!=neural.front().word;});
+                auto rival=std::find_if(neural.begin(),neural.end(),[&](const auto& n){return to_lower_ascii(n.word)!=to_lower_ascii(neural.front().word);});
                 float gap=rival==neural.end()?1.5f:best-rival->score;
-                const float strength=dense ? 1.55f : sparse ? std::clamp(.38f+.42f*gap,.38f,1.38f) : std::clamp(.24f+.37f*gap,.24f,1.28f);
+                const float maxBonus=dense ? std::clamp(.48f+.26f*gap,.48f,.92f) : sparse ? std::clamp(.36f+.28f*gap,.36f,.88f) : std::clamp(.30f+.25f*gap,.30f,.82f);
                 if(best>=beam.front().score-(dense?5.f:2.5f)){
-                    for(auto& h:hits)h.score=anchor+.44f*(h.score-anchor)-strength;
                     for(auto& n:neural){
-                        float bias=dense ? 0.f : (sparse && gap>1.2f ? -.48f : -1.1f);
-                        for(auto& h:hits)if(h.word==n.word){
-                            const float shape=h.score-anchor+strength;
-                            bias=dense ? std::max(-1.2f,shape)+.55f : 1.6f*shape+.20f;
+                        const auto nLower=to_lower_ascii(n.word);
+                        const float norm=std::clamp(1.f+.45f*(n.score-best),0.f,1.f);
+                        const float rareScale=(tier(nLower)==Tier::rare && gap<1.1f) ? .35f : 1.f;
+                        const float bonus=maxBonus*norm*rareScale;
+                        bool merged=false;
+                        for(auto& h:hits)if(to_lower_ascii(h.word)==nLower){
+                            h.score+=bonus;
+                            merged=true;
                             break;
                         }
-                        hits.push_back({n.word,anchor+.65f*(n.score-best)+bias});
+                        if(!merged && n.score>=best-1.2f){
+                            hits.push_back({n.word,anchor-(dense?.22f:.40f)+.55f*(n.score-best)+.35f*bonus});
+                        }
                     }
                     std::sort(hits.begin(),hits.end(),better);
                 }
