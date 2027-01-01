@@ -16,6 +16,7 @@ jobs:
         run: bash Tests/run.sh
       - name: Run Phase 2 Host Scripts (Emoji, Static, Geometry, Relay)
         run: |
+          python3 -m pip install -q numpy || true
           python3 Tests/test_contextual_emoji_index.py Shared Shared/emoji_prediction_index.bin
           python3 Tests/static.py
           python3 Tests/geometry.py
