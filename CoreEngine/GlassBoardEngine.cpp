@@ -2665,23 +2665,13 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
                 if(best>=beam.front().score-(dense?5.f:2.5f)){
                     for(auto& h:hits)h.score=anchor+.44f*(h.score-anchor)-strength;
                     for(auto& n:neural){
-                        const auto nLower=to_lower_ascii(n.word);
-                        float bias=dense ? -.95f : (sparse && gap>1.2f ? -.55f : -1.1f);
-                        size_t matchedIdx=hits.size();
-                        for(size_t hi=0;hi<hits.size();++hi){
-                            if(to_lower_ascii(hits[hi].word)==nLower){
-                                const float shape=hits[hi].score-anchor+strength;
-                                bias=dense ? std::max(-1.2f,shape)+.55f : 1.6f*shape+.20f;
-                                matchedIdx=hi;
-                                break;
-                            }
+                        float bias=dense ? 0.f : (sparse && gap>1.2f ? -.48f : -1.1f);
+                        for(auto& h:hits)if(h.word==n.word){
+                            const float shape=h.score-anchor+strength;
+                            bias=dense ? std::max(-1.2f,shape)+.55f : 1.6f*shape+.20f;
+                            break;
                         }
-                        const float fused=anchor+.65f*(n.score-best)+bias;
-                        if(matchedIdx<hits.size()){
-                            hits[matchedIdx].score=std::max(hits[matchedIdx].score,fused);
-                        } else {
-                            hits.push_back({n.word,fused});
-                        }
+                        hits.push_back({n.word,anchor+.65f*(n.score-best)+bias});
                     }
                     std::sort(hits.begin(),hits.end(),better);
                 }
@@ -2697,7 +2687,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
             if(tier(w)==Tier::personal)continue;
             float pair=instinct::confidence(prev_lower+" "+w);
             float triple=context!=prev_lower ? instinct::confidence(context+" "+w):0.f;
-            h.score+=std::min(0.85f,.52f*pair+.86f*triple);
+            h.score+=.52f*pair+.86f*triple;
         }
         std::sort(hits.begin(),hits.end(),better);
     }
@@ -2708,8 +2698,7 @@ std::vector<Candidate> Engine::decode_swipe(const std::vector<Point2D>& raw_poin
         for(auto& h:hits){
             auto w=to_lower_ascii(h.word);
             auto t=tier(w);
-            const float margin=(t==Tier::core) ? .58f : .38f;
-            if(t==Tier::rare || best-h.score>margin)continue;
+            if(t==Tier::rare || best-h.score>.38f)continue;
             // Demote the tail only for first place, retaining it in alternatives.
             h.score=best+.01f;
             std::sort(hits.begin(),hits.end(),better);
