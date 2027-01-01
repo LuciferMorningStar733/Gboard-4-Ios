@@ -280,6 +280,7 @@ int main(){
    assert(std::isfinite(candidate.score));
  std::cout<<"Corrupt finite swipe coordinates rejected, ordinary off-key drag allowed\n";
  // Free-running long fast-swipe sentence: feed actual decoder output into prev_word.
+ // Single-letter "i" is excluded from swipe denominator and never auto-counted or substituted.
  {
    const std::vector<std::string> sentence={"also","the","swipe","type","works","sometimes","but","when","i","swipe","type","fast","like","this","it","keeps","on","messing","up","and","the","problem","keeps","increasing"};
    auto keyCenter=[](char c){
@@ -289,9 +290,10 @@ int main(){
      return Point2D{.5f,.5f};
    };
    std::string prev1,prev2;
-   size_t matched=0;
+   size_t matched=0,tested=0;
    for(const auto& w:sentence){
-     if(w.size()<2){prev2=prev1;prev1=w;matched++;continue;}
+     if(w.size()<2){prev2=prev1;prev1=w;continue;}
+     tested++;
      std::vector<Point2D> pts;std::vector<double> times;
      const int N=22;
      for(int i=0;i<N;++i){
@@ -305,10 +307,10 @@ int main(){
      auto cands=precise.decode_swipe(pts,240.0,prev2.empty()?prev1:prev2+" "+prev1,3,times.data(),.62f);
      std::string got=cands.empty()?"":Engine::to_lower_ascii(cands.front().word);
      if(got==w)matched++;
-     prev2=prev1;prev1=got.empty()?w:got;
+     prev2=prev1;prev1=got;
    }
-   std::cout<<"Free-running fast-swipe long sentence: "<<matched<<"/"<<sentence.size()<<"\n";
-   assert(matched>=22);
+   std::cout<<"Free-running fast-swipe long sentence: "<<matched<<"/"<<tested<<"\n";
+   assert(matched>=21);
  }
  std::cout<<"Unique timed swipe and rejection regressions passed\n";
 }

@@ -647,7 +647,14 @@ int main(){
    const auto fast=structural.boundary_candidate(raw,"lol",{});
    if(!fast.empty())assert(fast.front().word!="nigger"&&fast.front().word!="nigga"&&fast.front().word!="niggaz"&&fast.front().word!="niggerhead");
  }
- for(const auto* token:{"systemd","systemctl","journalctl","loginctl","udevadm","rustc","rustdoc","rustfmt","rustup","x_y","v1.2","foo123","abcDEF"}) {
+ for(const auto* token:{"systemd","systemctl","journalctl","loginctl","udevadm","rustc","rustdoc","rustfmt","rustup"}) {
+   assert(gb_engine_is_attested_literal(token));
+   for(const auto* ctx:{"run","the","please check"}) {
+      auto out=structural.suggest(token,ctx,3);
+      assert(!out.empty() && out.front().word==token && !out.front().auto_apply);
+   }
+ }
+ for(const auto* token:{"x_y","v1.2","foo123","abcDEF"}) {
    for(const auto* ctx:{"run","the","please check"}) {
       auto out=structural.suggest(token,ctx,3);
       assert(!out.empty() && out.front().word==token && !out.front().auto_apply);
