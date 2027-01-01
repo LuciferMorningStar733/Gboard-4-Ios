@@ -1,0 +1,34 @@
+name: Native A/B & Host QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-ab-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Tests/run.sh (HEAD)
+        run: bash Tests/run.sh
+      - name: Run Phase 2 Host Scripts (Emoji, Static, Geometry, Relay)
+        run: |
+          python3 Tests/test_contextual_emoji_index.py Shared Shared/emoji_prediction_index.bin
+          python3 Tests/static.py
+          python3 Tests/geometry.py
+          node Tests/relay.mjs
+      - name: A/B Eval — Unchanged B80 (4bd22ee) vs Current (mlai/synapse-heavy-qa)
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          flags=(-IVendor/include -IVendor/lib -ICoreEngine -std=c++17 -O2)
+          for src in $(find Vendor/lib -name '*.cc'); do
+            g++ "${flags[@]}" -c "$src" -o "$tmp/$(basename "$src").o"
+          done
+          ar rcs "$tmp/vendor.a" "$tmp"/*.o
+          g++ "${flags[@]}" Tests/ab_eval.cpp CoreEngine/GlassBoardEngine.cpp "$tmp/vendor.a" -o "$tmp/ab_head"
+          "$tmp/ab_head" "CANDIDATE_HEAD"
+          git show 4bd22ee126df23e4552bd621090182dfb7828dce:CoreEngine/GlassBoardEngine.cpp > "$tmp/B80Engine.cpp"
+          g++ "${flags[@]}" Tests/ab_eval.cpp "$tmp/B80Engine.cpp" "$tmp/vendor.a" -o "$tmp/ab_b80"
+          "$tmp/ab_b80" "BASELINE_B80"
