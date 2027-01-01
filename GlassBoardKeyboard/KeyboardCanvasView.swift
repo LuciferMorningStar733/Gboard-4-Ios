@@ -1238,7 +1238,8 @@ final class KeycapView: UIView {
         title.numberOfLines = twoLines ? 2 : 1
         title.adjustsFontSizeToFitWidth = !twoLines
         let size:CGFloat
-        let legendHeight=centredHint ? contentH*0.76 : contentH
+        let titleY=visual.minY+(centredHint ? contentH*0.24 : 0)
+        let legendHeight=centredHint ? max(0,visual.maxY-titleY) : contentH
         if twoLines { size = min(13,legendHeight*0.37) }
         else if display.count > 2 { size = min(14,legendHeight*0.52) }
         else if key.kind == "digit_wide" { size = min(27,legendHeight*0.69) }
@@ -1246,8 +1247,11 @@ final class KeycapView: UIView {
         let font=UIFont.systemFont(ofSize:size,weight:display.count > 2 || lightCap ? .medium : .regular)
         title.font = options.native ? font : UIFont(descriptor:font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor,size:size)
         let inset=style == .classic || style == .squared ? 1 : max(1,contentW*0.05)
-        title.frame=CGRect(x:visual.minX+inset,y:visual.minY+(centredHint ? contentH*0.24 : 0),
+        title.frame=CGRect(x:visual.minX+inset,y:titleY,
                            width:max(1,contentW-inset*2),height:legendHeight)
+        if title.frame.maxY > visual.maxY {
+            title.frame.size.height=max(0,title.frame.height-(title.frame.maxY-visual.maxY))
+        }
         title.setNeedsDisplay()
     }
 }
