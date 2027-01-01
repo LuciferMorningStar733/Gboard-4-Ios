@@ -1,5 +1,7 @@
 name: Native A/B & Host QA
 on:
+  push:
+    branches: ['mlai/synapse-heavy-qa']
   workflow_dispatch:
 permissions:
   contents: read
