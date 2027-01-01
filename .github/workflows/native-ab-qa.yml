@@ -31,7 +31,7 @@ jobs:
           done
           ar rcs "$tmp/vendor.a" "$tmp"/*.o
           g++ "${flags[@]}" Tests/ab_eval.cpp CoreEngine/GlassBoardEngine.cpp "$tmp/vendor.a" -o "$tmp/ab_head"
-          "$tmp/ab_head" "CANDIDATE_HEAD"
+          "$tmp/ab_head" "CANDIDATE_HEAD" --verbose
           git show 4bd22ee126df23e4552bd621090182dfb7828dce:CoreEngine/GlassBoardEngine.cpp > "$tmp/B80Engine.cpp"
           g++ "${flags[@]}" Tests/ab_eval.cpp "$tmp/B80Engine.cpp" "$tmp/vendor.a" -o "$tmp/ab_b80"
-          "$tmp/ab_b80" "BASELINE_B80"
+          "$tmp/ab_b80" "BASELINE_B80" --verbose
