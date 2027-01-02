@@ -1,0 +1,15 @@
+{
+  "seed": 20270102,
+  "counts": {
+    "swipe_unique": 500,
+    "tap": 1000,
+    "prompts": 100,
+    "protected": 1000
+  },
+  "sha256": {
+    "holdout_swipe_500.tsv": "f72c9157def3611115bbe483c5a5cdadb3c65ee07f9fd55cd24d578398529b18",
+    "holdout_tap_1000.tsv": "1b23825fd4151f10d4d710241c818659220d3e700177f36a6e1bc11c01de7bb1",
+    "holdout_prompts_100.tsv": "aca11f4b725c9e559b1ecb129726bb61b5a7ed1eae29a72467fd0e437b62c4fd",
+    "holdout_protected_1000.tsv": "a6778048107cba4c053aabc2cffd321d286805cd43ea67015ff12f5bd9f6aff6"
+  }
+}
